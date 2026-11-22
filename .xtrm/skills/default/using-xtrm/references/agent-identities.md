@@ -340,14 +340,13 @@ The PR's marker names the same holder as the reviewing session. Either the
 agent is reviewing its own PR (correct refusal), or the marker was copied from a
 template. Fix the marker (`holder=operator` for an operator-opened PR).
 
-<<<<<<< HEAD
 ### "the worker role may not post formal reviews; use the reviewer subagent or xt claude --role pr-reviewer"
 
 Correct refusal: this session resolved to `worker`, and only the `reviewer` role may post
 a formal review. Do not mint a token or edit `XTRM_ROLE` to get past it — hand the findings
 to a reviewer seat, which posts them at the head. See the role table at
 "Roles and how a name resolves".
-=======
+
 ### "a review can only be posted on an OPEN pull request"
 
 The PR is merged or closed, so there is no open pull request to review. The
@@ -363,7 +362,6 @@ Read the review list that is already on the PR instead
 (`gh pr view <n> --json reviews`), and if you meant to review work that is still
 open, name the PR that is open at the head you actually read. Nothing was
 posted, so there is no orphaned evidence to remove.
->>>>>>> d61b5a03 (docs(skills): an entry for the review refused on a not-OPEN pull request (XTRM-984))
 
 ### "the flag requests APPROVE, the body's verdict line says COMMENT"
 
