@@ -119,7 +119,12 @@ describe('tmux placement', () => {
     });
 
     it('preserves outside-tmux defaults unless an explicit session exists', () => {
-        expect(resolvePlacement({ window: true, insideTmux: false }, { env: NO_TMUX, exists: () => false })).toMatchObject({ kind: 'session' });
+        // The flag names a target, so with no session it is refused without announcing a
+        // session it will not create; a configured rule states a preference and falls back.
+        expect(resolvePlacement({ window: true, insideTmux: false }, { env: NO_TMUX, exists: () => false })).toMatchObject({
+            kind: 'refused',
+            refusal: { reasonCode: 'window_requires_session' },
+        });
         expect(resolvePlacement({ role: 'lead', insideTmux: false }, {
             env: NO_TMUX,
             ...config({ version: 1, placement: { lead: 'window' } }),

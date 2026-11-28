@@ -337,8 +337,17 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
             window: true,
         })).rejects.toThrow('exit:1');
 
-        expect([...consoleErrors, ...stderrChunks].join('')).toMatch(/--window requires a tmux session/);
-        expect(stdoutSpy).not.toHaveBeenCalled();
+        const diagnostics = [...consoleErrors, ...stderrChunks].join('');
+        expect(diagnostics).toMatch(/--window requires a tmux session/);
+        // The refusal is the outcome: no fallback announcement for a session it will not create.
+        expect(diagnostics).not.toMatch(/no tmux session to place this launch in/);
+        const outcome = JSON.parse(stdoutSpy.mock.calls.map((call: unknown[]) => String(call[0])).join(''));
+        expect(outcome).toMatchObject({
+            status: 'rejected',
+            reason_code: 'window_requires_session',
+            authoritative_mutation: { completed: false, kind: 'interactive-session.window-created' },
+            side_effects: [],
+        });
         expect(worktreeAdds()).toEqual([]);
         expect(await fs.pathExists(path.join(dir, 'repo', '.xtrm', 'worktrees'))).toBe(false);
         expect(paneIds()).toEqual(before);

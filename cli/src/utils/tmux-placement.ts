@@ -58,6 +58,7 @@ export const PANE_TARGET_REQUIRES_SESSION_CODE = 'pane_target_requires_session';
 export const WORKERS_REQUIRES_SESSION =
     '--workers requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
 export const WORKERS_REQUIRES_SESSION_CODE = 'workers_requires_session';
+const WINDOW_REQUIRES_SESSION_CODE = 'window_requires_session';
 
 export interface LaunchPlacementConfig {
     version: 1;
@@ -387,9 +388,22 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
         return newSessionPlacement(session, maxPanes, socket.args);
     }
     if (selected === 'window') {
-        return session
-            ? { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args }
-            : newSessionPlacement(session, maxPanes, socket.args);
+        if (!session) {
+            // `--window` names a window of a session, so a launch with none is refused. Announcing
+            // a new session here would describe a launch that is then refused for the very reason
+            // the announcement gave (CORE-2826 review). A configured rule keeps the announced
+            // fallback, as a rule states a preference rather than a target.
+            if (options.window) {
+                return {
+                    kind: 'refused',
+                    maxPanes,
+                    socketArgs: socket.args,
+                    refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION },
+                };
+            }
+            return newSessionPlacement(session, maxPanes, socket.args);
+        }
+        return { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args };
     }
     const target = selected.slice(5);
     // `<session>:<window>` names the session it lands in, exactly as an absolute pane id is

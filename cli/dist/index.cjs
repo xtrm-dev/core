@@ -67848,6 +67848,11 @@ function placementTargetId(placement, input2) {
   if (placement === "window") return input2.windowId ?? input2.paneId;
   return input2.paneId;
 }
+function mutationKind(placement) {
+  if (placement === "session") return "interactive-session.created";
+  if (placement === "window") return "interactive-session.window-created";
+  return "interactive-session.pane-placed";
+}
 function buildRefusedLaunchOutcome(input2) {
   assertOutcomeString("reasonCode", input2.reasonCode, 64);
   assertOutcomeString("summary", input2.summary, 240);
@@ -67860,7 +67865,7 @@ function buildRefusedLaunchOutcome(input2) {
     runtime: { name: input2.runtime, version: null },
     authoritative_mutation: {
       completed: false,
-      kind: input2.placement === "session" ? "interactive-session.created" : "interactive-session.pane-placed"
+      kind: mutationKind(input2.placement ?? "session")
     },
     side_effects: [],
     next_actions: []
@@ -67896,10 +67901,7 @@ function buildDetachedLaunchOutcome(input2) {
     readiness: { status: "unverified", source: "tmux-pane" },
     safety_profile: safetyProfile,
     persistence: { completed: input2.metadataPersisted, kind: "worktree.session-metadata" },
-    authoritative_mutation: {
-      completed: true,
-      kind: placement === "session" ? "interactive-session.created" : "interactive-session.pane-placed"
-    },
+    authoritative_mutation: { completed: true, kind: mutationKind(placement) },
     side_effects: [
       { kind: "worktree.created", status: "ok", id: input2.sessionSlug },
       {
@@ -67954,6 +67956,7 @@ var PANE_TARGET_REQUIRES_SESSION = '--pane requires a tmux session: pass <sessio
 var PANE_TARGET_REQUIRES_SESSION_CODE = "pane_target_requires_session";
 var WORKERS_REQUIRES_SESSION = '--workers requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
 var WORKERS_REQUIRES_SESSION_CODE = "workers_requires_session";
+var WINDOW_REQUIRES_SESSION_CODE = "window_requires_session";
 var DEFAULT_MAX_PANES = 4;
 var CONFIG_ENV = "XTRM_LAUNCH_CONFIG";
 var TMUX_SOCKET_ENV = "XTRM_SESSION_SOCKET";
@@ -68124,7 +68127,18 @@ function resolvePlacement(options, deps = {}) {
     return newSessionPlacement(session, maxPanes, socket.args);
   }
   if (selected === "window") {
-    return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args);
+    if (!session) {
+      if (options.window) {
+        return {
+          kind: "refused",
+          maxPanes,
+          socketArgs: socket.args,
+          refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION }
+        };
+      }
+      return newSessionPlacement(session, maxPanes, socket.args);
+    }
+    return { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args };
   }
   const target = selected.slice(5);
   const targetSession = paneTargetSession(target);
@@ -68279,6 +68293,11 @@ function readLaunchLedger(home, worktreePath) {
 }
 
 // src/utils/worktree-session.ts
+function refusedPlacementKind(kind) {
+  if (kind === "pane") return "pane";
+  if (kind === "workers" || kind === "window") return "window";
+  return "session";
+}
 var LITERAL_TURN1_BYTE_CEILING = 50 * 1024;
 var RUNTIME_ARG_BYTE_CEILING = 128 * 1024 - 1;
 var TMUX_CONSUMER_READY_TIMEOUT_MS = 5e3;
@@ -70191,7 +70210,9 @@ async function launchWorktreeSession(opts) {
         runtime,
         reasonCode: resolvedPlacement.refusal.reasonCode,
         summary: resolvedPlacement.refusal.message,
-        placement: "pane"
+        // The placement the caller asked for, so a --workers refusal does not report
+        // itself as a pane placement (CORE-2826 review).
+        placement: refusedPlacementKind(resolvedPlacement.kind)
       }))}
 `);
     }

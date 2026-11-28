@@ -232,7 +232,10 @@ describe('detached launch command outcome', () => {
             expect(outcome).toMatchObject({
                 status: 'ok',
                 identity: { session_name: 'operator', tmux_session_id: '$3', pane_id: '%12' },
-                authoritative_mutation: { completed: true, kind: 'interactive-session.pane-placed' },
+                authoritative_mutation: {
+                    completed: true,
+                    kind: placement === 'window' ? 'interactive-session.window-created' : 'interactive-session.pane-placed',
+                },
             });
             expect(outcome.side_effects).toContainEqual({
                 kind: `tmux.${placement}.created`,
@@ -297,6 +300,19 @@ describe('detached launch command outcome', () => {
         });
         expect(outcome.identity).toBeUndefined();
         expect(outcome.worktree).toBeUndefined();
+    });
+
+    // CORE-2826 review: a refused --workers names a window, not a pane.
+    it('names the placement a refusal is about', () => {
+        const outcome = buildRefusedLaunchOutcome({
+            runtime: 'claude',
+            reasonCode: 'workers_requires_session',
+            summary: '--workers requires a tmux session: pass --session <name>, or set "session" in the launch config',
+            placement: 'window',
+        });
+        expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
+        expect(outcome.authoritative_mutation).toEqual({ completed: false, kind: 'interactive-session.window-created' });
+        expect(outcome.runtime).toEqual({ name: 'claude', version: null });
     });
 
     it('rejects control characters instead of emitting an invalid or injectable outcome', () => {

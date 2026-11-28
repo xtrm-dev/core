@@ -208,6 +208,16 @@ function placementTargetId(
  * A launch refused before it created anything (CORE-2826 review). Only the fields a rejection
  * must state are filled: there is no runtime identity, no worktree and no side effect yet.
  */
+/**
+ * The mutation a placement performs. A window and a pane are different resources, so the kind
+ * names the one the launch would have created (CORE-2826 review).
+ */
+function mutationKind(placement: 'session' | 'window' | 'pane'): string {
+    if (placement === 'session') return 'interactive-session.created';
+    if (placement === 'window') return 'interactive-session.window-created';
+    return 'interactive-session.pane-placed';
+}
+
 export function buildRefusedLaunchOutcome(input: {
     runtime: 'pi' | 'claude';
     reasonCode: string;
@@ -226,7 +236,7 @@ export function buildRefusedLaunchOutcome(input: {
         runtime: { name: input.runtime, version: null },
         authoritative_mutation: {
             completed: false,
-            kind: input.placement === 'session' ? 'interactive-session.created' : 'interactive-session.pane-placed',
+            kind: mutationKind(input.placement ?? 'session'),
         },
         side_effects: [],
         next_actions: [],
@@ -268,10 +278,7 @@ export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): C
         readiness: { status: 'unverified', source: 'tmux-pane' },
         safety_profile: safetyProfile,
         persistence: { completed: input.metadataPersisted, kind: 'worktree.session-metadata' },
-        authoritative_mutation: {
-            completed: true,
-            kind: placement === 'session' ? 'interactive-session.created' : 'interactive-session.pane-placed',
-        },
+        authoritative_mutation: { completed: true, kind: mutationKind(placement) },
         side_effects: [
             { kind: 'worktree.created', status: 'ok', id: input.sessionSlug },
             {
