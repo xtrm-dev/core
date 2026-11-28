@@ -199,17 +199,39 @@ export function tmuxClientSocket(env: NodeJS.ProcessEnv): string | undefined {
 }
 
 /**
- * Whether a server answers at this socket path. One question, so a dead path is never
- * mistaken for a live server by either caller of the shared policy.
+ * A probe that cannot answer in this window is not a live server (CORE-2840 review):
+ * without a bound, a wedged server hangs the caller instead of refusing it.
  */
+export const SOCKET_PROBE_TIMEOUT_MS = 15_000;
+
+export type SocketProbe = 'alive' | 'dead' | 'timeout';
+
+/**
+ * Ask one question of one socket: does a server answer there, and did it answer at all?
+ * Three verdicts, not two, because a timeout is a refusal the release path must report and
+ * a dead path is a fallback the launch path may drop (CORE-2839).
+ */
+export function probeSocket(socket: string, deps: PlacementDeps = {}, timeoutMs = SOCKET_PROBE_TIMEOUT_MS): SocketProbe {
+    const result = tmuxRun(['-S', socket, 'display-message', '-p', '#{pid}'], deps, timeoutMs);
+    if ((result as { error?: { code?: string } }).error?.code === 'ETIMEDOUT') return 'timeout';
+    if (result.status !== 0) return 'dead';
+    return (result.stdout ?? '').trim() ? 'alive' : 'dead';
+}
+
+/** Whether a server answers at this socket path. One question, so a dead path is never
+ * mistaken for a live server by either caller of the shared policy; a timeout is not a
+ * live server either. */
 export function socketAnswers(socket: string, deps: PlacementDeps = {}): boolean {
-    return tmuxCall(['-S', socket], ['display-message', '-p', '#{pid}'], deps) !== '';
+    return probeSocket(socket, deps) === 'alive';
 }
 
 /** One tmux call with the argv the binary receives, so `-S` is visible to every caller. */
-function tmuxRun(args: string[], deps: PlacementDeps): { status: number | null; stdout?: string; stderr?: string } {
+function tmuxRun(args: string[], deps: PlacementDeps, timeoutMs?: number): { status: number | null; stdout?: string; stderr?: string } {
     const run = deps.tmux
-        ?? ((argv: string[]) => spawnSync('tmux', argv, { encoding: 'utf8', stdio: 'pipe' }));
+        ?? ((argv: string[]) => spawnSync('tmux', argv, {
+            encoding: 'utf8', stdio: 'pipe',
+            ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+        }));
     try {
         return run(args) ?? { status: null };
     } catch {

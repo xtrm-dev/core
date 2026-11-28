@@ -646,10 +646,25 @@ describe('non-interactive release (XTRM-1078)', () => {
         expect(live.socketArgs).toEqual(['-S', '/tmp/xt-sock']);
     });
 
-    it('leaves every tmux call unqualified when $TMUX binds the server', () => {
-        const result = resolveReleaseServer({ nonInteractive: true, env: { ...process.env, TMUX: '/tmp/tmux-1000/default,42,0' } });
-        expect(result.error).toBeUndefined();
-        expect(result.socketArgs).toEqual([]);
+    it('leaves every tmux call unqualified when $TMUX binds the server the actor named', () => {
+        // CORE-2840 ruling: a UI caller is not a tmux client, so $TMUX is not enough on the
+        // actor path — the socket it acts on must be recorded, even when both name one server.
+        const unrecorded = resolveReleaseServer({ nonInteractive: true, env: { ...process.env, TMUX: '/tmp/tmux-1000/default,42,0' } });
+        expect(unrecorded.socketArgs).toEqual([]);
+        expect(unrecorded.error).toContain('records no socket');
+        expect(unrecorded.error).toContain('a UI caller is not a tmux client');
+
+        const recorded = resolveReleaseServer({
+            nonInteractive: true,
+            env: { ...process.env, TMUX: '/tmp/tmux-1000/default,42,0', XTRM_SESSION_SOCKET: '/tmp/tmux-1000/default' },
+        });
+        expect(recorded.error).toBeUndefined();
+        expect(recorded.socketArgs).toEqual([]);
+
+        // The interactive path is unchanged: $TMUX is the client, nothing else is needed.
+        const interactive = resolveReleaseServer({ nonInteractive: false, env: { ...process.env, TMUX: '/tmp/tmux-1000/default,42,0' } });
+        expect(interactive.error).toBeUndefined();
+        expect(interactive.socketArgs).toEqual([]);
     });
 
     it('refuses a $TMUX that disagrees with the recorded socket on the actor path', () => {
@@ -678,6 +693,40 @@ describe('non-interactive release (XTRM-1078)', () => {
         });
         expect(interactive.error).toBeUndefined();
         expect(interactive.socketArgs).toEqual([]);
+    });
+
+    it('refuses a release whose recorded socket probe times out, and records the refusal', async () => {
+        // CORE-2840: the probe is bounded, so a wedged server must become a refusal with a
+        // ledger row rather than a hang with no trace.
+        const state = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-state-'));
+        created.push(state);
+        const previous = process.env.XDG_STATE_HOME;
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+        process.env.XDG_STATE_HOME = state;
+        delete process.env.TMUX;
+        process.env.XTRM_SESSION_SOCKET = '/run/app/tmux-1000/default';
+        try {
+            const outcome = await releasePane({
+                paneId: '%12', confirmedBy: 'app:threads', dryRun: false,
+                probe: () => 'timeout',
+            });
+            expect(outcome.action).toBe('refused');
+            expect(outcome.detail).toContain('did not answer within 15s');
+
+            const rows = fs.readFileSync(releaseLogPath(), 'utf8').trim().split('\n');
+            const row = rows.map(line => line.split('\t')).find(fields => fields[0].endsWith(' refused'));
+            expect(row).toBeDefined();
+            expect(row?.[6]).toContain('did not answer within 15s');
+            expect(row?.[7]).toBe('app:threads');
+        } finally {
+            if (previous === undefined) delete process.env.XDG_STATE_HOME;
+            else process.env.XDG_STATE_HOME = previous;
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
+        }
     });
 
     it('writes the actor into its own ledger column', () => {

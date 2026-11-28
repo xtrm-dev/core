@@ -40,7 +40,7 @@ import {
 import type { KeybindingProbe, ReleaseBlocker } from './worktree-release.js';
 import { TMUX_FIELD_SEP, splitTmuxFields } from './tmux-format.js';
 import { XTRM_SESSION_SOCKET_VAR } from './session-identity.js';
-import { socketAnswers, tmuxClientSocket } from '../utils/tmux-placement.js';
+import { SOCKET_PROBE_TIMEOUT_MS, probeSocket, tmuxClientSocket, type SocketProbe } from '../utils/tmux-placement.js';
 
 /**
  * '|' and not U+001F or a TAB: under a non-UTF-8 locale tmux rewrites a control
@@ -103,12 +103,15 @@ export interface ReleaseServerResolution {
  * a pane id is unique per server, so a missing or dead socket would probe, and then
  * remove, a pane on whichever server tmux picks by default.
  *
- * Precedence (CORE-2839): $TMUX wins, because it is a live client and the interactive
- * path must keep acting on the server the key was pressed in. On the non-interactive
- * path that rule is a hazard, not a convenience: an app launched from a tmux terminal
- * inherits $TMUX, so its recorded socket would be ignored and the same pane id on the
- * ambient server is a different pane. The actor path therefore refuses when both are set
- * and they disagree — unsetting $TMUX is the fix the message names.
+ * Precedence (CORE-2839/2840): $TMUX wins on the interactive path, because it is a live
+ * client and the key was pressed in that server. The actor path is not a tmux client at
+ * all — it is a UI that may itself have been launched from a tmux terminal and inherited
+ * $TMUX — so it must name the server it acts on: (XTRM_SESSION_SOCKET) is required even
+ * when $TMUX is set, and a recorded socket naming a different server is refused. Unsetting
+ * $TMUX is not the fix there; recording the socket is.
+ *
+ * The probe is bounded, so a wedged server becomes a refusal with a ledger row instead of
+ * a hang; a timeout is not a live server.
  *
  * Without `nonInteractive` nothing else changes: a caller outside tmux is refused,
  * whatever its environment records.
@@ -116,18 +119,26 @@ export interface ReleaseServerResolution {
 export function resolveReleaseServer(input: {
     nonInteractive: boolean;
     env?: NodeJS.ProcessEnv;
-    /** Test seam: the liveness probe of a recorded socket. */
-    probe?: (socket: string) => boolean;
+    /** Test seam: the bounded liveness probe of a recorded socket. */
+    probe?: (socket: string) => SocketProbe | boolean;
 }): ReleaseServerResolution {
     const env = input.env ?? process.env;
     const client = tmuxClientSocket(env);
     const recorded = (env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
     if (client) {
-        if (input.nonInteractive && recorded && recorded !== client) {
-            return {
-                socketArgs: [],
-                error: `$TMUX binds ${client}, but ${XTRM_SESSION_SOCKET_VAR} records ${recorded}; unset TMUX so the recorded server is the one this release acts on`,
-            };
+        if (input.nonInteractive) {
+            if (!recorded) {
+                return {
+                    socketArgs: [],
+                    error: `$TMUX is set, but ${XTRM_SESSION_SOCKET_VAR} records no socket; set it to the socket of the server that owns the pane — a UI caller is not a tmux client`,
+                };
+            }
+            if (recorded !== client) {
+                return {
+                    socketArgs: [],
+                    error: `$TMUX binds ${client}, but ${XTRM_SESSION_SOCKET_VAR} records ${recorded}; unset TMUX so the recorded server is the one this release acts on`,
+                };
+            }
         }
         return { socketArgs: [] };
     }
@@ -137,8 +148,14 @@ export function resolveReleaseServer(input: {
     if (!recorded) {
         return { socketArgs: [], error: `not inside tmux — set ${XTRM_SESSION_SOCKET_VAR} to the socket of the server that owns the pane` };
     }
-    const alive = input.probe ?? socketAnswers;
-    if (!alive(recorded)) {
+    const verdict = (input.probe ?? probeSocket)(recorded);
+    if (verdict === 'timeout') {
+        return {
+            socketArgs: [],
+            error: `the tmux server at ${recorded} (${XTRM_SESSION_SOCKET_VAR}) did not answer within ${SOCKET_PROBE_TIMEOUT_MS / 1000}s — refusing rather than acting on a server that may be wedged`,
+        };
+    }
+    if (!(verdict === true || verdict === 'alive')) {
         return { socketArgs: [], error: `the tmux server at ${recorded} (${XTRM_SESSION_SOCKET_VAR}) does not answer` };
     }
     return { socketArgs: ['-S', recorded] };
@@ -374,6 +391,8 @@ export interface ReleaseOptions {
     procRoot?: string;
     /** Test seam: the prompt is otherwise shown with `tmux confirm-before`. */
     confirm?: ConfirmFn;
+    /** Test seam: the recorded-socket probe, bounded in production (CORE-2840). */
+    probe?: (socket: string) => SocketProbe | boolean;
 }
 
 /**
@@ -410,7 +429,7 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         if (clientError) return refuse(`release refused: ${clientError}`);
     }
 
-    const server = resolveReleaseServer({ nonInteractive: Boolean(actor) });
+    const server = resolveReleaseServer({ nonInteractive: Boolean(actor), probe: opts.probe });
     if (server.error) return refuse(server.error);
     socketArgs = server.socketArgs;
 

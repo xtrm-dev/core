@@ -447,7 +447,7 @@ export function checkRelease(opts: ReleaseCheckOptions): ReleaseCheck {
     const entries = parseWorktreeList(list.out);
     const entry = entries.find(item => resolve(item.path) === worktree);
     if (!entry) {
-        blockers.push({ kind: 'not-registered', detail: 'not registered by git — already released', paths: [] });
+        blockers.push({ kind: 'not-registered', detail: 'git no longer manages this directory — there is no worktree to release', paths: [] });
         return { worktree, repoRoot, ok: false, blockers, facts };
     }
     if (entries[0] && resolve(entries[0].path) === worktree) {

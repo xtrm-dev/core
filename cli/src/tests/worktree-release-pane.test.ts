@@ -604,8 +604,15 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
             const rows = fs.readFileSync(releaseLogPath(), 'utf8').trim().split('\n');
             const row = rows.map(line => line.split('\t')).find(fields => fields[0].endsWith(' not-a-worktree'));
             expect(row).toBeDefined();
+            expect(row).toHaveLength(8);
             expect(row?.[1]).toBe(paneId);
+            expect(row?.[2]).toBe('');
             expect(row?.[3]).toBe(stale);
+            // checkRelease stops at not-registered, before it reads a branch or a HEAD, so the
+            // row records that it has no worktree facts instead of the enclosing repo's.
+            expect(row?.[4]).toBe('');
+            expect(row?.[5]).toBe('');
+            expect(row?.[6]).toBe('not a git worktree — nothing to release');
             expect(row?.[7]).toBe('app:threads');
         } finally {
             if (previousTmux === undefined) delete process.env.TMUX;
