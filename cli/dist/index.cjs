@@ -70176,8 +70176,26 @@ async function launchWorktreeSession(opts) {
     newSession,
     insideTmux: Boolean(process.env.TMUX)
   });
+  const structuredOutput = Boolean(opts.json);
+  if (resolvedPlacement.refusal) {
+    if (structuredOutput) {
+      process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
+        runtime,
+        reasonCode: resolvedPlacement.refusal.reasonCode,
+        summary: resolvedPlacement.refusal.message,
+        // The placement the caller asked for, so a --workers refusal does not report
+        // itself as a pane placement (CORE-2826 review).
+        placement: refusedPlacementKind(resolvedPlacement.kind)
+      }))}
+`);
+    }
+    console.error(kleur_default.red(`
+  \u2717 ${resolvedPlacement.refusal.message}
+`));
+    process.exit(1);
+  }
   if (opts.window) {
-    const conflict = !resolvedPlacement.session ? WINDOW_REQUIRES_SESSION : newSession ? "--window cannot combine with --new-session or --subordinate" : null;
+    const conflict = newSession ? "--window cannot combine with --new-session or --subordinate" : null;
     if (conflict) {
       console.error(kleur_default.red(`
   \u2717 ${conflict}
@@ -70185,7 +70203,6 @@ async function launchWorktreeSession(opts) {
       process.exit(1);
     }
   }
-  const structuredOutput = Boolean(opts.json);
   const structuredCheck = checkStructuredLaunchOptions({
     json: structuredOutput,
     attach,
@@ -70201,23 +70218,6 @@ async function launchWorktreeSession(opts) {
   if (!structuredCheck.ok) {
     console.error(kleur_default.red(`
   \u2717 ${structuredCheck.error}
-`));
-    process.exit(1);
-  }
-  if (resolvedPlacement.refusal) {
-    if (structuredOutput) {
-      process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
-        runtime,
-        reasonCode: resolvedPlacement.refusal.reasonCode,
-        summary: resolvedPlacement.refusal.message,
-        // The placement the caller asked for, so a --workers refusal does not report
-        // itself as a pane placement (CORE-2826 review).
-        placement: refusedPlacementKind(resolvedPlacement.kind)
-      }))}
-`);
-    }
-    console.error(kleur_default.red(`
-  \u2717 ${resolvedPlacement.refusal.message}
 `));
     process.exit(1);
   }

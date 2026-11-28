@@ -33,7 +33,7 @@ import {
     XTRM_SESSION_ID_VAR,
 } from '../core/session-identity.js';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
-import { placementCreateArgs, resolvePlacement, validateLayout, WINDOW_REQUIRES_SESSION, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
+import { placementCreateArgs, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
 
 /**
  * The placement a refusal is about. A refused `--workers` names a window it would have opened
@@ -3420,17 +3420,37 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // cannot combine with a new session. A caller without $TMUX still has a session when
     // the placement rule resolved one from its identity. CORE-2826: it does combine with
     // the JSON outcome — the app host launches with `--no-attach --json` and has no client.
+    const structuredOutput = Boolean(opts.json);
+    // CORE-2826 review: a placement the resolver refuses has no target to place — the flag
+    // named a window and no session resolved, so creating a session instead would be the
+    // silent substitution this issue removed. It runs before the --window checks so one
+    // refusal states itself once, with the JSON caller's reason code. Refused before
+    // repository discovery, so it costs no worktree, branch or pane.
+    if (resolvedPlacement.refusal) {
+        if (structuredOutput) {
+            process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
+                runtime,
+                reasonCode: resolvedPlacement.refusal.reasonCode,
+                summary: resolvedPlacement.refusal.message,
+                // The placement the caller asked for, so a --workers refusal does not report
+                // itself as a pane placement (CORE-2826 review).
+                placement: refusedPlacementKind(resolvedPlacement.kind),
+            }))}\n`);
+        }
+        console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));
+        process.exit(1);
+    }
+
+    // The missing-session refusal lives in the resolver now (window_requires_session), so it
+    // states itself once and with a reason code; only the transport conflict remains here.
     if (opts.window) {
-        const conflict = !resolvedPlacement.session ? WINDOW_REQUIRES_SESSION
-            : newSession ? '--window cannot combine with --new-session or --subordinate'
-                : null;
+        const conflict = newSession ? '--window cannot combine with --new-session or --subordinate' : null;
         if (conflict) {
             console.error(kleur.red(`\n  ✗ ${conflict}\n`));
             process.exit(1);
         }
     }
 
-    const structuredOutput = Boolean(opts.json);
     const structuredCheck = checkStructuredLaunchOptions({
         json: structuredOutput,
         attach,
@@ -3445,25 +3465,6 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     });
     if (!structuredCheck.ok) {
         console.error(kleur.red(`\n  ✗ ${structuredCheck.error}\n`));
-        process.exit(1);
-    }
-
-    // CORE-2826 review: a placement the resolver refuses has no target to place — the flag
-    // named a window and no session resolved, so creating a session instead would be the
-    // silent substitution this issue removed. Refused before repository discovery, so it
-    // costs no worktree, branch or pane; the JSON caller still learns why.
-    if (resolvedPlacement.refusal) {
-        if (structuredOutput) {
-            process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
-                runtime,
-                reasonCode: resolvedPlacement.refusal.reasonCode,
-                summary: resolvedPlacement.refusal.message,
-                // The placement the caller asked for, so a --workers refusal does not report
-                // itself as a pane placement (CORE-2826 review).
-                placement: refusedPlacementKind(resolvedPlacement.kind),
-            }))}\n`);
-        }
-        console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));
         process.exit(1);
     }
 
