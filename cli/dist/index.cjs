@@ -69876,6 +69876,9 @@ function readRuntimeVersion(runtimeExecutable, cwd) {
   const line = result.status === 0 ? (result.stdout ?? "").trim().split(/\r?\n/, 1)[0]?.slice(0, 128) ?? "" : "";
   return sanitizeRuntimeVersion(line);
 }
+function outcomeSummaryText(text) {
+  return text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
+}
 function createdPaneId(stdout) {
   const lines = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const last = lines.at(-1) ?? "";
@@ -71232,7 +71235,7 @@ async function launchTmuxSession(args) {
       const outcome = buildRefusedLaunchOutcome({
         runtime,
         reasonCode: "launch_failed_after_provisioning",
-        summary: `${error62.message}; ${rolledBack.length ? `rolled back ${rolledBack.join("; ")}` : "nothing to roll back"}`.slice(0, 240),
+        summary: outcomeSummaryText(`${error62.message}; ${rolledBack.length ? `rolled back ${rolledBack.join("; ")}` : "nothing to roll back"}`).slice(0, 240),
         placement: placementKind === "pane" ? "pane" : placementKind === "window" || placementKind === "workers" ? "window" : "session"
       });
       process.stdout.write(`${JSON.stringify(outcome)}

@@ -72,7 +72,7 @@ Run `xt pi --help` or `xt claude --help` for the canonical (auto-generated) flag
 | inside `$TMUX` | (none) | Runtime runs in the **current pane**; pane options + `XTMUX_AGENT_*` env set on this pane. `tmux ls` unchanged. |
 | inside `$TMUX` | `--new-session` | New session (`role-<runtime>-<slug>-<issue>`); `switch-client` moves the current client to it. |
 | inside `$TMUX` | `--new-session --no-attach` | New session detached; prints `session_name:pane_id` on stdout. Exit 0. |
-| inside `$TMUX` | `--no-attach` alone | **Error** — `--no-attach requires --new-session for role launches inside tmux`. The worktree the refused launch provisioned is taken back. |
+| inside `$TMUX` | `--no-attach` alone | **Error** — `--no-attach requires --new-session for role launches inside tmux`. Refused before the worktree is created, so nothing is left behind. |
 | outside `$TMUX` | (any) | New session; `attach-session` attaches. `--no-attach` still valid. |
 | inside `$TMUX` | `--subordinate` | New detached session parented to the current one; prints `session_name:pane_id`. The launching pane is untouched. |
 

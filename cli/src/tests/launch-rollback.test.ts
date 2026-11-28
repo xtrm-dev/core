@@ -219,6 +219,29 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(outcome.authoritative_mutation.completed).toBe(false);
     });
 
+    it('a multi-line tmux stderr still produces a valid rejection summary', async () => {
+        // tmux answers with two lines here; the summary is one line, so the newline is
+        // replaced before the outcome is written (CORE-2827 review).
+        installMock({ createFails: "can't find session: operator\nno current client" });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            window: true,
+            session: 'operator',
+        })).rejects.toThrow('exit:1');
+
+        const outcome = JSON.parse(stdoutChunks.join('').trim());
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.summary).toContain("can't find session: operator no current client");
+        expect(outcome.summary).not.toMatch(/[\u0000-\u001f\u007f]/);
+        expect(outcome.summary.length).toBeLessThanOrEqual(240);
+    });
+
     it('a reused worktree survives the failure and only the pane is taken back', async () => {
         installMock({ createFails: 'no current client', sessionExists: true });
         const { launchWorktreeSession } = await import('../utils/worktree-session.js');

@@ -240,7 +240,7 @@ describe('rejected subordinate launch leaves no worktree behind', () => {
     it('refuses --no-attach for a role inside tmux instead of taking the caller pane', () => {
         // CORE-2827 review: checkStructuredLaunchOptions returns ok for a non-json launch, so
         // this path is the one that keeps the documented refusal (docs/xt-pi-role.md:75)
-        // reachable. It refuses after provisioning, so the worktree it made is taken back.
+        // reachable. It refuses before provisioning, so no worktree is ever created.
         const { repo, bin } = sandboxRepo();
         writeSp(bin, true);
         const r = runXt(repo, bin, ['pi', 'c', '--role', 'chain-coordinator', '--no-attach'], {

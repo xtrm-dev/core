@@ -2829,6 +2829,15 @@ function readRuntimeVersion(runtimeExecutable: string, cwd: string): string | nu
  * `-P -F '#{pane_id}'` print it before their `after-*` hooks run, so it survives a hook
  * failure; anything else on stdout is not a pane id and is not trusted.
  */
+/**
+ * CORE-2827 review: `assertOutcomeString` rejects control characters, and tmux stderr arrives
+ * with newlines in it. A rejection summary is one line, so every control character becomes a
+ * space (and runs of spaces collapse) before the length cap.
+ */
+function outcomeSummaryText(text: string): string {
+    return text.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function createdPaneId(stdout: string | undefined): string {
     const lines = String(stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const last = lines.at(-1) ?? '';
@@ -4972,9 +4981,9 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             const outcome = buildRefusedLaunchOutcome({
                 runtime,
                 reasonCode: 'launch_failed_after_provisioning',
-                summary: `${error.message}; ${rolledBack.length
+                summary: outcomeSummaryText(`${error.message}; ${rolledBack.length
                     ? `rolled back ${rolledBack.join('; ')}`
-                    : 'nothing to roll back'}`.slice(0, 240),
+                    : 'nothing to roll back'}`).slice(0, 240),
                 placement: placementKind === 'pane'
                     ? 'pane'
                     : placementKind === 'window' || placementKind === 'workers' ? 'window' : 'session',
