@@ -36,17 +36,6 @@ import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.
 import { placementCreateArgs, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
 
 /**
- * The placement a refusal is about. A refused `--workers` names a window it would have opened
- * in a session it cannot find, so the refusal reports a window placement; a refused
- * `--pane <window>` reports a pane.
- */
-function refusedPlacementKind(kind: PlacementKind): 'session' | 'window' | 'pane' {
-    if (kind === 'pane') return 'pane';
-    if (kind === 'workers' || kind === 'window') return 'window';
-    return 'session';
-}
-
-/**
  * Hard ceiling for the turn-1 shell command length. tmux new-session refuses
  * commands beyond a few dozen KB with "command too long"; keeping the sum of
  * systemPrompt + prefix + body under this bound guarantees a launchable pane.
@@ -3434,7 +3423,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
                 summary: resolvedPlacement.refusal.message,
                 // The placement the caller asked for, so a --workers refusal does not report
                 // itself as a pane placement (CORE-2826 review).
-                placement: refusedPlacementKind(resolvedPlacement.kind),
+                placement: resolvedPlacement.refusal.placement,
             }))}\n`);
         }
         console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));

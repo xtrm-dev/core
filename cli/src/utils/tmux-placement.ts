@@ -105,6 +105,11 @@ export interface PlacementRefusal {
     reasonCode: string;
     /** One line for the operator, the same one every runtime prints. */
     message: string;
+    /**
+     * The resource the refused flag asked for, so the outcome names it. A refused
+     * `--workers` asked for a window in a session it cannot find, not a pane.
+     */
+    placement: 'session' | 'window' | 'pane';
 }
 
 export interface PlacementDeps {
@@ -382,7 +387,7 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
                 kind: 'refused',
                 maxPanes,
                 socketArgs: socket.args,
-                refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION },
+                refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION, placement: 'window' },
             };
         }
         return newSessionPlacement(session, maxPanes, socket.args);
@@ -398,7 +403,7 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
                     kind: 'refused',
                     maxPanes,
                     socketArgs: socket.args,
-                    refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION },
+                    refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION, placement: 'window' },
                 };
             }
             return newSessionPlacement(session, maxPanes, socket.args);
@@ -419,7 +424,7 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
             kind: 'refused',
             maxPanes,
             socketArgs: socket.args,
-            refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION },
+            refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION, placement: 'pane' },
         };
     }
     return { kind: 'pane', session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? 'tiled', maxPanes, socketArgs: socket.args };

@@ -68121,7 +68121,7 @@ function resolvePlacement(options, deps = {}) {
         kind: "refused",
         maxPanes,
         socketArgs: socket.args,
-        refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION }
+        refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION, placement: "window" }
       };
     }
     return newSessionPlacement(session, maxPanes, socket.args);
@@ -68133,7 +68133,7 @@ function resolvePlacement(options, deps = {}) {
           kind: "refused",
           maxPanes,
           socketArgs: socket.args,
-          refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION }
+          refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION, placement: "window" }
         };
       }
       return newSessionPlacement(session, maxPanes, socket.args);
@@ -68148,7 +68148,7 @@ function resolvePlacement(options, deps = {}) {
       kind: "refused",
       maxPanes,
       socketArgs: socket.args,
-      refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION }
+      refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION, placement: "pane" }
     };
   }
   return { kind: "pane", session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? "tiled", maxPanes, socketArgs: socket.args };
@@ -68293,11 +68293,6 @@ function readLaunchLedger(home, worktreePath) {
 }
 
 // src/utils/worktree-session.ts
-function refusedPlacementKind(kind) {
-  if (kind === "pane") return "pane";
-  if (kind === "workers" || kind === "window") return "window";
-  return "session";
-}
 var LITERAL_TURN1_BYTE_CEILING = 50 * 1024;
 var RUNTIME_ARG_BYTE_CEILING = 128 * 1024 - 1;
 var TMUX_CONSUMER_READY_TIMEOUT_MS = 5e3;
@@ -70185,7 +70180,7 @@ async function launchWorktreeSession(opts) {
         summary: resolvedPlacement.refusal.message,
         // The placement the caller asked for, so a --workers refusal does not report
         // itself as a pane placement (CORE-2826 review).
-        placement: refusedPlacementKind(resolvedPlacement.kind)
+        placement: resolvedPlacement.refusal.placement
       }))}
 `);
     }

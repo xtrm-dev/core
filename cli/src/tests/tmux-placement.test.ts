@@ -123,7 +123,7 @@ describe('tmux placement', () => {
         // session it will not create; a configured rule states a preference and falls back.
         expect(resolvePlacement({ window: true, insideTmux: false }, { env: NO_TMUX, exists: () => false })).toMatchObject({
             kind: 'refused',
-            refusal: { reasonCode: 'window_requires_session' },
+            refusal: { reasonCode: 'window_requires_session', placement: 'window' },
         });
         expect(resolvePlacement({ role: 'lead', insideTmux: false }, {
             env: NO_TMUX,
@@ -424,6 +424,8 @@ describe('placement session resolution order (CORE-2802)', () => {
         expect(result.refusal).toEqual({
             reasonCode: 'pane_target_requires_session',
             message: PANE_TARGET_REQUIRES_SESSION,
+            // The outcome names a pane, so a --pane refusal reports one.
+            placement: 'pane',
         });
         // A refusal states itself; it is not announced as a fallback session.
         expect(written).toEqual([]);
@@ -442,6 +444,8 @@ describe('placement session resolution order (CORE-2802)', () => {
         expect(result.refusal).toEqual({
             reasonCode: 'workers_requires_session',
             message: WORKERS_REQUIRES_SESSION,
+            // --workers asked for a window, so its refusal reports a window.
+            placement: 'window',
         });
         expect(written).toEqual([]);
     });
