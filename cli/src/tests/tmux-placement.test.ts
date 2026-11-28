@@ -441,6 +441,21 @@ describe('placement session resolution order (CORE-2802)', () => {
         expect(written).toEqual([]);
     });
 
+    it('keeps the announced fallback for a configured workers rule with no session', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        // A role rule states a preference; only the flag the caller names is refused.
+        const result = resolvePlacement({ role: 'worker', insideTmux: false }, {
+            ...config({ version: 1, placement: { worker: 'workers' } }),
+            env: NO_TMUX,
+        });
+        expect(result.kind).toBe('session');
+        expect(written.join('')).toContain('no tmux session to place this launch in');
+    });
+
     it('announces the new session on stderr only as a last resort', () => {
         const written: string[] = [];
         vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {

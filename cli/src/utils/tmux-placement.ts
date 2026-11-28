@@ -373,14 +373,18 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
         if (worker) {
             return { kind: 'workers', session, target: worker.target, windowName: worker.name, layout: options.layout ?? 'tiled', maxPanes, existingWindow: worker.target.startsWith('@'), socketArgs: socket.args };
         }
-        // `workersTarget` answers null only when there is no session to list windows in, so
-        // this is the same missing target as a bare `--pane <window>` (CORE-2826 review).
-        return {
-            kind: 'refused',
-            maxPanes,
-            socketArgs: socket.args,
-            refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION },
-        };
+        // `workersTarget` answers null only when there is no session to list windows in. The
+        // flag is refused (CORE-2826 review); a configured role rule keeps the announced
+        // fallback, because it states a preference rather than a target the caller named.
+        if (options.workers) {
+            return {
+                kind: 'refused',
+                maxPanes,
+                socketArgs: socket.args,
+                refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION },
+            };
+        }
+        return newSessionPlacement(session, maxPanes, socket.args);
     }
     if (selected === 'window') {
         return session

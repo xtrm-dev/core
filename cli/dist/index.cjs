@@ -68113,12 +68113,15 @@ function resolvePlacement(options, deps = {}) {
     if (worker) {
       return { kind: "workers", session, target: worker.target, windowName: worker.name, layout: options.layout ?? "tiled", maxPanes, existingWindow: worker.target.startsWith("@"), socketArgs: socket.args };
     }
-    return {
-      kind: "refused",
-      maxPanes,
-      socketArgs: socket.args,
-      refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION }
-    };
+    if (options.workers) {
+      return {
+        kind: "refused",
+        maxPanes,
+        socketArgs: socket.args,
+        refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION }
+      };
+    }
+    return newSessionPlacement(session, maxPanes, socket.args);
   }
   if (selected === "window") {
     return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args);
