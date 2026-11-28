@@ -4324,11 +4324,19 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // placement rule resolved the caller's session from its identity (its pane id, or the
     // identity the launcher exported). That session is this launch's parent: the caller
     // works inside it, on another pane or in another window of the same server.
-    if (!parent && !/^\$\d+$/.test(parentSessionId) && placement.session && /^\$\d+$/.test(placement.session)) {
-        parentSessionId = placement.session;
-        const entry = plan.paneOptions.find(option => option.key === '@agent_parent_session');
-        if (entry) entry.value = parentSessionId;
-        dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
+    // CORE-2826: a pane target can now name that session by name (`--pane <session>:<window>`)
+    // and a `--window --session <name>` names it the same way, so the name is resolved to the
+    // id the option records. Empty when the server does not answer for it: never invented.
+    if (!parent && !/^\$\d+$/.test(parentSessionId) && placement.session) {
+        const placementParentSessionId = /^\$\d+$/.test(placement.session)
+            ? placement.session
+            : resolveTmuxSessionIdentity(placement.session, placement.socketArgs)?.sessionId ?? '';
+        if (placementParentSessionId) {
+            parentSessionId = placementParentSessionId;
+            const entry = plan.paneOptions.find(option => option.key === '@agent_parent_session');
+            if (entry) entry.value = parentSessionId;
+            dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
+        }
     }
     plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv }));
     const agentEnv = buildAgentEnv(plan.paneOptions);

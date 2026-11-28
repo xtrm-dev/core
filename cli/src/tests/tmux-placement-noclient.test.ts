@@ -125,7 +125,7 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         await fs.writeFile(runtimePath, [
             '#!/bin/sh',
             'if [ "$1" = "--version" ]; then echo "pi 0.74.2"; exit 0; fi',
-            `printf '%s\\n' "\${XTRM_SESSION_NAME:-}|\${XTRM_SESSION_ID:-}|\${XTRM_SESSION_SOCKET:-}" > ${dumpFile}`,
+            `printf '%s\\n' "\${XTRM_SESSION_NAME:-}|\${XTRM_SESSION_ID:-}|\${XTRM_SESSION_SOCKET:-}|\${XTRM_PARENT_SESSION_ID:-}" > ${dumpFile}`,
             'exec sleep 120',
             '',
         ].join('\n'), { mode: 0o755 });
@@ -212,7 +212,11 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
             .toBe(outcome.worktree.path);
         expect(tmux(['display-message', '-p', '-t', outcome.identity.pane_id, '#{@agent_branch}']).stdout)
             .toBe('xt/pane1');
-        expect(await waitForFile(dumpFile)).toBe(`operator|${sessionId}|${socketPath}\n`);
+        // A child launched from a process without $TMUX records the session placement resolved as
+        // its parent (docs/agent-identity.md): the operator's session, not a session it invented.
+        expect(tmux(['display-message', '-p', '-t', outcome.identity.pane_id, '#{@agent_parent_session}']).stdout)
+            .toBe(sessionId);
+        expect(await waitForFile(dumpFile)).toBe(`operator|${sessionId}|${socketPath}|${sessionId}\n`);
         // The server's after-split-window hook failed after the pane existed; the launch
         // continues and says so instead of dropping a placed pane.
         expect(stderrChunks.join('')).toContain('the pane is at the requested target');
@@ -244,7 +248,7 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         expect(tmux(['display-message', '-p', '-t', outcome.identity.pane_id, '#{session_name}:#{window_name}']).stdout)
             .toBe('operator:placed');
         expect(tmux(['list-sessions', '-F', '#{session_name}']).stdout.split('\n')).toEqual(['operator']);
-        expect(await waitForFile(dumpFile)).toBe(`operator|${sessionId}|${socketPath}\n`);
+        expect(await waitForFile(dumpFile)).toBe(`operator|${sessionId}|${socketPath}|${sessionId}\n`);
     });
 
     it('keeps --new-session working under --json and reports the created session', async () => {
