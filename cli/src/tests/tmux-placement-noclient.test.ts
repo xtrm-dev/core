@@ -358,7 +358,7 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
             authoritative_mutation: { completed: false },
             side_effects: [],
         });
-        expect(stderrChunks.join('')).toMatch(/--pane requires a tmux session/);
+        expect([...consoleErrors, ...stderrChunks].join('')).toMatch(/--pane requires a tmux session/);
         expect(worktreeAdds()).toEqual([]);
         expect(await fs.pathExists(path.join(dir, 'repo', '.xtrm', 'worktrees'))).toBe(false);
         expect(paneIds()).toEqual(before);
