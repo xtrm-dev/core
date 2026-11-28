@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    PANE_TARGET_REQUIRES_SESSION,
     parseLaunchPlacementConfig,
+    WORKERS_REQUIRES_SESSION,
     resolvePlacement,
     resolveSocketBinding,
     validateLayout,
@@ -117,7 +119,12 @@ describe('tmux placement', () => {
     });
 
     it('preserves outside-tmux defaults unless an explicit session exists', () => {
-        expect(resolvePlacement({ window: true, insideTmux: false }, { env: NO_TMUX, exists: () => false })).toMatchObject({ kind: 'session' });
+        // The flag names a target, so with no session it is refused without announcing a
+        // session it will not create; a configured rule states a preference and falls back.
+        expect(resolvePlacement({ window: true, insideTmux: false }, { env: NO_TMUX, exists: () => false })).toMatchObject({
+            kind: 'refused',
+            refusal: { reasonCode: 'window_requires_session', placement: 'window' },
+        });
         expect(resolvePlacement({ role: 'lead', insideTmux: false }, {
             env: NO_TMUX,
             ...config({ version: 1, placement: { lead: 'window' } }),
@@ -383,13 +390,93 @@ describe('placement session resolution order (CORE-2802)', () => {
         })).toMatchObject({ kind: 'window', session: '$3' });
     });
 
-    it('announces the new session on stderr only as a last resort', () => {
+    // CORE-2826: the app host calls with --no-attach --json and no tmux client at all, so it
+    // has no session of its own. `<session>:<window>` names the session it lands in, and the
+    // flag must not be replaced by a new session.
+    it('takes the session of a <session>:<window> pane target from the target itself', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        const result = resolvePlacement({ pane: 'operator:workers', insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result).toMatchObject({ kind: 'pane', session: 'operator', target: 'operator:workers' });
+        expect(written).toEqual([]);
+    });
+
+    it('keeps an absolute pane id independent of any session', () => {
+        const result = resolvePlacement({ pane: '%7', insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result).toMatchObject({ kind: 'pane', target: '%7' });
+        expect(result.session).toBeUndefined();
+    });
+
+    // CORE-2826 review: a bare window name names a window of a session, and with no session
+    // resolved the launch has no target. Creating a new session instead would be the same
+    // silent substitution the <session>:<window> fix removed, reported as status ok.
+    it('refuses a bare window name with no session instead of creating a new session', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        const result = resolvePlacement({ pane: 'workers', insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result.kind).toBe('refused');
+        expect(result.refusal).toEqual({
+            reasonCode: 'pane_target_requires_session',
+            message: PANE_TARGET_REQUIRES_SESSION,
+            // The outcome names a pane, so a --pane refusal reports one.
+            placement: 'pane',
+        });
+        // A refusal states itself; it is not announced as a fallback session.
+        expect(written).toEqual([]);
+    });
+
+    // CORE-2826 review: --workers names a window of a session; with no session resolved it is
+    // the same silent substitution as a bare --pane window, and refused with its own code.
+    it('refuses --workers with no session instead of creating a new session', () => {
         const written: string[] = [];
         vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
             written.push(String(chunk));
             return true;
         }) as never);
         const result = resolvePlacement({ workers: true, insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result.kind).toBe('refused');
+        expect(result.refusal).toEqual({
+            reasonCode: 'workers_requires_session',
+            message: WORKERS_REQUIRES_SESSION,
+            // --workers asked for a window, so its refusal reports a window.
+            placement: 'window',
+        });
+        expect(written).toEqual([]);
+    });
+
+    it('keeps the announced fallback for a configured workers rule with no session', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        // A role rule states a preference; only the flag the caller names is refused.
+        const result = resolvePlacement({ role: 'worker', insideTmux: false }, {
+            ...config({ version: 1, placement: { worker: 'workers' } }),
+            env: NO_TMUX,
+        });
+        expect(result.kind).toBe('session');
+        expect(written.join('')).toContain('no tmux session to place this launch in');
+    });
+
+    it('announces the new session on stderr only as a last resort', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        // A role rule of 'current' with no caller session is the fallback this warning exists
+        // for: the rule asked for the caller's own pane, which this launch does not have.
+        const result = resolvePlacement({ role: 'worker', insideTmux: false }, {
+            ...config({ version: 1, placement: { worker: 'current' } }),
+            env: NO_TMUX,
+        });
         expect(result.kind).toBe('session');
         expect(written.join('')).toContain('no tmux session to place this launch in');
     });

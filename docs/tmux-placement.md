@@ -1,6 +1,6 @@
 # Tmux placement
 
-Status: CORE-2802. Scope: where a new seat opens its pane — `xt claude`, `xt pi`, `xt codex --window`, and `xt attach --fresh`.
+Status: CORE-2802, CORE-2826. Scope: where a new seat opens its pane — `xt claude`, `xt pi`, `xt codex --window`, and `xt attach --fresh`.
 
 This document is the single placement rule. It never moves or kills an existing pane; placement applies to new launches only.
 
@@ -16,7 +16,7 @@ The target session is resolved in this order. The first source that resolves win
 
 | Order | Source | How it resolves |
 |---|---|---|
-| 1 | Explicit flag | `--session <name>` (or `--pane <id>`/`<session>:<window>` for a pane target). |
+| 1 | Explicit flag | `--session <name>` (or `--pane <id>`/`<session>:<window>` for a pane target). A `<session>:<window>` target names the session itself, so the caller needs no session of its own. |
 | 2 | The dispatcher's own session | In order: `$TMUX_PANE` (the pane the launch runs in), `$TMUX` (the client's session), `XTRM_SESSION_ID`, `XTRM_SESSION_NAME`, `XTRM_PARENT_SESSION_ID`, `XTRM_PARENT_PANE_ID`. Each value is confirmed with one `tmux display-message` query against the socket that identity came from, and skipped when stale or unconfirmed. |
 | 3 | The configured default | `session` in `~/.xtrm/config/launch.json` (or the file named by `XTRM_LAUNCH_CONFIG`). |
 | 4 | A new session | Last resort only, when a flag or a role rule asked for a session and none resolved. The launcher writes one warning to stderr: `warning: no tmux session to place this launch in; launching a new session instead`. A plain launch that asked for no placement outside tmux creates its session without a warning, because that session is the product, not a fallback. |
@@ -63,7 +63,31 @@ Inside the target session, the existing role rules apply:
 
 A launch with no placement at all stays in the caller's own pane when `$TMUX` is set. Without `$TMUX` it opens a window in the target session, and creates a new session (silently) when nothing resolved.
 
-`--window` needs a session, not a client: a caller without `$TMUX` whose session order 2 resolves may use it.
+`--window` needs a session, not a client: a caller without `$TMUX` whose session order 2 resolves may use it, and `--window --session <s>` needs neither.
+
+### Placement without a tmux client (CORE-2826)
+
+A caller with no attached client — the thread app host is one: it runs with `--no-attach --json`, no `$TMUX` and no exported identity — places a launch through the flags alone. Each flag reaches its target on the server named by `XTRM_SESSION_SOCKET`:
+
+| Flag | Target |
+|---|---|
+| `--pane <session>:<window>` | A pane split into that window of that session. The session comes from the target, so no caller session is needed. |
+| `--pane %<id>` | That pane, on the recorded socket. |
+| `--window [--session <s>] [--window-name <n>]` | A new window in `<s>`, named by `--window-name`. |
+| `--new-session` | A new session named after the seat. |
+
+Every one of them accepts `--json` with `--no-attach`, and the outcome names what the server holds: `identity.session_name` and `identity.tmux_session_id` of the session the pane is in, `identity.pane_id` of the created pane. A placement into an existing session reports `authoritative_mutation.kind = interactive-session.pane-placed` for a pane and `interactive-session.window-created` for a window, with `tmux.pane.created` or `tmux.window.created` as its side effect, never `tmux.session.created`. That side effect names the resource the verb created: the pane id for a pane, the window id for a window, with the pane id still in the `identity` block. An unsupported combination is refused before any side effect — no worktree, no branch, no pane:
+
+```text
+  ✗ --window requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config
+  ✗ --pane requires a tmux session: pass <session>:<window>, or set "session" in the launch config
+  ✗ --workers requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config
+  ✗ --json requires --no-attach
+```
+
+A bare `--pane <window>`, `--workers` and `--window` each name a window of a session. With no session resolved there is no target, and the launcher refuses the flag instead of creating a session it did not ask for; it states the refusal alone, without first announcing the session it would not create. A role rule in the launch config (`"placement": {"worker": "workers"}`) states a preference rather than a target, so it keeps the announced fallback of order 4; the refusal applies to the flags the caller names. With `--json` the refusal is a `xtrm.command-outcome.v1` object with `status: "rejected"`, `runtime` naming the runtime that refused, `reason_code: "pane_target_requires_session"`, `"workers_requires_session"` or `"window_requires_session"`, and no side effects.
+
+A server whose global `after-new-window` or `after-split-window` hook needs a client — for example `refresh-client -S` — runs that hook after the pane exists and reports the hook's failure as the create verb's exit status (`no current client`). The launcher does not lose the pane: when the verb printed a pane id and that pane exists on the placement socket inside the session the placement resolved, the launch continues with one warning and reports the pane. A create that printed no such pane still fails. The `--json` outcome carries the same fact as a `tmux.create.hook-reported-failure` side effect with status `degraded`, so no reader depends on a warning stream.
 
 ## Configuration
 
@@ -126,6 +150,7 @@ tmux rewrites a TAB inside a format argument to `_` under a non-UTF-8 locale (`L
 ## Tests
 
 - `cli/src/tests/tmux-placement.test.ts`: the resolution order, one case per source and per socket rule, with `env: {}` or an explicit env so a case never depends on the host.
+- `cli/src/tests/tmux-placement-noclient.test.ts`: a private tmux server with no attached client, carrying the operator's `refresh-client -S` hooks. `--pane <session>:<window>`, `--window --session` and `--new-session` each place the pane where asked under `--no-attach --json`, the outcome names the real session id, name and pane, the placed pane carries the placement identity, a refused combination leaves no worktree, branch or pane, and a create that placed nothing still fails.
 - `cli/src/tests/tmux-detached-output-session.test.ts`: the shipped listing format and the shipped `xt pi --json` launcher argv against a private tmux server, so a TAB separator that the operator's tmux collapses fails the test instead of silently reporting the detached session as gone.
 - `cli/src/tests/tmux-placement-session.test.ts`: private tmux servers under a private `TMUX_TMPDIR`. The resolver gets the caller's environment only, never a binding, and its runner fails any call it did not expect to be bound — so the test fails on a tree whose placement does not bind. A caller without `$TMUX` places a worker in `operator:workers`, four launches fill the window, the fifth rolls over to `workers-2`, a caller in a second session stays in that session, two servers that both hold `%0` are told apart by their sockets, a dead recorded socket creates on the default server without starting a server at the dead path, an identity with no known socket is refused, and the last resort writes the warning.
 - `cli/src/tests/codex-worktree-session.test.ts`: `xt codex --window` binds its window to the resolved session without `$TMUX`, takes order 3 when the caller carries no identity, and refuses a caller whose session nothing resolves.

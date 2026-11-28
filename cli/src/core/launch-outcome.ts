@@ -12,6 +12,21 @@ export interface DetachedLaunchOutcomeInput {
     branchName: string;
     metadataPersisted: boolean;
     insideTmux?: boolean;
+    /**
+     * CORE-2826: where the pane went. A placement into an existing session creates no
+     * session, so the outcome must not claim one.
+     */
+    placement?: 'session' | 'window' | 'pane';
+    /**
+     * CORE-2826 review: a window placement's own id. The side effect names the window it
+     * created, and the pane id stays in `identity.pane_id` where the pane belongs.
+     */
+    windowId?: string | null;
+    /**
+     * CORE-2826 review: tmux reported a failure after the pane existed, which the launch
+     * tolerates. It is reported as a degraded side effect, not on stderr alone.
+     */
+    hookWarning?: string | null;
 }
 
 export function checkStructuredLaunchOptions(input: {
@@ -22,11 +37,13 @@ export function checkStructuredLaunchOptions(input: {
     role?: boolean;
     insideTmux?: boolean;
     newSession?: boolean;
+    /** CORE-2826: an explicit pane target makes a new session unnecessary. */
+    targeted?: boolean;
 }): { ok: true } | { ok: false; error: string } {
     if (!input.json) return { ok: true };
     if (input.attach) return { ok: false, error: '--json requires --no-attach' };
     if (input.reuse) return { ok: false, error: '--json cannot be combined with --reuse' };
-    if (input.role && input.insideTmux && !input.newSession) {
+    if (input.role && input.insideTmux && !input.newSession && !input.targeted) {
         return { ok: false, error: '--no-attach requires --new-session for role launches inside tmux' };
     }
     if (input.sessionSlug !== undefined) {
@@ -138,6 +155,9 @@ function assertDetachedLaunchInput(input: DetachedLaunchOutcomeInput): void {
     if (!/^%[0-9]+$/.test(input.paneId)) {
         throw new Error('xtrm.command-outcome.v1: invalid paneId');
     }
+    if (input.windowId != null && !/^@[0-9]+$/.test(input.windowId)) {
+        throw new Error('xtrm.command-outcome.v1: invalid windowId');
+    }
 }
 
 export function action(
@@ -156,8 +176,76 @@ export function action(
     };
 }
 
+/**
+ * The summary line for one placement (CORE-2826 review, finding 4). A lookup instead of a
+ * nested ternary: each placement says what it created and what it does not assert.
+ */
+function placementSummary(placement: NonNullable<DetachedLaunchOutcomeInput['placement']>, persisted: boolean, runtime: string): string {
+    if (placement === 'session') {
+        return persisted
+            ? `Detached ${runtime} session created; runtime readiness is not asserted.`
+            : `Detached ${runtime} session created, but exact resume metadata was not persisted.`;
+    }
+    if (placement === 'window') return `Detached ${runtime} window created in the requested tmux session; runtime readiness is not asserted.`;
+    return `Detached ${runtime} pane created at the requested tmux target; runtime readiness is not asserted.`;
+}
+
+/**
+ * The id a placement's `tmux.<placement>.created` side effect names (CORE-2826 review,
+ * finding 3): the session for a new session, the window for a new window, the pane for a
+ * pane — the resource the verb created, not whichever id happened to be closest to hand.
+ */
+function placementTargetId(
+    placement: NonNullable<DetachedLaunchOutcomeInput['placement']>,
+    input: DetachedLaunchOutcomeInput,
+): string | null {
+    if (placement === 'session') return input.tmuxSessionId;
+    if (placement === 'window') return input.windowId ?? input.paneId;
+    return input.paneId;
+}
+
+/**
+ * A launch refused before it created anything (CORE-2826 review). Only the fields a rejection
+ * must state are filled: there is no runtime identity, no worktree and no side effect yet.
+ */
+/**
+ * The mutation a placement performs. A window and a pane are different resources, so the kind
+ * names the one the launch would have created (CORE-2826 review).
+ */
+function mutationKind(placement: 'session' | 'window' | 'pane'): string {
+    if (placement === 'session') return 'interactive-session.created';
+    if (placement === 'window') return 'interactive-session.window-created';
+    return 'interactive-session.pane-placed';
+}
+
+export function buildRefusedLaunchOutcome(input: {
+    runtime: 'pi' | 'claude';
+    reasonCode: string;
+    summary: string;
+    placement?: 'session' | 'window' | 'pane';
+}): CommandOutcomeV1 {
+    assertOutcomeString('reasonCode', input.reasonCode, 64);
+    // The schema caps the summary at 240 characters; a refusal states itself inside that.
+    assertOutcomeString('summary', input.summary, 240);
+    return {
+        schema_version: 'xtrm.command-outcome.v1',
+        status: 'rejected',
+        reason_code: input.reasonCode,
+        summary: input.summary,
+        // The runtime that refused: nothing ran, so there is no version to report.
+        runtime: { name: input.runtime, version: null },
+        authoritative_mutation: {
+            completed: false,
+            kind: mutationKind(input.placement ?? 'session'),
+        },
+        side_effects: [],
+        next_actions: [],
+    };
+}
+
 export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): CommandOutcomeV1 {
     assertDetachedLaunchInput(input);
+    const placement = input.placement ?? 'session';
     const safetyProfile = input.runtime === 'pi'
         ? {
             name: 'pi-native',
@@ -178,9 +266,7 @@ export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): C
         reason_code: input.metadataPersisted
             ? 'session_created_readiness_unverified'
             : 'session_created_metadata_not_persisted',
-        summary: input.metadataPersisted
-            ? `Detached ${input.runtime} session created; runtime readiness is not asserted.`
-            : `Detached ${input.runtime} session created, but exact resume metadata was not persisted.`,
+        summary: placementSummary(placement, input.metadataPersisted, input.runtime),
         runtime: { name: input.runtime, version: input.runtimeVersion },
         identity: {
             thread_id: null,
@@ -192,10 +278,20 @@ export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): C
         readiness: { status: 'unverified', source: 'tmux-pane' },
         safety_profile: safetyProfile,
         persistence: { completed: input.metadataPersisted, kind: 'worktree.session-metadata' },
-        authoritative_mutation: { completed: true, kind: 'interactive-session.created' },
+        authoritative_mutation: { completed: true, kind: mutationKind(placement) },
         side_effects: [
             { kind: 'worktree.created', status: 'ok', id: input.sessionSlug },
-            { kind: 'tmux.session.created', status: 'ok', id: input.tmuxSessionId },
+            {
+                kind: `tmux.${placement}.created`,
+                status: 'ok',
+                id: placementTargetId(placement, input),
+            },
+            // The launch kept a pane that tmux reported a failure for, because an after-* hook
+            // needed a client that does not exist here. The pane exists; the exit status did not
+            // describe it, and this entry is where a reader learns that (CORE-2826 review).
+            ...(input.hookWarning
+                ? [{ kind: 'tmux.create.hook-reported-failure', status: 'degraded' as const, id: input.paneId }]
+                : []),
             { kind: 'runtime.readiness', status: 'skipped', id: null },
         ],
         next_actions: [

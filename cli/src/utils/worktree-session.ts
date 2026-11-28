@@ -19,6 +19,7 @@ import { resolveGitEmail } from '../core/git-identity.js';
 import { setWorktreeIssue } from '../core/trailer-hooks.js';
 import {
     buildDetachedLaunchOutcome,
+    buildRefusedLaunchOutcome,
     checkStructuredLaunchPaths,
     checkStructuredLaunchOptions,
     LIVE_SESSION_LISTING_FORMAT,
@@ -32,7 +33,7 @@ import {
     XTRM_SESSION_ID_VAR,
 } from '../core/session-identity.js';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
-import { placementCreateArgs, resolvePlacement, validateLayout, WINDOW_REQUIRES_SESSION, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
+import { placementCreateArgs, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
 
 /**
  * Hard ceiling for the turn-1 shell command length. tmux new-session refuses
@@ -2805,6 +2806,49 @@ function resolveTmuxSessionIdentity(session: string, socketArgs: string[] = []):
     return sessionId && sessionName ? { sessionId, sessionName } : null;
 }
 
+/**
+ * The version line a runtime reports, sanitised for the outcome (CORE-2826: the targeted
+ * placement path reports the same `runtime` block as the detached one). Null when the
+ * runtime cannot answer — the outcome never invents a version.
+ */
+function readRuntimeVersion(runtimeExecutable: string, cwd: string): string | null {
+    const result = spawnSync(runtimeExecutable, ['--version'], {
+        cwd,
+        stdio: 'pipe',
+        encoding: 'utf8',
+        timeout: 5_000,
+    });
+    const line = result.status === 0
+        ? (result.stdout ?? '').trim().split(/\r?\n/, 1)[0]?.slice(0, 128) ?? ''
+        : '';
+    return sanitizeRuntimeVersion(line);
+}
+
+/**
+ * The pane id a targeted create verb printed (CORE-2826). `new-window`/`split-window` with
+ * `-P -F '#{pane_id}'` print it before their `after-*` hooks run, so it survives a hook
+ * failure; anything else on stdout is not a pane id and is not trusted.
+ */
+function createdPaneId(stdout: string | undefined): string {
+    const lines = String(stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const last = lines.at(-1) ?? '';
+    return /^%\d+$/.test(last) ? last : '';
+}
+
+/**
+ * The window a placed pane belongs to (CORE-2826 review). A window placement creates a
+ * window, so its outcome side effect names the window id; the pane id stays in the
+ * `identity` block. Null when tmux cannot answer, so the caller can fall back.
+ */
+function resolvePaneWindowId(paneId: string, socketArgs: string[]): string | null {
+    if (!/^%\d+$/.test(paneId)) return null;
+    const r = spawnSync('tmux', [...socketArgs, 'display-message', '-p', '-t', paneId, '#{window_id}'], {
+        encoding: 'utf8', stdio: 'pipe',
+    });
+    const windowId = (r.stdout ?? '').trim();
+    return r.status === 0 && /^@\d+$/.test(windowId) ? windowId : null;
+}
+
 function currentTmuxSessionId(): string {
     if (!process.env.TMUX) return '';
     const r = spawnSync('tmux', ['display-message', '-p', '-F', '#{session_id}'], {
@@ -3362,20 +3406,40 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
 
     // --window: a sibling window in the caller's session (CORE-2390, CORE-2802). It is
     // always detached (the dispatcher keeps its own view) and is its own transport, so it
-    // cannot combine with a new session or the JSON outcome. A caller without $TMUX still
-    // has a session when the placement rule resolved one from its identity.
+    // cannot combine with a new session. A caller without $TMUX still has a session when
+    // the placement rule resolved one from its identity. CORE-2826: it does combine with
+    // the JSON outcome — the app host launches with `--no-attach --json` and has no client.
+    const structuredOutput = Boolean(opts.json);
+    // CORE-2826 review: a placement the resolver refuses has no target to place — the flag
+    // named a window and no session resolved, so creating a session instead would be the
+    // silent substitution this issue removed. It runs before the --window checks so one
+    // refusal states itself once, with the JSON caller's reason code. Refused before
+    // repository discovery, so it costs no worktree, branch or pane.
+    if (resolvedPlacement.refusal) {
+        if (structuredOutput) {
+            process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
+                runtime,
+                reasonCode: resolvedPlacement.refusal.reasonCode,
+                summary: resolvedPlacement.refusal.message,
+                // The placement the caller asked for, so a --workers refusal does not report
+                // itself as a pane placement (CORE-2826 review).
+                placement: resolvedPlacement.refusal.placement,
+            }))}\n`);
+        }
+        console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));
+        process.exit(1);
+    }
+
+    // The missing-session refusal lives in the resolver now (window_requires_session), so it
+    // states itself once and with a reason code; only the transport conflict remains here.
     if (opts.window) {
-        const conflict = !resolvedPlacement.session ? WINDOW_REQUIRES_SESSION
-            : newSession ? '--window cannot combine with --new-session or --subordinate'
-                : opts.json ? '--window cannot combine with --json'
-                    : null;
+        const conflict = newSession ? '--window cannot combine with --new-session or --subordinate' : null;
         if (conflict) {
             console.error(kleur.red(`\n  ✗ ${conflict}\n`));
             process.exit(1);
         }
     }
 
-    const structuredOutput = Boolean(opts.json);
     const structuredCheck = checkStructuredLaunchOptions({
         json: structuredOutput,
         attach,
@@ -3384,6 +3448,9 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         role: Boolean(roleName),
         insideTmux: Boolean(process.env.TMUX),
         newSession: Boolean(newSession),
+        // CORE-2826: a pane or window target is the transport a caller without a client
+        // asked for, so it needs no session of its own to be created.
+        targeted: resolvedPlacement.kind === 'pane' || resolvedPlacement.kind === 'window' || resolvedPlacement.kind === 'workers',
     });
     if (!structuredCheck.ok) {
         console.error(kleur.red(`\n  ✗ ${structuredCheck.error}\n`));
@@ -4292,11 +4359,19 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // placement rule resolved the caller's session from its identity (its pane id, or the
     // identity the launcher exported). That session is this launch's parent: the caller
     // works inside it, on another pane or in another window of the same server.
-    if (!parent && !/^\$\d+$/.test(parentSessionId) && placement.session && /^\$\d+$/.test(placement.session)) {
-        parentSessionId = placement.session;
-        const entry = plan.paneOptions.find(option => option.key === '@agent_parent_session');
-        if (entry) entry.value = parentSessionId;
-        dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
+    // CORE-2826: a pane target can now name that session by name (`--pane <session>:<window>`)
+    // and a `--window --session <name>` names it the same way, so the name is resolved to the
+    // id the option records. Empty when the server does not answer for it: never invented.
+    if (!parent && !/^\$\d+$/.test(parentSessionId) && placement.session) {
+        const placementParentSessionId = /^\$\d+$/.test(placement.session)
+            ? placement.session
+            : resolveTmuxSessionIdentity(placement.session, placement.socketArgs)?.sessionId ?? '';
+        if (placementParentSessionId) {
+            parentSessionId = placementParentSessionId;
+            const entry = plan.paneOptions.find(option => option.key === '@agent_parent_session');
+            if (entry) entry.value = parentSessionId;
+            dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
+        }
     }
     plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv }));
     const agentEnv = buildAgentEnv(plan.paneOptions);
@@ -4570,14 +4645,45 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             return { status: result.status, stdout: String(result.stdout ?? '') };
         }));
 
+    // CORE-2826: the session a targeted create lands in, in server id form, so the
+    // post-create check can tell "the pane exists where it was asked" from "some pane exists".
+    const expectedPlacementSessionId = (effectiveWindow || placementTargeted)
+        ? windowIdentity?.sessionId ?? null
+        : null;
+    /**
+     * CORE-2826: `new-window` and `split-window` run their `after-*` hooks after the pane
+     * exists, and a failing hook becomes the verb's exit status. The operator's global
+     * `refresh-client -S` hook needs a client, which a non-interactive launch has none of, so
+     * a correctly placed pane came back as `no current client`. The pane is the postcondition
+     * that matters: accept the create only when the printed pane exists on this seat's server
+     * inside the session the placement resolved.
+     */
+    const placedPaneExists = (candidate: string): boolean => {
+        if (!/^%\d+$/.test(candidate)) return false;
+        const identity = resolveTmuxSessionIdentity(candidate, seatSocket);
+        if (!identity) return false;
+        return !expectedPlacementSessionId || identity.sessionId === expectedPlacementSessionId;
+    };
+    const noteHookOnlyFailure = (status: number | null, stderr: string | undefined, candidate: string): string => {
+        if (status === 0 || !candidate) return '';
+        const reason = (stderr ?? '').trim() || `exit ${status ?? 'unknown'}`;
+        process.stderr.write(`warning: tmux reported '${reason}' after creating ${candidate}; the pane is at the requested target, so the launch continues\n`);
+        return `tmux reported '${reason}' after creating ${candidate}`;
+    };
+    // Set when a create was tolerated after reporting a failure, so the structured outcome
+    // carries it too and no reader depends on a warning stream (CORE-2826 review).
+    let createHookWarning = '';
+
     // Before the pane exists, so it strictly precedes any runtime start on either
     // transport. See AssignIssueOptions.readyAfterMs.
     const readyAfterMs = Date.now();
 
     if (args.mode === 'bare') {
         const newSess = spawnSync('tmux', [...createArgs, ...envArgs, withPaneUnsets(runtimeCmdString, paneEnv)], { stdio: 'pipe', encoding: 'utf8' });
-        if (newSess.status !== 0) failNewSession((newSess.stderr ?? '').trim());
-        if (effectiveWindow || placementTargeted) windowPaneId = (newSess.stdout ?? '').trim();
+        const placedPane = (effectiveWindow || placementTargeted) ? createdPaneId(newSess.stdout) : '';
+        if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
+        createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
+        if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
         // Server-assigned id, now knowable: publish it onto the session
         // environment so in-session readers observe the same identity the
         // launcher holds. Absent when tmux cannot answer — never invented.
@@ -4590,8 +4696,10 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         const newSess = spawnSync('tmux', [...createArgs, ...envArgs, withPaneUnsets(buildBufferedRuntimeCommand(runtimeBuffer), paneEnv)], {
             stdio: 'pipe', encoding: 'utf8',
         });
-        if (newSess.status !== 0) failNewSession((newSess.stderr ?? '').trim());
-        if (effectiveWindow || placementTargeted) windowPaneId = (newSess.stdout ?? '').trim();
+        const placedPane = (effectiveWindow || placementTargeted) ? createdPaneId(newSess.stdout) : '';
+        if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
+        createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
+        if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
 
         const consumerReady = spawnSync('tmux', [...seatSocket, 'wait-for', `${runtimeBuffer}-consumer-ready`], {
             stdio: 'pipe',
@@ -4677,6 +4785,41 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
 
     if (effectiveWindow || placementTargeted) {
         if (placement.layout) spawnSync('tmux', [...seatSocket, 'select-layout', '-t', paneId, placement.layout], { stdio: 'pipe' });
+        if (structuredOutput) {
+            // CORE-2826: this path answered only the shell line, so `--json` silently lost the
+            // outcome — and the caller that most needs it (the app host) has no client and
+            // always asks for JSON. The identity is read back from the placed pane: the
+            // session exists already, and plan.sessionName names a session this launch never
+            // created.
+            const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
+            if (!paneId || !placedIdentity?.sessionName) {
+                process.stderr.write(kleur.red('\n  ✗ Could not resolve the placed pane and its session\n'));
+                process.exit(1);
+            }
+            const outcome = buildDetachedLaunchOutcome({
+                runtime,
+                runtimeVersion: readRuntimeVersion(runtimeExecutable, worktreePath),
+                sessionSlug,
+                sessionName: placedIdentity.sessionName,
+                tmuxSessionId: placedIdentity.sessionId ?? null,
+                paneId,
+                worktreePath,
+                branchName,
+                metadataPersisted,
+                insideTmux,
+                placement: placementKind === 'pane'
+                    ? 'pane'
+                    : placementKind === 'workers' && placement.existingWindow ? 'pane' : 'window',
+                // CORE-2826 review: a window placement's side effect names the window it
+                // created; the pane stays in the identity block.
+                windowId: placementKind === 'pane' || (placementKind === 'workers' && placement.existingWindow)
+                    ? null
+                    : resolvePaneWindowId(paneId, seatSocket),
+                hookWarning: createHookWarning || null,
+            });
+            process.stdout.write(`${JSON.stringify(outcome)}\n`);
+            process.exit(0);
+        }
         // One line, same shape as --no-attach: <caller session>:<pane_id>. CORE-2802: the
         // resolved session may be an id ($N), so the observed name is what the caller reads.
         process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ''}:${paneId}\n`);
@@ -4700,16 +4843,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 process.exit(1);
             }
             const tmuxSessionId = sessionIdentity.sessionId;
-            const versionResult = spawnSync(runtimeExecutable, ['--version'], {
-                cwd: worktreePath,
-                stdio: 'pipe',
-                encoding: 'utf8',
-                timeout: 5_000,
-            });
-            const runtimeVersionLine = versionResult.status === 0
-                ? (versionResult.stdout ?? '').trim().split(/\r?\n/, 1)[0]?.slice(0, 128) ?? ''
-                : '';
-            const runtimeVersion = sanitizeRuntimeVersion(runtimeVersionLine);
+            const runtimeVersion = readRuntimeVersion(runtimeExecutable, worktreePath);
             const outcome = buildDetachedLaunchOutcome({
                 runtime,
                 runtimeVersion,
@@ -4721,6 +4855,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 branchName,
                 metadataPersisted,
                 insideTmux,
+                hookWarning: createHookWarning || null,
             });
             process.stdout.write(`${JSON.stringify(outcome)}\n`);
         } else {
