@@ -197,7 +197,8 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(stderrChunks.join('')).toContain('tmux placement failed: no current client');
         // CORE-2827 review: the rollback names what it took back.
         expect(stderrChunks.join('')).toContain('↩ rolled back: removed worktree');
-        expect(stderrChunks.join('')).toContain('deleted branch xt/roll');
+        // One line says what went: the tree and the branch it created (CORE-2827 review).
+        expect(stderrChunks.join('')).toContain(`↩ rolled back: removed worktree ${addedWorktreePath} and branch xt/roll`);
         expect(addedWorktreePath).not.toBe('');
         expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
         expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
@@ -233,7 +234,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(fs.pathExistsSync(reusedPath)).toBe(true);
     });
 
-    it('refuses an unknown --parent after taking the worktree back (CORE-2827 review)', async () => {
+    it('refuses an unknown --parent before the worktree exists (CORE-2827 review)', async () => {
         installMock({ sessionExists: false });
         const { launchWorktreeSession } = await import('../utils/worktree-session.js');
 
@@ -248,8 +249,12 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         })).rejects.toThrow('exit:1');
 
         expect(stderrChunks.join('')).toContain("--parent 'nosuch': tmux session not found");
-        expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
-        expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
+        // Validated before provisioning, so there is nothing to take back: no worktree, no
+        // branch, and no cleanup to announce (CORE-2827 review, structural fix).
+        expect(gitCalls).not.toContainEqual(['branch', '-D', 'xt/roll']);
+        expect(gitVerbPairs()).not.toContain('worktree add');
+        expect(gitVerbPairs()).not.toContain('worktree remove');
+        expect(stderrChunks.join('')).not.toContain('rolled back');
         // Refused before the create verb: no pane was made, so none is killed.
         expect(tmuxCalls.filter((call) => ['new-window', 'split-window', 'new-session'].includes(call.argv[0] ?? ''))).toEqual([]);
     });

@@ -97,17 +97,17 @@ A placement that fails after provisioning must not leave the worktree, its branc
 2. The worktree, with `git worktree remove --force`, only when this launch created it.
 3. The branch with `git branch -D`, only when the branch did not exist before the launch.
 
-A launch that continues in a reused worktree removes none of it: that tree may hold work this launch did not create. The same rollback runs on `SIGINT`, `SIGTERM` and `SIGHUP`, and only until the runtime is live in its pane: the launcher disarms those handlers the moment the pane holds the runtime, so a later interrupt cannot remove the tree the runtime is working in.
+A launch that continues in a reused worktree removes none of it: that tree may hold work this launch did not create. Every failure after provisioning throws to one rollback site, so a failure path cannot forget the cleanup. The same rollback runs on `SIGINT`, `SIGTERM` and `SIGHUP`, and only until the runtime is live in its pane: from that moment the handlers still exit but destroy nothing, so a later interrupt cannot remove the tree the runtime is working in.
 
 The rollback states what it took back, and stays silent only when it took nothing:
 
 ```text
-  ↩ rolled back: killed pane %12; removed worktree /repo/.xtrm/worktrees/core-xt-pi-fix; deleted branch xt/fix
+  ↩ rolled back: killed pane %12; removed worktree /repo/.xtrm/worktrees/core-xt-pi-fix and branch xt/fix
 ```
 
 A branch that existed before the launch is named as kept, and never deleted. The codex launcher applies the same branch rule.
 
-One validation runs before any resource exists: an explicit `--pane <target>` is probed with `list-panes -t <target>` on the placement socket, so a target the server does not hold is refused with nothing to roll back.
+Three validations run before any resource exists, so their refusal has nothing to roll back: an explicit `--pane <target>` is probed with `list-panes -t <target>` on the placement socket; `--parent <session>` is resolved on that socket; and the placement flag combinations are checked. A target the server does not hold, or a parent it does not know, is refused by name.
 
 ```text
   ✗ tmux target 'nosuchsession:0' does not exist on the tmux server at /tmp/tmux-1000/private; nothing was created
