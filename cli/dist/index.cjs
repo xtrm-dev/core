@@ -68080,6 +68080,27 @@ function paneTargetSession(target) {
   const [session] = target.split(":");
   return session && TARGET_RE.test(session) ? session : void 0;
 }
+function socketLabel(placement) {
+  const socket = placement.socketArgs[0] === "-S" ? placement.socketArgs[1] : void 0;
+  return socket ? `the tmux server at ${socket}` : "the default tmux server";
+}
+function placementTargetRefusal(placement, deps = {}) {
+  const server = socketLabel(placement);
+  if (placement.kind === "pane" && placement.target) {
+    const probe2 = tmuxRun([...placement.socketArgs, "list-panes", "-t", placement.target, "-F", "#{pane_id}"], deps);
+    if (probe2.status !== 0) {
+      const detail = (probe2.stderr ?? "").trim().split("\n")[0] ?? "";
+      if (/can't find (session|window|pane)|no such (session|window|pane)/i.test(detail)) {
+        return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+      }
+      return `could not inspect tmux target '${placement.target}' on ${server}${detail ? `: ${detail}` : ""}; nothing was created`;
+    }
+    if (!(probe2.stdout ?? "").trim()) {
+      return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+    }
+  }
+  return null;
+}
 function workersTarget(session, maxPanes, socketArgs, deps) {
   if (!session) return null;
   const listing = tmuxCall(socketArgs, ["list-windows", "-t", session, "-F", WINDOWS_LISTING_FORMAT], deps);
@@ -69855,6 +69876,9 @@ function readRuntimeVersion(runtimeExecutable, cwd) {
   const line = result.status === 0 ? (result.stdout ?? "").trim().split(/\r?\n/, 1)[0]?.slice(0, 128) ?? "" : "";
   return sanitizeRuntimeVersion(line);
 }
+function outcomeSummaryText(text) {
+  return text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
+}
 function createdPaneId(stdout) {
   const lines = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const last = lines.at(-1) ?? "";
@@ -69918,6 +69942,8 @@ function refuseModelAfterRollback(worktree) {
     process.exit(1);
   };
 }
+var ProvisioningRefusal = class extends Error {
+};
 function rollbackLauncherWorktree(mainRepoRoot, worktreePath, branchName, deleteBranch) {
   const ledgerPath = canonicalWorktreePath(worktreePath);
   const removal = (0, import_node_child_process11.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], {
@@ -70216,6 +70242,17 @@ async function launchWorktreeSession(opts) {
 `));
     process.exit(1);
   }
+  if (roleName && !attach && Boolean(process.env.TMUX) && !opts.newSession && resolvedPlacement.kind === "current") {
+    console.error(kleur_default.red("\n  \u2717 --no-attach requires --new-session for role launches inside tmux\n"));
+    process.exit(1);
+  }
+  const placementRefusal = placementTargetRefusal(resolvedPlacement);
+  if (placementRefusal) {
+    console.error(kleur_default.red(`
+  \u2717 ${placementRefusal}
+`));
+    process.exit(1);
+  }
   if (roleName && issue2 && prompt && !opts.existingWorktree) {
     console.error(kleur_default.red("\n  \u2717 --issue and --prompt are mutually exclusive; pick one\n"));
     process.exit(1);
@@ -70263,6 +70300,7 @@ async function launchWorktreeSession(opts) {
   let resolvedRole = null;
   let renderedTask;
   let composedTurn1Body = "";
+  let resolvedParentSession;
   let explicitSkillPaths = [];
   let claudePackEntries = [];
   const renderIssue = Boolean(issue2) && !opts.existingWorktree;
@@ -70480,6 +70518,16 @@ async function launchWorktreeSession(opts) {
       console.error(kleur_default.dim("    xt worktree clean --orphans --yes\n"));
       process.exit(1);
     }
+    if (opts.parent) {
+      const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
+      if (!resolved) {
+        console.error(kleur_default.red(`
+  \u2717 --parent '${opts.parent}': tmux session not found
+`));
+        process.exit(1);
+      }
+      resolvedParentSession = resolved;
+    }
     const branchExistedBefore = (0, import_node_child_process11.spawnSync)("git", ["rev-parse", "--verify", branchName], {
       cwd: mainRepoRoot,
       stdio: "pipe"
@@ -70590,6 +70638,8 @@ async function launchWorktreeSession(opts) {
     worktreePath,
     branchName,
     branchCreatedByLauncher,
+    // CORE-2827: a reused worktree is not this launch's to remove on failure.
+    worktreeCreatedByLauncher: !existing,
     metadataPersisted,
     modelOverride: model,
     thinkingOverride: thinking,
@@ -70599,6 +70649,7 @@ async function launchWorktreeSession(opts) {
     newSession,
     reuse: opts.reuse,
     parent: opts.parent,
+    parentSessionIdResolved: resolvedParentSession,
     child,
     json: structuredOutput,
     window: Boolean(opts.window),
@@ -70718,133 +70769,374 @@ async function launchTmuxSession(args) {
   const placementWindow = placementKind === "window" || placementKind === "workers";
   const placementTargeted = placementKind === "pane" || placementKind === "workers";
   const effectiveWindow = window || placementWindow;
-  const currentPaneMode = insideTmux && !newSession && !effectiveWindow && !placementTargeted && placementKind === "current" && (args.mode === "role" || attach);
-  if (currentPaneMode && !attach) {
-    process.stderr.write(kleur_default.red(
-      `
-  \u2717 --no-attach requires --new-session (or exit tmux first)
-`
-    ));
-    process.exit(1);
-  }
-  let parentSessionId;
-  if (parent) {
-    const resolved = resolveParentSession(parent, placement.socketArgs);
-    if (!resolved) {
-      process.stderr.write(kleur_default.red(
-        `
-  \u2717 --parent '${parent}': tmux session not found
-`
-      ));
-      process.exit(1);
-    }
-    parentSessionId = resolved;
-  } else if (child) {
-    parentSessionId = currentTmuxSessionId();
-  } else {
-    parentSessionId = currentTmuxSessionId();
-  }
-  const planCommon = {
-    runtime,
-    sessionDisplayName,
-    issue: issue2,
-    parentSessionId,
-    worktreePath,
-    branchName,
-    turn1Body,
-    modelOverride,
-    thinkingOverride,
-    explicitSkillPaths,
-    passthrough,
-    // Filesystem-dependent, so it is resolved here and handed to the plan
-    // builders rather than probed inside them. XTRM-249.
-    channels: runtime === "claude" && specialistsPluginInstalled()
+  let runtimeBuffer = null;
+  let windowPaneId = "";
+  let createdSessionName = "";
+  const seatTmux = (argv) => {
+    (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...argv], { stdio: "ignore" });
   };
-  const plan = args.mode === "role" ? buildRoleTmuxPlan({ ...planCommon, role: args.role }) : buildBareTmuxPlan({ ...planCommon, sessionSlug });
-  const runtimeCmdString = [runtimeExecutable, ...plan.runtimeArgs].map(shellQuote).join(" ");
-  const modelEnv = launcherModelResolution(runtime, plan.runtimeArgs, {
-    worktreePath,
-    mainRepoRoot: args.repoRoot,
-    env: process.env,
-    refuse: refuseModelAfterRollback({
-      mainRepoRoot: args.repoRoot ?? process.cwd(),
+  const discardLaunch = () => {
+    if (!effectiveWindow && !placementTargeted) {
+      if (createdSessionName) seatTmux(["kill-session", "-t", `=${createdSessionName}`]);
+      return;
+    }
+    if (windowPaneId) seatTmux(["kill-pane", "-t", windowPaneId]);
+  };
+  let runtimeLive = false;
+  const announceRollback = (actions) => {
+    if (!actions.length) return;
+    process.stderr.write(kleur_default.yellow(`
+  \u21A9 rolled back: ${actions.join("; ")}
+`));
+  };
+  const rollbackLaunch = () => {
+    const actions = [];
+    if (!effectiveWindow && !placementTargeted) {
+      if (createdSessionName) actions.push(`killed session ${createdSessionName}`);
+    } else if (windowPaneId) {
+      actions.push(`killed pane ${windowPaneId}`);
+    }
+    discardLaunch();
+    if (args.worktreeCreatedByLauncher && args.repoRoot) {
+      actions.push(args.branchCreatedByLauncher ? `removed worktree ${worktreePath} and branch ${branchName}` : `removed worktree ${worktreePath} and kept branch ${branchName}, which existed before this launch`);
+      rollbackLauncherWorktree(args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher));
+    }
+    announceRollback(actions);
+    return actions;
+  };
+  const disarmSignals = () => {
+    process.off("SIGINT", cleanupOnSignal);
+    process.off("SIGTERM", cleanupOnSignal);
+    process.off("SIGHUP", cleanupOnSignal);
+  };
+  const cleanupOnSignal = () => {
+    if (!runtimeLive) {
+      if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
+      rollbackLaunch();
+    }
+    process.exit(1);
+  };
+  process.once("SIGINT", cleanupOnSignal);
+  process.once("SIGTERM", cleanupOnSignal);
+  process.once("SIGHUP", cleanupOnSignal);
+  try {
+    const currentPaneMode = insideTmux && !newSession && !effectiveWindow && !placementTargeted && placementKind === "current" && (args.mode === "role" || attach);
+    let parentSessionId;
+    if (args.parentSessionIdResolved) {
+      parentSessionId = args.parentSessionIdResolved;
+    } else if (parent) {
+      const resolved = resolveParentSession(parent, placement.socketArgs);
+      if (!resolved) throw new ProvisioningRefusal(`--parent '${parent}': tmux session not found`);
+      parentSessionId = resolved;
+    } else if (child) {
+      parentSessionId = currentTmuxSessionId();
+    } else {
+      parentSessionId = currentTmuxSessionId();
+    }
+    const planCommon = {
+      runtime,
+      sessionDisplayName,
+      issue: issue2,
+      parentSessionId,
       worktreePath,
       branchName,
-      branchCreatedByLauncher: args.branchCreatedByLauncher ?? false
-    })
-  });
-  const launchEnv = stripInheritedLaunchEnv(args.identityEnv ?? process.env);
-  const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, { ...args.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: import_node_path24.default.basename(worktreePath) });
-  const dispatcherEnv = args.restoredDispatcher ? withRestoredDispatcher(dispatcher.env, args.restoredDispatcher) : dispatcher.env;
-  if (!parent && dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR]) {
-    parentSessionId = dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR];
-    const entry = plan.paneOptions.find((option) => option.key === "@agent_parent_session");
-    if (entry) entry.value = parentSessionId;
-  } else if (/^\$\d+$/.test(parentSessionId)) {
-    dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
-  }
-  if (!parent && !/^\$\d+$/.test(parentSessionId) && placement.session) {
-    const placementParentSessionId = /^\$\d+$/.test(placement.session) ? placement.session : resolveTmuxSessionIdentity(placement.session, placement.socketArgs)?.sessionId ?? "";
-    if (placementParentSessionId) {
-      parentSessionId = placementParentSessionId;
+      turn1Body,
+      modelOverride,
+      thinkingOverride,
+      explicitSkillPaths,
+      passthrough,
+      // Filesystem-dependent, so it is resolved here and handed to the plan
+      // builders rather than probed inside them. XTRM-249.
+      channels: runtime === "claude" && specialistsPluginInstalled()
+    };
+    const plan = args.mode === "role" ? buildRoleTmuxPlan({ ...planCommon, role: args.role }) : buildBareTmuxPlan({ ...planCommon, sessionSlug });
+    const runtimeCmdString = [runtimeExecutable, ...plan.runtimeArgs].map(shellQuote).join(" ");
+    const modelEnv = launcherModelResolution(runtime, plan.runtimeArgs, {
+      worktreePath,
+      mainRepoRoot: args.repoRoot,
+      env: process.env,
+      refuse: refuseModelAfterRollback({
+        mainRepoRoot: args.repoRoot ?? process.cwd(),
+        worktreePath,
+        branchName,
+        branchCreatedByLauncher: args.branchCreatedByLauncher ?? false
+      })
+    });
+    const launchEnv = stripInheritedLaunchEnv(args.identityEnv ?? process.env);
+    const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, { ...args.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: import_node_path24.default.basename(worktreePath) });
+    const dispatcherEnv = args.restoredDispatcher ? withRestoredDispatcher(dispatcher.env, args.restoredDispatcher) : dispatcher.env;
+    if (!parent && dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR]) {
+      parentSessionId = dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR];
       const entry = plan.paneOptions.find((option) => option.key === "@agent_parent_session");
       if (entry) entry.value = parentSessionId;
+    } else if (/^\$\d+$/.test(parentSessionId)) {
       dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
     }
-  }
-  plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv }));
-  const agentEnv = buildAgentEnv(plan.paneOptions);
-  if (issue2 && !args.restoredDispatcher) {
-    const dispatchStartedMs = Date.now();
-    const recorded = recordDispatcherBinding({
-      ref: issue2,
-      resolution: dispatcher.resolution,
-      workspace: worktreePath
-    });
-    if (recorded.warning) process.stderr.write(recorded.warning);
-    if (recorded.written) {
-      const bindingId = findLaunchBindingId(issue2, {
-        workspace: worktreePath,
-        sinceMs: dispatchStartedMs,
-        participant: dispatcher.resolution.participant
+    if (!parent && !/^\$\d+$/.test(parentSessionId) && placement.session) {
+      const placementParentSessionId = /^\$\d+$/.test(placement.session) ? placement.session : resolveTmuxSessionIdentity(placement.session, placement.socketArgs)?.sessionId ?? "";
+      if (placementParentSessionId) {
+        parentSessionId = placementParentSessionId;
+        const entry = plan.paneOptions.find((option) => option.key === "@agent_parent_session");
+        if (entry) entry.value = parentSessionId;
+        dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
+      }
+    }
+    plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv }));
+    const agentEnv = buildAgentEnv(plan.paneOptions);
+    if (issue2 && !args.restoredDispatcher) {
+      const dispatchStartedMs = Date.now();
+      const recorded = recordDispatcherBinding({
+        ref: issue2,
+        resolution: dispatcher.resolution,
+        workspace: worktreePath
       });
-      if (bindingId) writeSessionBindingId(worktreePath, bindingId);
+      if (recorded.warning) process.stderr.write(recorded.warning);
+      if (recorded.written) {
+        const bindingId = findLaunchBindingId(issue2, {
+          workspace: worktreePath,
+          sinceMs: dispatchStartedMs,
+          participant: dispatcher.resolution.participant
+        });
+        if (bindingId) writeSessionBindingId(worktreePath, bindingId);
+      }
     }
-  }
-  const launchIdentity = resolveLaunchIdentity({ holder: sessionSlug, roleName: args.requestedRole, cwd: worktreePath, forwardInherited: true, env: args.identityEnv });
-  const launchedOption = (key) => plan.paneOptions.find((option) => option.key === key)?.value;
-  writeSessionLaunch(worktreePath, runtime, {
-    role: launchedOption("@agent_role"),
-    requestedRole: args.mode === "role" ? args.requestedRole : void 0,
-    task: launchedOption("@agent_task"),
-    worktree: launchedOption("@agent_worktree"),
-    branch: launchedOption("@agent_branch"),
-    parentSession: launchedOption("@agent_parent_session"),
-    sessionName: plan.sessionName,
-    displayName: sessionDisplayName,
-    // Only what the operator asked for: a role default is re-derived from the
-    // role name, so recording it would freeze a value that may change.
-    model: modelOverride,
-    thinking: thinkingOverride,
-    skills: explicitSkillPaths
-  });
-  const initialPromptEnv = piInitialPromptEnv(runtime, hasInitialPrompt);
-  if (currentPaneMode) {
-    const sessionEnv = buildSessionIdentityEnv(resolveCurrentTmuxSessionIdentity());
-    const paneId2 = callerPaneId();
-    if (!paneId2) {
-      process.stderr.write(kleur_default.red("\n  \u2717 Could not resolve current pane id\n"));
-      process.exit(1);
+    const launchIdentity = resolveLaunchIdentity({ holder: sessionSlug, roleName: args.requestedRole, cwd: worktreePath, forwardInherited: true, env: args.identityEnv });
+    const launchedOption = (key) => plan.paneOptions.find((option) => option.key === key)?.value;
+    writeSessionLaunch(worktreePath, runtime, {
+      role: launchedOption("@agent_role"),
+      requestedRole: args.mode === "role" ? args.requestedRole : void 0,
+      task: launchedOption("@agent_task"),
+      worktree: launchedOption("@agent_worktree"),
+      branch: launchedOption("@agent_branch"),
+      parentSession: launchedOption("@agent_parent_session"),
+      sessionName: plan.sessionName,
+      displayName: sessionDisplayName,
+      // Only what the operator asked for: a role default is re-derived from the
+      // role name, so recording it would freeze a value that may change.
+      model: modelOverride,
+      thinking: thinkingOverride,
+      skills: explicitSkillPaths
+    });
+    const initialPromptEnv = piInitialPromptEnv(runtime, hasInitialPrompt);
+    if (currentPaneMode) {
+      const sessionEnv = buildSessionIdentityEnv(resolveCurrentTmuxSessionIdentity());
+      const paneId2 = callerPaneId();
+      if (!paneId2) throw new ProvisioningRefusal("Could not resolve current pane id");
+      const previousInstanceId = issue2 ? ((0, import_node_child_process11.spawnSync)("tmux", ["show-options", "-p", "-t", paneId2, "-qv", "@agent_instance_id"], {
+        encoding: "utf8",
+        stdio: "pipe"
+      }).stdout ?? "").trim() : "";
+      applyPaneOptions(paneId2, plan.paneOptions, void 0, { mainRoot: args.repoRoot });
+      runtimeLive = true;
+      disarmSignals();
+      if (args.mode === "role") {
+        emitAgentRoleLaunched({
+          pane: paneId2,
+          session: currentTmuxSessionId(),
+          bead: issue2 ?? "",
+          role: args.role.name,
+          parent: parentSessionId,
+          worktree: worktreePath,
+          branch: branchName,
+          task_prompt_renderer: args.renderedTask ? "success" : "not_requested",
+          task_prompt_hash: args.renderedTask?.promptHash ?? "",
+          task_prompt_components: args.renderedTask ? JSON.stringify(args.renderedTask.components) : ""
+        });
+      }
+      if (!issue2) {
+        const runtimeResult = (0, import_node_child_process11.spawnSync)(runtimeExecutable, plan.runtimeArgs, {
+          cwd: worktreePath,
+          stdio: "inherit",
+          env: { ...launchEnv, ...modelEnv, ...claudeMcpEnv(runtime), ...agentEnv, ...sessionEnv, ...dispatcherEnv, ...launchIdentity.env, ...initialPromptEnv, PWD: worktreePath }
+        });
+        process.exit(runtimeResult.status ?? 0);
+      }
+      const readyAfterMs2 = Date.now();
+      const runtimeProcess = (0, import_node_child_process11.spawn)(runtimeExecutable, plan.runtimeArgs, {
+        cwd: worktreePath,
+        stdio: "inherit",
+        env: { ...launchEnv, ...modelEnv, ...claudeMcpEnv(runtime), ...agentEnv, ...sessionEnv, ...dispatcherEnv, ...launchIdentity.env, ...initialPromptEnv, PWD: worktreePath }
+      });
+      const runtimeExit = new Promise((resolve11) => {
+        runtimeProcess.once("error", () => resolve11(1));
+        runtimeProcess.once("exit", (code) => resolve11(code ?? 1));
+      });
+      await assignIssueToRuntime(issue2, runtime, paneId2, worktreePath, { previousInstanceId, readyAfterMs: readyAfterMs2 });
+      process.exit(await runtimeExit);
     }
-    const previousInstanceId = issue2 ? ((0, import_node_child_process11.spawnSync)("tmux", ["show-options", "-p", "-t", paneId2, "-qv", "@agent_instance_id"], {
-      encoding: "utf8",
-      stdio: "pipe"
-    }).stdout ?? "").trim() : "";
-    applyPaneOptions(paneId2, plan.paneOptions, void 0, { mainRoot: args.repoRoot });
+    const sessionExists = (name) => {
+      const r = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${name}`], { stdio: "pipe" });
+      return r.status === 0;
+    };
+    if (!window && sessionExists(plan.sessionName)) {
+      if (reuse) {
+        const paneQuery = (0, import_node_child_process11.spawnSync)("tmux", [
+          ...seatSocket,
+          "list-panes",
+          "-t",
+          plan.sessionName,
+          "-F",
+          "#{pane_id}"
+        ], { stdio: "pipe", encoding: "utf8" });
+        const existingPane = (paneQuery.stdout ?? "").trim().split("\n")[0] ?? "";
+        if (!attach) {
+          process.stdout.write(`${plan.sessionName}:${existingPane}
+`);
+          process.exit(0);
+        }
+        const attachCmd2 = chooseAttachCommand(plan.sessionName, insideTmux);
+        const attachResult2 = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...attachCmd2], { stdio: "inherit" });
+        process.exit(attachResult2.status ?? 0);
+      }
+      let suffixed = plan.sessionName;
+      let found = false;
+      for (let i = 0; i < 10; i++) {
+        const candidate = `${plan.sessionName}-${randomSlug(4)}`;
+        if (!sessionExists(candidate)) {
+          suffixed = candidate;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        throw new ProvisioningRefusal(
+          `Could not find a free session name variant for '${plan.sessionName}' \u2014 kill some or pass --reuse`
+        );
+      }
+      plan.sessionName = suffixed;
+    }
+    const identitySession = placement.kind === "pane" && placement.target ? placement.target.includes(":") ? placement.target.split(":", 1)[0] : void 0 : placement.session;
+    const targetSessionIdentity = placement.kind === "pane" && placement.target ? resolveTmuxSessionIdentity(placement.target, placement.socketArgs) : identitySession ? resolveTmuxSessionIdentity(identitySession, placement.socketArgs) : null;
+    const windowIdentity = effectiveWindow || placement.kind === "pane" ? targetSessionIdentity ?? resolveCurrentTmuxSessionIdentity() : null;
+    const launchSocket = placement.socketArgs[1];
+    const newSessionIdentityEnv = windowIdentity ? buildSessionIdentityEnv({ ...windowIdentity, socket: launchSocket }) : buildSessionIdentityEnv({ sessionName: plan.sessionName, socket: launchSocket });
+    const paneEnv = {
+      ...agentEnv,
+      ...newSessionIdentityEnv,
+      ...claudeMcpEnv(runtime),
+      ...dispatcherEnv,
+      ...launchIdentity.env,
+      ...initialPromptEnv,
+      // A tmux session started by `new-session` inherits the tmux SERVER's
+      // environment, not this process's, so exported launch context never
+      // reached the launched runtime. See LAUNCH_FORWARDED_ENV.
+      ...forwardedLaunchEnv(),
+      // XTRM-970: the model this seat runs, after everything that could carry a
+      // stale one from the server's environment.
+      ...modelEnv,
+      // CORE-2524.4: the server's PATH need not hold the gh shim directory, so
+      // the pane gets the launcher's PATH with the shim directory first. Without
+      // this, a launched review posts as the operator instead of the App.
+      PATH: panePath(),
+      // CORE-2816: the runtime inherits this process's environment through
+      // tmux, and this process was started from the caller's directory. A
+      // stale PWD is what made the agent-host extension label panes with the
+      // caller's cwd; it is also what any PWD-reading tool would act on.
+      PWD: worktreePath
+    };
+    const envArgs = [];
+    for (const [k, v] of Object.entries(paneEnv)) envArgs.push("-e", `${k}=${v}`);
+    const failNewSession = (stderr) => {
+      const verb = createArgs[0] === "new-session" ? "tmux new-session failed" : "tmux placement failed";
+      throw new ProvisioningRefusal(`${verb}: ${stderr || "unknown error"}`);
+    };
+    const targetSession = placement.session || currentTmuxSessionId() || plan.sessionName;
+    const createArgs = placementCreateArgs(placement, {
+      targetSession,
+      windowName: windowName ?? plan.sessionName,
+      worktreePath,
+      newSessionName: plan.sessionName
+    });
+    const createdSessionId = () => effectiveWindow || placementTargeted ? null : resolveTmuxSessionId(plan.sessionName, (argv) => {
+      const result = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...argv], { encoding: "utf8", stdio: "pipe" });
+      return { status: result.status, stdout: String(result.stdout ?? "") };
+    });
+    const expectedPlacementSessionId = effectiveWindow || placementTargeted ? windowIdentity?.sessionId ?? null : null;
+    const placedPaneExists = (candidate) => {
+      if (!/^%\d+$/.test(candidate)) return false;
+      const identity = resolveTmuxSessionIdentity(candidate, seatSocket);
+      if (!identity) return false;
+      return !expectedPlacementSessionId || identity.sessionId === expectedPlacementSessionId;
+    };
+    const noteHookOnlyFailure = (status2, stderr, candidate) => {
+      if (status2 === 0 || !candidate) return "";
+      const reason = (stderr ?? "").trim() || `exit ${status2 ?? "unknown"}`;
+      process.stderr.write(`warning: tmux reported '${reason}' after creating ${candidate}; the pane is at the requested target, so the launch continues
+`);
+      return `tmux reported '${reason}' after creating ${candidate}`;
+    };
+    let createHookWarning = "";
+    const readyAfterMs = Date.now();
+    if (args.mode === "bare") {
+      const newSess = (0, import_node_child_process11.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(runtimeCmdString, paneEnv)], { stdio: "pipe", encoding: "utf8" });
+      const placedPane = effectiveWindow || placementTargeted ? createdPaneId(newSess.stdout) : "";
+      if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? "").trim());
+      createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
+      if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
+      else createdSessionName = plan.sessionName;
+      runtimeLive = true;
+      disarmSignals();
+      const bareSessionId = createdSessionId();
+      if (bareSessionId) {
+        (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, bareSessionId], { stdio: "pipe" });
+      }
+    } else {
+      runtimeBuffer = createRuntimeBufferName();
+      const newSess = (0, import_node_child_process11.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(buildBufferedRuntimeCommand(runtimeBuffer), paneEnv)], {
+        stdio: "pipe",
+        encoding: "utf8"
+      });
+      const placedPane = effectiveWindow || placementTargeted ? createdPaneId(newSess.stdout) : "";
+      if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? "").trim());
+      createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
+      if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
+      else createdSessionName = plan.sessionName;
+      runtimeLive = true;
+      disarmSignals();
+      const consumerReady = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "wait-for", `${runtimeBuffer}-consumer-ready`], {
+        stdio: "pipe",
+        encoding: "utf8",
+        timeout: TMUX_CONSUMER_READY_TIMEOUT_MS,
+        killSignal: "SIGTERM"
+      });
+      if (consumerReady.status !== 0) {
+        const stderr = (consumerReady.stderr ?? consumerReady.error?.message ?? "").trim() || "consumer readiness timed out";
+        throw new ProvisioningRefusal(`tmux prompt consumer failed to become ready: ${stderr}`);
+      }
+      const roleSessionId = createdSessionId();
+      if (roleSessionId) {
+        (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, roleSessionId], { stdio: "pipe" });
+      }
+      const bufferedPayload = JSON.stringify({
+        runtimeCmd: runtimeExecutable,
+        runtimeArgs: plan.runtimeArgs,
+        sessionEnv: windowIdentity ? buildSessionIdentityEnv(windowIdentity) : buildSessionIdentityEnv({ sessionId: roleSessionId, sessionName: plan.sessionName })
+      });
+      const loaded = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "load-buffer", "-b", runtimeBuffer, "-"], {
+        input: bufferedPayload,
+        stdio: ["pipe", "pipe", "pipe"],
+        encoding: "utf8"
+      });
+      const signaled = loaded.status === 0 ? (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "wait-for", "-S", `${runtimeBuffer}-ready`], { stdio: "pipe", encoding: "utf8" }) : null;
+      if (loaded.status !== 0 || signaled?.status !== 0) {
+        const stderr = (loaded.stderr ?? signaled?.stderr)?.trim() || "unknown error";
+        throw new ProvisioningRefusal(`tmux prompt transport failed: ${stderr}`);
+      }
+    }
+    const paneId = effectiveWindow || placementTargeted ? windowPaneId : ((0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", plan.sessionName, "-F", "#{pane_id}"], {
+      stdio: "pipe",
+      encoding: "utf8"
+    }).stdout ?? "").trim().split("\n")[0] ?? "";
+    if (!paneId) throw new ProvisioningRefusal("Could not resolve pane id for new session");
+    applyPaneOptions(paneId, plan.paneOptions, (command, argv) => (0, import_node_child_process11.spawnSync)(command, [...seatSocket, ...argv], { stdio: "pipe" }));
+    if (effectiveWindow || placementTargeted) {
+      (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId, "-T", sessionDisplayName], { stdio: "pipe" });
+    }
+    if (issue2) await assignIssueToRuntime(issue2, runtime, paneId, worktreePath, { readyAfterMs });
     if (args.mode === "role") {
       emitAgentRoleLaunched({
-        pane: paneId2,
-        session: currentTmuxSessionId(),
+        pane: paneId,
+        session: plan.sessionName,
         bead: issue2 ?? "",
         role: args.role.name,
         parent: parentSessionId,
@@ -70855,326 +71147,102 @@ async function launchTmuxSession(args) {
         task_prompt_components: args.renderedTask ? JSON.stringify(args.renderedTask.components) : ""
       });
     }
-    if (!issue2) {
-      const runtimeResult = (0, import_node_child_process11.spawnSync)(runtimeExecutable, plan.runtimeArgs, {
-        cwd: worktreePath,
-        stdio: "inherit",
-        env: { ...launchEnv, ...modelEnv, ...claudeMcpEnv(runtime), ...agentEnv, ...sessionEnv, ...dispatcherEnv, ...launchIdentity.env, ...initialPromptEnv, PWD: worktreePath }
-      });
-      process.exit(runtimeResult.status ?? 0);
-    }
-    const readyAfterMs2 = Date.now();
-    const runtimeProcess = (0, import_node_child_process11.spawn)(runtimeExecutable, plan.runtimeArgs, {
-      cwd: worktreePath,
-      stdio: "inherit",
-      env: { ...launchEnv, ...modelEnv, ...claudeMcpEnv(runtime), ...agentEnv, ...sessionEnv, ...dispatcherEnv, ...launchIdentity.env, ...initialPromptEnv, PWD: worktreePath }
-    });
-    const runtimeExit = new Promise((resolve11) => {
-      runtimeProcess.once("error", () => resolve11(1));
-      runtimeProcess.once("exit", (code) => resolve11(code ?? 1));
-    });
-    await assignIssueToRuntime(issue2, runtime, paneId2, worktreePath, { previousInstanceId, readyAfterMs: readyAfterMs2 });
-    process.exit(await runtimeExit);
-  }
-  const sessionExists = (name) => {
-    const r = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${name}`], { stdio: "pipe" });
-    return r.status === 0;
-  };
-  if (!window && sessionExists(plan.sessionName)) {
-    if (reuse) {
-      const paneQuery = (0, import_node_child_process11.spawnSync)("tmux", [
-        ...seatSocket,
-        "list-panes",
-        "-t",
-        plan.sessionName,
-        "-F",
-        "#{pane_id}"
-      ], { stdio: "pipe", encoding: "utf8" });
-      const existingPane = (paneQuery.stdout ?? "").trim().split("\n")[0] ?? "";
-      if (!attach) {
-        process.stdout.write(`${plan.sessionName}:${existingPane}
+    if (effectiveWindow || placementTargeted) {
+      if (placement.layout) (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
+      if (structuredOutput) {
+        const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
+        if (!paneId || !placedIdentity?.sessionName) {
+          throw new ProvisioningRefusal("Could not resolve the placed pane and its session");
+        }
+        const outcome = buildDetachedLaunchOutcome({
+          runtime,
+          runtimeVersion: readRuntimeVersion(runtimeExecutable, worktreePath),
+          sessionSlug,
+          sessionName: placedIdentity.sessionName,
+          tmuxSessionId: placedIdentity.sessionId ?? null,
+          paneId,
+          worktreePath,
+          branchName,
+          metadataPersisted,
+          insideTmux,
+          placement: placementKind === "pane" ? "pane" : placementKind === "workers" && placement.existingWindow ? "pane" : "window",
+          // CORE-2826 review: a window placement's side effect names the window it
+          // created; the pane stays in the identity block.
+          windowId: placementKind === "pane" || placementKind === "workers" && placement.existingWindow ? null : resolvePaneWindowId(paneId, seatSocket),
+          hookWarning: createHookWarning || null
+        });
+        process.stdout.write(`${JSON.stringify(outcome)}
 `);
         process.exit(0);
       }
-      const attachCmd2 = chooseAttachCommand(plan.sessionName, insideTmux);
-      const attachResult2 = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...attachCmd2], { stdio: "inherit" });
-      process.exit(attachResult2.status ?? 0);
-    }
-    let suffixed = plan.sessionName;
-    let found = false;
-    for (let i = 0; i < 10; i++) {
-      const candidate = `${plan.sessionName}-${randomSlug(4)}`;
-      if (!sessionExists(candidate)) {
-        suffixed = candidate;
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      process.stderr.write(kleur_default.red(
-        `
-  \u2717 Could not find a free session name variant for '${plan.sessionName}' \u2014 kill some or pass --reuse
-`
-      ));
-      process.exit(1);
-    }
-    plan.sessionName = suffixed;
-  }
-  const identitySession = placement.kind === "pane" && placement.target ? placement.target.includes(":") ? placement.target.split(":", 1)[0] : void 0 : placement.session;
-  const targetSessionIdentity = placement.kind === "pane" && placement.target ? resolveTmuxSessionIdentity(placement.target, placement.socketArgs) : identitySession ? resolveTmuxSessionIdentity(identitySession, placement.socketArgs) : null;
-  const windowIdentity = effectiveWindow || placement.kind === "pane" ? targetSessionIdentity ?? resolveCurrentTmuxSessionIdentity() : null;
-  const launchSocket = placement.socketArgs[1];
-  const newSessionIdentityEnv = windowIdentity ? buildSessionIdentityEnv({ ...windowIdentity, socket: launchSocket }) : buildSessionIdentityEnv({ sessionName: plan.sessionName, socket: launchSocket });
-  const paneEnv = {
-    ...agentEnv,
-    ...newSessionIdentityEnv,
-    ...claudeMcpEnv(runtime),
-    ...dispatcherEnv,
-    ...launchIdentity.env,
-    ...initialPromptEnv,
-    // A tmux session started by `new-session` inherits the tmux SERVER's
-    // environment, not this process's, so exported launch context never
-    // reached the launched runtime. See LAUNCH_FORWARDED_ENV.
-    ...forwardedLaunchEnv(),
-    // XTRM-970: the model this seat runs, after everything that could carry a
-    // stale one from the server's environment.
-    ...modelEnv,
-    // CORE-2524.4: the server's PATH need not hold the gh shim directory, so
-    // the pane gets the launcher's PATH with the shim directory first. Without
-    // this, a launched review posts as the operator instead of the App.
-    PATH: panePath(),
-    // CORE-2816: the runtime inherits this process's environment through
-    // tmux, and this process was started from the caller's directory. A
-    // stale PWD is what made the agent-host extension label panes with the
-    // caller's cwd; it is also what any PWD-reading tool would act on.
-    PWD: worktreePath
-  };
-  const envArgs = [];
-  for (const [k, v] of Object.entries(paneEnv)) envArgs.push("-e", `${k}=${v}`);
-  let runtimeBuffer = null;
-  let windowPaneId = "";
-  const seatTmux = (argv) => {
-    (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...argv], { stdio: "ignore" });
-  };
-  const discardLaunch = () => {
-    if (!effectiveWindow && !placementTargeted) seatTmux(["kill-session", "-t", plan.sessionName]);
-    else if (windowPaneId) seatTmux(["kill-pane", "-t", windowPaneId]);
-  };
-  const cleanupOnSignal = () => {
-    if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-    discardLaunch();
-    process.exit(1);
-  };
-  process.once("SIGINT", cleanupOnSignal);
-  process.once("SIGTERM", cleanupOnSignal);
-  process.once("SIGHUP", cleanupOnSignal);
-  const failNewSession = (stderr) => {
-    if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-    const verb = createArgs[0] === "new-session" ? "tmux new-session failed" : "tmux placement failed";
-    process.stderr.write(kleur_default.red(`
-  \u2717 ${verb}: ${stderr || "unknown error"}
-`));
-    process.exit(1);
-  };
-  const targetSession = placement.session || currentTmuxSessionId() || plan.sessionName;
-  const createArgs = placementCreateArgs(placement, {
-    targetSession,
-    windowName: windowName ?? plan.sessionName,
-    worktreePath,
-    newSessionName: plan.sessionName
-  });
-  const createdSessionId = () => effectiveWindow || placementTargeted ? null : resolveTmuxSessionId(plan.sessionName, (argv) => {
-    const result = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...argv], { encoding: "utf8", stdio: "pipe" });
-    return { status: result.status, stdout: String(result.stdout ?? "") };
-  });
-  const expectedPlacementSessionId = effectiveWindow || placementTargeted ? windowIdentity?.sessionId ?? null : null;
-  const placedPaneExists = (candidate) => {
-    if (!/^%\d+$/.test(candidate)) return false;
-    const identity = resolveTmuxSessionIdentity(candidate, seatSocket);
-    if (!identity) return false;
-    return !expectedPlacementSessionId || identity.sessionId === expectedPlacementSessionId;
-  };
-  const noteHookOnlyFailure = (status2, stderr, candidate) => {
-    if (status2 === 0 || !candidate) return "";
-    const reason = (stderr ?? "").trim() || `exit ${status2 ?? "unknown"}`;
-    process.stderr.write(`warning: tmux reported '${reason}' after creating ${candidate}; the pane is at the requested target, so the launch continues
-`);
-    return `tmux reported '${reason}' after creating ${candidate}`;
-  };
-  let createHookWarning = "";
-  const readyAfterMs = Date.now();
-  if (args.mode === "bare") {
-    const newSess = (0, import_node_child_process11.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(runtimeCmdString, paneEnv)], { stdio: "pipe", encoding: "utf8" });
-    const placedPane = effectiveWindow || placementTargeted ? createdPaneId(newSess.stdout) : "";
-    if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? "").trim());
-    createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
-    if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
-    const bareSessionId = createdSessionId();
-    if (bareSessionId) {
-      (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, bareSessionId], { stdio: "pipe" });
-    }
-  } else {
-    runtimeBuffer = createRuntimeBufferName();
-    const newSess = (0, import_node_child_process11.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(buildBufferedRuntimeCommand(runtimeBuffer), paneEnv)], {
-      stdio: "pipe",
-      encoding: "utf8"
-    });
-    const placedPane = effectiveWindow || placementTargeted ? createdPaneId(newSess.stdout) : "";
-    if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? "").trim());
-    createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
-    if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
-    const consumerReady = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "wait-for", `${runtimeBuffer}-consumer-ready`], {
-      stdio: "pipe",
-      encoding: "utf8",
-      timeout: TMUX_CONSUMER_READY_TIMEOUT_MS,
-      killSignal: "SIGTERM"
-    });
-    if (consumerReady.status !== 0) {
-      deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-      discardLaunch();
-      const stderr = (consumerReady.stderr ?? consumerReady.error?.message ?? "").trim() || "consumer readiness timed out";
-      process.stderr.write(kleur_default.red(`
-  \u2717 tmux prompt consumer failed to become ready: ${stderr}
-`));
-      process.exit(1);
-    }
-    const roleSessionId = createdSessionId();
-    if (roleSessionId) {
-      (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, roleSessionId], { stdio: "pipe" });
-    }
-    const bufferedPayload = JSON.stringify({
-      runtimeCmd: runtimeExecutable,
-      runtimeArgs: plan.runtimeArgs,
-      sessionEnv: windowIdentity ? buildSessionIdentityEnv(windowIdentity) : buildSessionIdentityEnv({ sessionId: roleSessionId, sessionName: plan.sessionName })
-    });
-    const loaded = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "load-buffer", "-b", runtimeBuffer, "-"], {
-      input: bufferedPayload,
-      stdio: ["pipe", "pipe", "pipe"],
-      encoding: "utf8"
-    });
-    const signaled = loaded.status === 0 ? (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "wait-for", "-S", `${runtimeBuffer}-ready`], { stdio: "pipe", encoding: "utf8" }) : null;
-    if (loaded.status !== 0 || signaled?.status !== 0) {
-      deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-      discardLaunch();
-      const stderr = (loaded.stderr ?? signaled?.stderr)?.trim() || "unknown error";
-      process.stderr.write(kleur_default.red(`
-  \u2717 tmux prompt transport failed: ${stderr}
-`));
-      process.exit(1);
-    }
-  }
-  const paneId = effectiveWindow || placementTargeted ? windowPaneId : ((0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", plan.sessionName, "-F", "#{pane_id}"], {
-    stdio: "pipe",
-    encoding: "utf8"
-  }).stdout ?? "").trim().split("\n")[0] ?? "";
-  if (!paneId) {
-    if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-    discardLaunch();
-    process.stderr.write(kleur_default.red("\n  \u2717 Could not resolve pane id for new session\n"));
-    process.exit(1);
-  }
-  process.off("SIGINT", cleanupOnSignal);
-  process.off("SIGTERM", cleanupOnSignal);
-  process.off("SIGHUP", cleanupOnSignal);
-  applyPaneOptions(paneId, plan.paneOptions, (command, argv) => (0, import_node_child_process11.spawnSync)(command, [...seatSocket, ...argv], { stdio: "pipe" }));
-  if (effectiveWindow || placementTargeted) {
-    (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId, "-T", sessionDisplayName], { stdio: "pipe" });
-  }
-  if (issue2) await assignIssueToRuntime(issue2, runtime, paneId, worktreePath, { readyAfterMs });
-  if (args.mode === "role") {
-    emitAgentRoleLaunched({
-      pane: paneId,
-      session: plan.sessionName,
-      bead: issue2 ?? "",
-      role: args.role.name,
-      parent: parentSessionId,
-      worktree: worktreePath,
-      branch: branchName,
-      task_prompt_renderer: args.renderedTask ? "success" : "not_requested",
-      task_prompt_hash: args.renderedTask?.promptHash ?? "",
-      task_prompt_components: args.renderedTask ? JSON.stringify(args.renderedTask.components) : ""
-    });
-  }
-  if (effectiveWindow || placementTargeted) {
-    if (placement.layout) (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
-    if (structuredOutput) {
-      const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
-      if (!paneId || !placedIdentity?.sessionName) {
-        process.stderr.write(kleur_default.red("\n  \u2717 Could not resolve the placed pane and its session\n"));
-        process.exit(1);
-      }
-      const outcome = buildDetachedLaunchOutcome({
-        runtime,
-        runtimeVersion: readRuntimeVersion(runtimeExecutable, worktreePath),
-        sessionSlug,
-        sessionName: placedIdentity.sessionName,
-        tmuxSessionId: placedIdentity.sessionId ?? null,
-        paneId,
-        worktreePath,
-        branchName,
-        metadataPersisted,
-        insideTmux,
-        placement: placementKind === "pane" ? "pane" : placementKind === "workers" && placement.existingWindow ? "pane" : "window",
-        // CORE-2826 review: a window placement's side effect names the window it
-        // created; the pane stays in the identity block.
-        windowId: placementKind === "pane" || placementKind === "workers" && placement.existingWindow ? null : resolvePaneWindowId(paneId, seatSocket),
-        hookWarning: createHookWarning || null
-      });
-      process.stdout.write(`${JSON.stringify(outcome)}
+      process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ""}:${paneId}
 `);
       process.exit(0);
     }
-    process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ""}:${paneId}
+    if (!attach) {
+      if (structuredOutput) {
+        const sessionIdResult = (0, import_node_child_process11.spawnSync)("tmux", [
+          ...seatSocket,
+          "list-sessions",
+          "-F",
+          LIVE_SESSION_LISTING_FORMAT
+        ], { stdio: "pipe", encoding: "utf8" });
+        const sessionIdentity = parseLiveTmuxSessionListing(
+          sessionIdResult.status,
+          sessionIdResult.stdout ?? "",
+          plan.sessionName
+        );
+        if (!sessionIdentity.ok) throw new ProvisioningRefusal(sessionIdentity.error);
+        const tmuxSessionId = sessionIdentity.sessionId;
+        const runtimeVersion = readRuntimeVersion(runtimeExecutable, worktreePath);
+        const outcome = buildDetachedLaunchOutcome({
+          runtime,
+          runtimeVersion,
+          sessionSlug,
+          sessionName: plan.sessionName,
+          tmuxSessionId,
+          paneId,
+          worktreePath,
+          branchName,
+          metadataPersisted,
+          insideTmux,
+          hookWarning: createHookWarning || null
+        });
+        process.stdout.write(`${JSON.stringify(outcome)}
 `);
-    process.exit(0);
-  }
-  if (!attach) {
-    if (structuredOutput) {
-      const sessionIdResult = (0, import_node_child_process11.spawnSync)("tmux", [
-        ...seatSocket,
-        "list-sessions",
-        "-F",
-        LIVE_SESSION_LISTING_FORMAT
-      ], { stdio: "pipe", encoding: "utf8" });
-      const sessionIdentity = parseLiveTmuxSessionListing(
-        sessionIdResult.status,
-        sessionIdResult.stdout ?? "",
-        plan.sessionName
-      );
-      if (!sessionIdentity.ok) {
-        process.stderr.write(kleur_default.red(`
-  \u2717 ${sessionIdentity.error}
-`));
-        process.exit(1);
+      } else {
+        process.stdout.write(`${placement.kind === "session" ? plan.sessionName : placement.session ?? plan.sessionName}:${paneId}
+`);
       }
-      const tmuxSessionId = sessionIdentity.sessionId;
-      const runtimeVersion = readRuntimeVersion(runtimeExecutable, worktreePath);
-      const outcome = buildDetachedLaunchOutcome({
+      process.exit(0);
+    }
+    const attachCmd = chooseAttachCommand(plan.sessionName, insideTmux);
+    const attachResult = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...attachCmd], {
+      stdio: "inherit"
+    });
+    process.exit(attachResult.status ?? 0);
+  } catch (error62) {
+    if (!(error62 instanceof ProvisioningRefusal)) {
+      if (!runtimeLive) rollbackLaunch();
+      throw error62;
+    }
+    if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
+    const rolledBack = rollbackLaunch();
+    process.stderr.write(kleur_default.red(`
+  \u2717 ${error62.message}
+`));
+    if (structuredOutput) {
+      const outcome = buildRefusedLaunchOutcome({
         runtime,
-        runtimeVersion,
-        sessionSlug,
-        sessionName: plan.sessionName,
-        tmuxSessionId,
-        paneId,
-        worktreePath,
-        branchName,
-        metadataPersisted,
-        insideTmux,
-        hookWarning: createHookWarning || null
+        reasonCode: "launch_failed_after_provisioning",
+        summary: outcomeSummaryText(`${error62.message}; ${rolledBack.length ? `rolled back ${rolledBack.join("; ")}` : "nothing to roll back"}`).slice(0, 240),
+        placement: placementKind === "pane" ? "pane" : placementKind === "window" || placementKind === "workers" ? "window" : "session"
       });
       process.stdout.write(`${JSON.stringify(outcome)}
 `);
-    } else {
-      process.stdout.write(`${placement.kind === "session" ? plan.sessionName : placement.session ?? plan.sessionName}:${paneId}
-`);
     }
-    process.exit(0);
+    process.exit(1);
   }
-  const attachCmd = chooseAttachCommand(plan.sessionName, insideTmux);
-  const attachResult = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, ...attachCmd], {
-    stdio: "inherit"
-  });
-  process.exit(attachResult.status ?? 0);
 }
 
 // src/commands/claude.ts
@@ -73881,13 +73949,13 @@ function renderCodexTask(role, issue2, cwd) {
   }
   return output2.initial_prompt;
 }
-function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile) {
+function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile, deleteBranch = true) {
   if (buffer) (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer], { stdio: "ignore" });
   (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName}`], { stdio: "ignore" });
   const ledgerPath = canonicalWorktreePath(worktreePath);
   const removal = (0, import_node_child_process17.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], { cwd: mainRoot, stdio: "pipe" });
   if (removal.status === 0 || !(0, import_node_fs13.existsSync)(worktreePath)) removeLaunchLedger(import_node_os19.default.homedir(), ledgerPath);
-  (0, import_node_child_process17.spawnSync)("git", ["branch", "-D", branchName], { cwd: mainRoot, stdio: "pipe" });
+  if (deleteBranch) (0, import_node_child_process17.spawnSync)("git", ["branch", "-D", branchName], { cwd: mainRoot, stdio: "pipe" });
   if (profile) removeCodexTrustProfile(profile, worktreePath);
 }
 function fail(message) {
@@ -73908,10 +73976,20 @@ async function waitForCodexSession(sessionsRoot, cwd, launchedAfterMs) {
 async function launchCodexWorktreeSession(opts) {
   const attach = opts.attach ?? true;
   const existing = opts.existingWorktree;
+  const branchCreatedByLauncher = !existing;
   const cleanupLaunch = existing ? (_mainRoot, _worktreePath, _branchName, sessionName2, socketArgs, buffer2) => {
     if (buffer2) (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer2], { stdio: "ignore" });
     (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName2}`], { stdio: "ignore" });
-  } : cleanupCreatedLaunch;
+  } : (mainRoot2, worktreePath2, branchName2, sessionName2, socketArgs, buffer2, profile) => cleanupCreatedLaunch(
+    mainRoot2,
+    worktreePath2,
+    branchName2,
+    sessionName2,
+    socketArgs,
+    buffer2,
+    profile,
+    branchCreatedByLauncher
+  );
   const structured = Boolean(opts.json);
   const optionCheck = checkStructuredLaunchOptions({
     json: structured,

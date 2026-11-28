@@ -185,7 +185,7 @@ function renderCodexTask(role: string, issue: string, cwd: string): string {
     return output.initial_prompt;
 }
 
-function cleanupCreatedLaunch(
+export function cleanupCreatedLaunch(
     mainRoot: string,
     worktreePath: string,
     branchName: string,
@@ -193,6 +193,9 @@ function cleanupCreatedLaunch(
     socketArgs: string[],
     buffer?: string,
     profile?: CodexTrustProfile,
+    // CORE-2827 review: a branch this launch did not create is not this launch's to delete,
+    // the same rule the pi/claude cleanup applies.
+    deleteBranch = true,
 ): void {
     // Cleanup runs on the server the seat was created on (CORE-2802 review): an unbound
     // kill-session would end a same-named session on the default server instead.
@@ -203,7 +206,7 @@ function cleanupCreatedLaunch(
     const ledgerPath = canonicalWorktreePath(worktreePath);
     const removal = spawnSync('git', ['worktree', 'remove', '--force', worktreePath], { cwd: mainRoot, stdio: 'pipe' });
     if (removal.status === 0 || !existsSync(worktreePath)) removeLaunchLedger(os.homedir(), ledgerPath);
-    spawnSync('git', ['branch', '-D', branchName], { cwd: mainRoot, stdio: 'pipe' });
+    if (deleteBranch) spawnSync('git', ['branch', '-D', branchName], { cwd: mainRoot, stdio: 'pipe' });
     if (profile) removeCodexTrustProfile(profile, worktreePath);
 }
 
@@ -225,13 +228,26 @@ async function waitForCodexSession(sessionsRoot: string, cwd: string, launchedAf
 export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptions): Promise<void> {
     const attach = opts.attach ?? true;
     const existing = opts.existingWorktree;
+    // A fresh session's branch is created below by this launch (a pre-existing one is refused);
+    // a reused worktree keeps the branch it already had.
+    const branchCreatedByLauncher = !existing;
     // A fresh session never created its worktree, branch or trust profile, so a failed start removes none of them.
     const cleanupLaunch = existing
         ? (_mainRoot: string, _worktreePath: string, _branchName: string, sessionName: string, socketArgs: string[], buffer?: string): void => {
             if (buffer) spawnSync('tmux', [...socketArgs, 'delete-buffer', '-b', buffer], { stdio: 'ignore' });
             spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
         }
-        : cleanupCreatedLaunch;
+        : (
+            mainRoot: string,
+            worktreePath: string,
+            branchName: string,
+            sessionName: string,
+            socketArgs: string[],
+            buffer?: string,
+            profile?: CodexTrustProfile,
+        ): void => cleanupCreatedLaunch(
+            mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile, branchCreatedByLauncher,
+        );
     const structured = Boolean(opts.json);
     const optionCheck = checkStructuredLaunchOptions({
         json: structured,

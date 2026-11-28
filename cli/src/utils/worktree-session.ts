@@ -33,7 +33,7 @@ import {
     XTRM_SESSION_ID_VAR,
 } from '../core/session-identity.js';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
-import { placementCreateArgs, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
+import { placementCreateArgs, placementTargetRefusal, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
 
 /**
  * Hard ceiling for the turn-1 shell command length. tmux new-session refuses
@@ -2829,6 +2829,15 @@ function readRuntimeVersion(runtimeExecutable: string, cwd: string): string | nu
  * `-P -F '#{pane_id}'` print it before their `after-*` hooks run, so it survives a hook
  * failure; anything else on stdout is not a pane id and is not trusted.
  */
+/**
+ * CORE-2827 review: `assertOutcomeString` rejects control characters, and tmux stderr arrives
+ * with newlines in it. A rejection summary is one line, so every control character becomes a
+ * space (and runs of spaces collapse) before the length cap.
+ */
+function outcomeSummaryText(text: string): string {
+    return text.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function createdPaneId(stdout: string | undefined): string {
     const lines = String(stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const last = lines.at(-1) ?? '';
@@ -2940,6 +2949,12 @@ export function refuseModelAfterRollback(
         process.exit(1);
     };
 }
+
+/**
+ * A launch that must stop after provisioning (CORE-2827 review). Throwing one unwinds to the
+ * single rollback site at the end of launchTmuxSession; `process.exit` would skip it.
+ */
+class ProvisioningRefusal extends Error {}
 
 export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: string, branchName: string, deleteBranch: boolean): void {
     // Resolved before the directory goes: after removal realpath cannot answer, and
@@ -3456,7 +3471,25 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         console.error(kleur.red(`\n  ✗ ${structuredCheck.error}\n`));
         process.exit(1);
     }
+    // docs/xt-pi-role.md: inside tmux a role launch takes the caller pane unless --new-session
+    // is given, and --no-attach alone is refused. checkStructuredLaunchOptions enforces that
+    // only for a --json launch (it returns ok at once otherwise), so the plain path is refused
+    // here, before any resource exists — the same rule, one message, from the same string.
+    if (roleName && !attach && Boolean(process.env.TMUX) && !opts.newSession
+        && resolvedPlacement.kind === 'current') {
+        console.error(kleur.red('\n  ✗ --no-attach requires --new-session for role launches inside tmux\n'));
+        process.exit(1);
+    }
 
+    // A placement that names a session, window or pane is refused before the worktree and
+    // branch exist when that target is not on the launch's server (CORE-2827): discovering
+    // it at the create verb used to cost the tree and the branch, and the pane tmux had
+    // already made on other paths.
+    const placementRefusal = placementTargetRefusal(resolvedPlacement);
+    if (placementRefusal) {
+        console.error(kleur.red(`\n  ✗ ${placementRefusal}\n`));
+        process.exit(1);
+    }
     // Mutual exclusion: in role mode --issue renders a tracked task and
     // --prompt supplies a literal turn-1 body; the two contract different
     // composition paths and can't stack. Rejected at the launcher rather than
@@ -3531,6 +3564,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     let resolvedRole: ResolvedRole | null = null;
     let renderedTask: RenderedRoleTask | undefined;
     let composedTurn1Body: string = '';
+    let resolvedParentSession: string | undefined;
     let explicitSkillPaths: string[] = [];
     // Structured claude pack entries (bound '/<name>' + canonical identity),
     // computed preflight and consumed by gates and worktree materialization.
@@ -3862,6 +3896,19 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             process.exit(1);
         }
 
+        // CORE-2827 review: an unresolvable --parent is refused before the worktree and
+        // branch exist, so the refusal has nothing to take back. It sits here, after the
+        // role and subordinate checks, so those keep their own message (a subordinate
+        // launch of a non-interactive role must name that rule, not the parent).
+        if (opts.parent) {
+            const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
+            if (!resolved) {
+                console.error(kleur.red(`\n  ✗ --parent '${opts.parent}': tmux session not found\n`));
+                process.exit(1);
+            }
+            resolvedParentSession = resolved;
+        }
+
         // SEC-FINAL-01: record whether THIS invocation creates the branch. A
         // pre-existing xt/<slug> branch may legitimately be reused by design;
         // rollback must never delete a branch it did not create.
@@ -4035,6 +4082,8 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         worktreePath,
         branchName,
         branchCreatedByLauncher,
+        // CORE-2827: a reused worktree is not this launch's to remove on failure.
+        worktreeCreatedByLauncher: !existing,
         metadataPersisted,
         modelOverride: model,
         thinkingOverride: thinking,
@@ -4044,6 +4093,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         newSession,
         reuse: opts.reuse,
         parent: opts.parent,
+        parentSessionIdResolved: resolvedParentSession,
         child,
         json: structuredOutput,
         window: Boolean(opts.window),
@@ -4181,8 +4231,12 @@ type TmuxLaunchArgs = {
     attach: boolean;
     worktreePath: string;
     branchName: string;
+    /** The session id `--parent` resolved to before provisioning (CORE-2827 review). */
+    parentSessionIdResolved?: string;
     /** CORE-2760: true when this invocation created the branch, so a refusal may delete it. */
     branchCreatedByLauncher?: boolean;
+    /** CORE-2827: true when this invocation created the worktree, so a failure may remove it. */
+    worktreeCreatedByLauncher?: boolean;
     /**
      * The main checkout. CORE-2761: it is NOT where project settings are read
      * from — the seat runs in the worktree, and Claude Code resolves project
@@ -4249,6 +4303,84 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     const placementWindow = placementKind === 'window' || placementKind === 'workers';
     const placementTargeted = placementKind === 'pane' || placementKind === 'workers';
     const effectiveWindow = window || placementWindow;
+    let runtimeBuffer: string | null = null;
+    let windowPaneId = '';
+    // CORE-2827: set only after this launch created the session, so a cleanup never
+    // kills a session of the same name that the launch did not create.
+    let createdSessionName = '';
+    // An unbound `kill-session -t <name>` on a seat created on a private server would kill
+    // a same-named session on the default one, so cleanup states the socket too.
+    const seatTmux = (argv: string[]): void => {
+        spawnSync('tmux', [...seatSocket, ...argv], { stdio: 'ignore' });
+    };
+    const discardLaunch = (): void => {
+        if (!effectiveWindow && !placementTargeted) {
+            if (createdSessionName) seatTmux(['kill-session', '-t', `=${createdSessionName}`]);
+            return;
+        }
+        if (windowPaneId) seatTmux(['kill-pane', '-t', windowPaneId]);
+    };
+    // Set the moment the pane holds the runtime; from then on the signal handler exits but
+    // destroys nothing (CORE-2827 review: a Ctrl-C on the launcher must not remove the tree
+    // the runtime is working in).
+    let runtimeLive = false;
+    /**
+     * CORE-2827 review: the rollback says what it took back. A silent cleanup left the
+     * operator to guess whether a worktree, a branch or a running process was still there.
+     */
+    const announceRollback = (actions: string[]): void => {
+        if (!actions.length) return;
+        process.stderr.write(kleur.yellow(`\n  ↩ rolled back: ${actions.join('; ')}\n`));
+    };
+    /**
+     * CORE-2827: take back everything this launch created. A failed placement used to leave
+     * a running pane, the worktree and the branch behind, so the next launch of that name
+     * collided with the leftovers. The pane is killed on the launch's own socket, and the
+     * worktree and branch go only when this invocation created them (SEC-FINAL-01 and the
+     * CORE-2827 constraint: a reused tree may hold work this launch did not create).
+     */
+    const rollbackLaunch = (): string[] => {
+        const actions: string[] = [];
+        if (!effectiveWindow && !placementTargeted) {
+            if (createdSessionName) actions.push(`killed session ${createdSessionName}`);
+        } else if (windowPaneId) {
+            actions.push(`killed pane ${windowPaneId}`);
+        }
+        discardLaunch();
+        if (args.worktreeCreatedByLauncher && args.repoRoot) {
+            actions.push(args.branchCreatedByLauncher
+                ? `removed worktree ${worktreePath} and branch ${branchName}`
+                : `removed worktree ${worktreePath} and kept branch ${branchName}, which existed before this launch`);
+            rollbackLauncherWorktree(args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher));
+        }
+        announceRollback(actions);
+        return actions;
+    };
+    // Only the provisioning window rolls back on a signal: disarmSignals removes the
+    // handlers the moment the pane holds the runtime, so a later interrupt reaches the
+    // runtime instead of a rollback (CORE-2827 review), and no listener outlives the launch.
+    const disarmSignals = (): void => {
+        process.off('SIGINT', cleanupOnSignal);
+        process.off('SIGTERM', cleanupOnSignal);
+        process.off('SIGHUP', cleanupOnSignal);
+    };
+    const cleanupOnSignal = (): void => {
+        if (!runtimeLive) {
+            if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
+            rollbackLaunch();
+        }
+        process.exit(1);
+    };
+    process.once('SIGINT', cleanupOnSignal);
+    process.once('SIGTERM', cleanupOnSignal);
+    process.once('SIGHUP', cleanupOnSignal);
+
+    // CORE-2827 review: one rollback site for the whole provisioning body. Every failure in
+    // this window throws a ProvisioningRefusal, which unwinds here and takes back whatever
+    // the launch created; `process.exit` would skip a `finally`, so the exits became throws.
+    // The body keeps its indentation so the diff shows only what changed.
+    try {
+
     // Current-pane mode: inside $TMUX with no explicit --new-session. This is
     // the new default — matches operator intent "if i'm in tmux and want a
     // role, launch it in this pane and that's that." Outside $TMUX the only
@@ -4256,27 +4388,19 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // new-session there regardless of --new-session. xtmux-1lb.5.1.
     const currentPaneMode = insideTmux && !newSession && !effectiveWindow && !placementTargeted && placementKind === 'current' && (args.mode === 'role' || attach);
 
-    // Guard: --no-attach only makes sense when we're actually creating a
-    // session that could be attached-to later. In current-pane mode there IS
-    // no separate session, so --no-attach has nowhere to go.
-    if (currentPaneMode && !attach) {
-        process.stderr.write(kleur.red(
-            `\n  ✗ --no-attach requires --new-session (or exit tmux first)\n`,
-        ));
-        process.exit(1);
-    }
+    // A role launch with --no-attach never reaches current-pane mode: launchWorktreeSession
+    // refuses it before provisioning (docs/xt-pi-role.md:75), and current-pane mode also
+    // requires attachment. So currentPaneMode implies attachment here.
 
     // Resolve parent session id. Precedence: --parent wins over --child
     // wins over auto (current session).
     let parentSessionId: string;
-    if (parent) {
+    if (args.parentSessionIdResolved) {
+        // CORE-2827 review: launchWorktreeSession validated --parent before provisioning.
+        parentSessionId = args.parentSessionIdResolved;
+    } else if (parent) {
         const resolved = resolveParentSession(parent, placement.socketArgs);
-        if (!resolved) {
-            process.stderr.write(kleur.red(
-                `\n  ✗ --parent '${parent}': tmux session not found\n`,
-            ));
-            process.exit(1);
-        }
+        if (!resolved) throw new ProvisioningRefusal(`--parent '${parent}': tmux session not found`);
         parentSessionId = resolved;
     } else if (child) {
         // Explicit form of the auto-behavior. Kept as an opt-in so a future
@@ -4434,10 +4558,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         // in this same pane with stdio inherited. CORE-2816: from $TMUX_PANE
         // only — an untargeted query answers with tmux's default target.
         const paneId = callerPaneId();
-        if (!paneId) {
-            process.stderr.write(kleur.red('\n  ✗ Could not resolve current pane id\n'));
-            process.exit(1);
-        }
+        if (!paneId) throw new ProvisioningRefusal('Could not resolve current pane id');
 
         const previousInstanceId = issue
             ? (spawnSync('tmux', ['show-options', '-p', '-t', paneId, '-qv', '@agent_instance_id'], {
@@ -4445,6 +4566,12 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             }).stdout ?? '').trim()
             : '';
         applyPaneOptions(paneId, plan.paneOptions, undefined, { mainRoot: args.repoRoot });
+
+        // CORE-2827 review: this pane is the launch's seat and the runtime takes it over from
+        // here, so a Ctrl-C must reach the runtime instead of removing the worktree and branch
+        // the agent is working in. Both spawns below are covered by this.
+        runtimeLive = true;
+        disarmSignals();
 
         if (args.mode === 'role') {
             emitAgentRoleLaunched({
@@ -4531,10 +4658,9 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             }
         }
         if (!found) {
-            process.stderr.write(kleur.red(
-                `\n  ✗ Could not find a free session name variant for '${plan.sessionName}' — kill some or pass --reuse\n`,
-            ));
-            process.exit(1);
+            throw new ProvisioningRefusal(
+                `Could not find a free session name variant for '${plan.sessionName}' — kill some or pass --reuse`,
+            );
         }
         plan.sessionName = suffixed;
     }
@@ -4604,31 +4730,10 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // command line directly, exactly as current-pane mode already hands argv
     // to spawnSync, and skips four sync-points and a wrapper subprocess.
     // xtrm-3xgs5.
-    let runtimeBuffer: string | null = null;
-    let windowPaneId = '';
-    // An unbound `kill-session -t <name>` on a seat created on a private server would kill
-    // a same-named session on the default one, so cleanup states the socket too.
-    const seatTmux = (argv: string[]): void => {
-        spawnSync('tmux', [...seatSocket, ...argv], { stdio: 'ignore' });
-    };
-    const discardLaunch = (): void => {
-        if (!effectiveWindow && !placementTargeted) seatTmux(['kill-session', '-t', plan.sessionName]);
-        else if (windowPaneId) seatTmux(['kill-pane', '-t', windowPaneId]);
-    };
-    const cleanupOnSignal = (): void => {
-        if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-        discardLaunch();
-        process.exit(1);
-    };
-    process.once('SIGINT', cleanupOnSignal);
-    process.once('SIGTERM', cleanupOnSignal);
-    process.once('SIGHUP', cleanupOnSignal);
 
     const failNewSession = (stderr: string): never => {
-        if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
         const verb = createArgs[0] === 'new-session' ? 'tmux new-session failed' : 'tmux placement failed';
-        process.stderr.write(kleur.red(`\n  ✗ ${verb}: ${stderr || 'unknown error'}\n`));
-        process.exit(1);
+        throw new ProvisioningRefusal(`${verb}: ${stderr || 'unknown error'}`);
     };
     // Same transport either way; only the tmux verb and target differ.
     const targetSession = placement.session || currentTmuxSessionId() || plan.sessionName;
@@ -4684,6 +4789,11 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
         createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
         if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
+        else createdSessionName = plan.sessionName;
+        // CORE-2827 review: the runtime is live in its pane from here, so the signal rollback
+        // window is over and the handlers go.
+        runtimeLive = true;
+        disarmSignals();
         // Server-assigned id, now knowable: publish it onto the session
         // environment so in-session readers observe the same identity the
         // launcher holds. Absent when tmux cannot answer — never invented.
@@ -4700,6 +4810,11 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
         createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
         if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
+        else createdSessionName = plan.sessionName;
+        // CORE-2827 review: the pane now holds the consumer that execs the runtime, so the
+        // signal rollback window ends here and a Ctrl-C cannot remove the tree under it.
+        runtimeLive = true;
+        disarmSignals();
 
         const consumerReady = spawnSync('tmux', [...seatSocket, 'wait-for', `${runtimeBuffer}-consumer-ready`], {
             stdio: 'pipe',
@@ -4708,11 +4823,8 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             killSignal: 'SIGTERM',
         });
         if (consumerReady.status !== 0) {
-            deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-            discardLaunch();
             const stderr = (consumerReady.stderr ?? consumerReady.error?.message ?? '').trim() || 'consumer readiness timed out';
-            process.stderr.write(kleur.red(`\n  ✗ tmux prompt consumer failed to become ready: ${stderr}\n`));
-            process.exit(1);
+            throw new ProvisioningRefusal(`tmux prompt consumer failed to become ready: ${stderr}`);
         }
 
         // Same post-creation publication as the bare path; the payload is
@@ -4738,11 +4850,8 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             ? spawnSync('tmux', [...seatSocket, 'wait-for', '-S', `${runtimeBuffer}-ready`], { stdio: 'pipe', encoding: 'utf8' })
             : null;
         if (loaded.status !== 0 || signaled?.status !== 0) {
-            deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-            discardLaunch();
             const stderr = ((loaded.stderr ?? signaled?.stderr) as string | undefined)?.trim() || 'unknown error';
-            process.stderr.write(kleur.red(`\n  ✗ tmux prompt transport failed: ${stderr}\n`));
-            process.exit(1);
+            throw new ProvisioningRefusal(`tmux prompt transport failed: ${stderr}`);
         }
     }
 
@@ -4751,16 +4860,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         : (spawnSync('tmux', [...seatSocket, 'list-panes', '-t', plan.sessionName, '-F', '#{pane_id}'], {
             stdio: 'pipe', encoding: 'utf8',
         }).stdout ?? '').trim().split('\n')[0] ?? '';
-    if (!paneId) {
-        if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-        discardLaunch();
-        process.stderr.write(kleur.red('\n  ✗ Could not resolve pane id for new session\n'));
-        process.exit(1);
-    }
-
-    process.off('SIGINT', cleanupOnSignal);
-    process.off('SIGTERM', cleanupOnSignal);
-    process.off('SIGHUP', cleanupOnSignal);
+    if (!paneId) throw new ProvisioningRefusal('Could not resolve pane id for new session');
 
     applyPaneOptions(paneId, plan.paneOptions, (command, argv) => spawnSync(command, [...seatSocket, ...argv], { stdio: 'pipe' }));
     if (effectiveWindow || placementTargeted) {
@@ -4793,8 +4893,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             // created.
             const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
             if (!paneId || !placedIdentity?.sessionName) {
-                process.stderr.write(kleur.red('\n  ✗ Could not resolve the placed pane and its session\n'));
-                process.exit(1);
+                throw new ProvisioningRefusal('Could not resolve the placed pane and its session');
             }
             const outcome = buildDetachedLaunchOutcome({
                 runtime,
@@ -4838,10 +4937,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 sessionIdResult.stdout ?? '',
                 plan.sessionName,
             );
-            if (!sessionIdentity.ok) {
-                process.stderr.write(kleur.red(`\n  ✗ ${sessionIdentity.error}\n`));
-                process.exit(1);
-            }
+            if (!sessionIdentity.ok) throw new ProvisioningRefusal(sessionIdentity.error);
             const tmuxSessionId = sessionIdentity.sessionId;
             const runtimeVersion = readRuntimeVersion(runtimeExecutable, worktreePath);
             const outcome = buildDetachedLaunchOutcome({
@@ -4869,4 +4965,31 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         stdio: 'inherit',
     });
     process.exit(attachResult.status ?? 0);
+    } catch (error) {
+        if (!(error instanceof ProvisioningRefusal)) {
+            // An unexpected error after the runtime is live must not destroy the tree the
+            // runtime is working in; before it is live, nothing else cleans up.
+            if (!runtimeLive) rollbackLaunch();
+            throw error;
+        }
+        if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
+        const rolledBack = rollbackLaunch();
+        process.stderr.write(kleur.red(`\n  ✗ ${error.message}\n`));
+        if (structuredOutput) {
+            // CORE-2827 review: a rolled-back --json launch answers in the same contract as a
+            // pre-provisioning refusal, and says what it took back.
+            const outcome = buildRefusedLaunchOutcome({
+                runtime,
+                reasonCode: 'launch_failed_after_provisioning',
+                summary: outcomeSummaryText(`${error.message}; ${rolledBack.length
+                    ? `rolled back ${rolledBack.join('; ')}`
+                    : 'nothing to roll back'}`).slice(0, 240),
+                placement: placementKind === 'pane'
+                    ? 'pane'
+                    : placementKind === 'window' || placementKind === 'workers' ? 'window' : 'session',
+            });
+            process.stdout.write(`${JSON.stringify(outcome)}\n`);
+        }
+        process.exit(1);
+    }
 }

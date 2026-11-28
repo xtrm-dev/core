@@ -157,14 +157,15 @@ afterAll(() => {
 
 describe('K1 negative proof — post-worktree-creation failure residue (xtrm-ozknq.5)', () => {
 
-    it('leaves the worktree and the xt/<slug> branch behind when tmux new-session fails', () => {
+    // CORE-2827 inverted this pin. The K1 characterization said "when K3-Core makes
+    // this deterministic cleanup, this test MUST be inverted"; CORE-2827 is that
+    // change, so the residue assertions now assert the absence of residue.
+    it('leaves no worktree, branch or session behind when tmux new-session fails', () => {
         const slug = 'residue1';
 
-        // --no-attach forces the tmux new-session path (carriesLaunchState is
-        // true, worktree-session.ts:1875-1881). tmux is absent from PATH, so
-        // spawnSync returns error/null status and failNewSession fires at
-        // worktree-session.ts:2173 — i.e. AFTER the worktree already exists
-        // (created at :1745-1760, meta written at :1763).
+        // --no-attach forces the tmux new-session path. tmux is absent from PATH, so
+        // the create fails after the worktree already exists, and the launcher takes
+        // the worktree and the branch it created back before it exits.
         const r = run(['claude', slug, '--no-attach']);
 
         expect(r.status).toBe(1);
@@ -174,57 +175,35 @@ describe('K1 negative proof — post-worktree-creation failure residue (xtrm-ozk
 
         const wtPath = path.join(repoDir, '.xtrm', 'worktrees', `myproject-xt-claude-${slug}`);
 
-        // CHARACTERIZATION: post-creation failure leaks the worktree and branch.
-        // K3-Core must make this deterministic cleanup; when it does, this test
-        // MUST be inverted.
-        expect(fs.existsSync(wtPath)).toBe(true);
-        expect(fs.existsSync(path.join(wtPath, 'README.md'))).toBe(true);
-        expect(branchExists(slug)).toBe(true);
-        // The leak is not merely a stray directory: git still owns it.
-        expect(registeredWorktreePaths().map(p => fs.realpathSync(p)))
-            .toContain(fs.realpathSync(wtPath));
-
-        // CHARACTERIZATION: session metadata survives the failed launch too,
-        // and it records { runtime, launchedAt } plus the CORE-2792 launch block
-        // (worktree-session.ts:1261-1264, :4146). The block written before tmux
-        // fails is the launch identity, so a later attach has something to
-        // restore even from a launch that never produced a session.
-        // No session or thread id is persisted anywhere — the fact that forces
-        // K2 to add thread identity for Codex.
-        const metaPath = path.join(wtPath, '.xtrm', 'session-meta.json');
-        expect(fs.existsSync(metaPath)).toBe(true);
-        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Record<string, unknown>;
-        expect(Object.keys(meta).sort()).toEqual(['launch', 'launchedAt', 'runtime']);
-        expect(meta.runtime).toBe('claude');
-        expect(meta.launch).toMatchObject({
-            task: 'session:residue1',
-            worktree: wtPath,
-            branch: 'xt/residue1',
-            sessionName: 'claude-residue1',
-            displayName: 'myproject-xt-claude-residue1',
-        });
-        expect((meta.launch as Record<string, unknown>).role).toBeUndefined();
+        // No residue: the directory (and with it .xtrm/session-meta.json), the
+        // branch and the git worktree registration are all gone, so the slug is
+        // free for the next launch of the same name.
+        expect(fs.existsSync(wtPath)).toBe(false);
+        expect(worktreeEntries()).not.toContain(`myproject-xt-claude-${slug}`);
+        expect(branchExists(slug)).toBe(false);
+        expect(registeredWorktreePaths().some(p => p.includes(`-xt-claude-${slug}`))).toBe(false);
     });
 
-    it('encodes the runtime in the worktree directory name but NOT in the branch name', () => {
+    it('frees the slug after a failed launch instead of colliding on the branch', () => {
         const slug = 'residue2';
         const r = run(['pi', slug, '--no-attach']);
 
         expect(r.status).toBe(1);
 
-        // worktree-session.ts:1717-1721: <repo>/.xtrm/worktrees/<base>-xt-<runtime>-<slug>,
-        // branch xt/<slug>.
-        expect(worktreeEntries()).toContain(`myproject-xt-pi-${slug}`);
-        expect(branchExists(slug)).toBe(true);
+        // The directory is <base>-xt-<runtime>-<slug> while the branch is xt/<slug>
+        // (naming pinned by codex-k1-launch-contract.characterization.test.ts). A
+        // failed launch now removes both, so the second runtime can take the same
+        // slug: the collision this case used to pin no longer exists.
+        expect(fs.existsSync(path.join(repoDir, '.xtrm', 'worktrees', `myproject-xt-pi-${slug}`))).toBe(false);
+        expect(branchExists(slug)).toBe(false);
 
-        // CHARACTERIZATION: two runtimes cannot hold the same slug, because the
-        // branch name is runtime-free while the directory name is not. Adding a
-        // third runtime (codex) does not widen this namespace.
-        const collide = run(['claude', slug, '--no-attach']);
-        expect(collide.status).toBe(1);
-        expect(collide.stdout + collide.stderr).toMatch(/Failed to create worktree|already (exists|used|checked out)/i);
-        // The pi worktree from the first launch is untouched by the collision.
-        expect(worktreeEntries()).toContain(`myproject-xt-pi-${slug}`);
+        const second = run(['claude', slug, '--no-attach']);
+        expect(second.status).toBe(1);
+        expect(second.stdout + second.stderr).toMatch(/tmux new-session failed/);
+        expect(second.stdout + second.stderr)
+            .not.toMatch(/Failed to create worktree|already (exists|used|checked out)/i);
+        expect(fs.existsSync(path.join(repoDir, '.xtrm', 'worktrees', `myproject-xt-claude-${slug}`))).toBe(false);
+        expect(branchExists(slug)).toBe(false);
     });
 });
 

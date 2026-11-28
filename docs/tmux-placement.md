@@ -89,6 +89,38 @@ A bare `--pane <window>`, `--workers` and `--window` each name a window of a ses
 
 A server whose global `after-new-window` or `after-split-window` hook needs a client — for example `refresh-client -S` — runs that hook after the pane exists and reports the hook's failure as the create verb's exit status (`no current client`). The launcher does not lose the pane: when the verb printed a pane id and that pane exists on the placement socket inside the session the placement resolved, the launch continues with one warning and reports the pane. A create that printed no such pane still fails. The `--json` outcome carries the same fact as a `tmux.create.hook-reported-failure` side effect with status `degraded`, so no reader depends on a warning stream.
 
+### A failed launch takes back what it created (CORE-2827)
+
+A placement that fails after provisioning must not leave the worktree, its branch or a pane behind: the next launch of the same name would collide with them. The launcher takes them back in the failure path, in this order:
+
+1. The pane this launch created, killed on the launch's own socket. A session kill states the session this launch created, so a launch that never created one cannot end a same-named session.
+2. The worktree, with `git worktree remove --force`, only when this launch created it.
+3. The branch with `git branch -D`, only when the branch did not exist before the launch.
+
+A launch that continues in a reused worktree removes none of it: that tree may hold work this launch did not create. Every failure after provisioning throws to one rollback site, so a failure path cannot forget the cleanup. The same rollback runs on `SIGINT`, `SIGTERM` and `SIGHUP`, and only until the runtime is live in its pane: from that moment the handlers still exit but destroy nothing, so a later interrupt cannot remove the tree the runtime is working in.
+
+The rollback states what it took back, and stays silent only when it took nothing:
+
+```text
+  ↩ rolled back: killed pane %12; removed worktree /repo/.xtrm/worktrees/core-xt-pi-fix and branch xt/fix
+```
+
+A branch that existed before the launch is named as kept, and never deleted. The codex launcher applies the same branch rule.
+
+Three validations run before any resource exists, so their refusal has nothing to roll back: an explicit `--pane <target>` is probed with `list-panes -t <target>` on the placement socket; `--parent <session>` is resolved on that socket; and the placement flag combinations are checked. A target the server does not hold, or a parent it does not know, is refused by name.
+
+```text
+  ✗ tmux target 'nosuchsession:0' does not exist on the tmux server at /tmp/tmux-1000/private; nothing was created
+```
+
+A probe that cannot answer is not a missing target. When `list-panes` fails for any other reason — no server on the socket, a transient error, a missing binary — the refusal says it could not inspect the target and quotes tmux's own message:
+
+```text
+  ✗ could not inspect tmux target 'operator:1' on the tmux server at /tmp/tmux-1000/default: no server running on /tmp/tmux-1000/default; nothing was created
+```
+
+A `--window` or `--workers` placement resolves its session from the caller's identity, which the placement rule has already verified on that socket; when its create still fails, the rollback above applies.
+
 ## Configuration
 
 `~/.xtrm/config/launch.json` (schema version 1). `XTRM_LAUNCH_CONFIG` names a different file.
@@ -150,6 +182,7 @@ tmux rewrites a TAB inside a format argument to `_` under a non-UTF-8 locale (`L
 ## Tests
 
 - `cli/src/tests/tmux-placement.test.ts`: the resolution order, one case per source and per socket rule, with `env: {}` or an explicit env so a case never depends on the host.
+- `cli/src/tests/launch-rollback.test.ts`: the mocked failure paths of the real `launchWorktreeSession`. A refused `--pane` target creates no worktree and no branch and issues no create verb; a failed window create removes the worktree and the branch this launch made; a failed `new-session` never kills a session it did not create; a reused worktree survives the failure untouched.
 - `cli/src/tests/tmux-placement-noclient.test.ts`: a private tmux server with no attached client, carrying the operator's `refresh-client -S` hooks. `--pane <session>:<window>`, `--window --session` and `--new-session` each place the pane where asked under `--no-attach --json`, the outcome names the real session id, name and pane, the placed pane carries the placement identity, a refused combination leaves no worktree, branch or pane, and a create that placed nothing still fails.
 - `cli/src/tests/tmux-detached-output-session.test.ts`: the shipped listing format and the shipped `xt pi --json` launcher argv against a private tmux server, so a TAB separator that the operator's tmux collapses fails the test instead of silently reporting the detached session as gone.
 - `cli/src/tests/tmux-placement-session.test.ts`: private tmux servers under a private `TMUX_TMPDIR`. The resolver gets the caller's environment only, never a binding, and its runner fails any call it did not expect to be bound — so the test fails on a tree whose placement does not bind. A caller without `$TMUX` places a worker in `operator:workers`, four launches fill the window, the fifth rolls over to `workers-2`, a caller in a second session stays in that session, two servers that both hold `%0` are told apart by their sockets, a dead recorded socket creates on the default server without starting a server at the dead path, an identity with no known socket is refused, and the last resort writes the warning.

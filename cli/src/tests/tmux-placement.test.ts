@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     PANE_TARGET_REQUIRES_SESSION,
+    placementTargetRefusal,
     parseLaunchPlacementConfig,
     WORKERS_REQUIRES_SESSION,
     resolvePlacement,
@@ -490,5 +491,40 @@ describe('placement session resolution order (CORE-2802)', () => {
         const result = resolvePlacement({ insideTmux: false }, { env: NO_TMUX, exists: () => false });
         expect(result).toMatchObject({ kind: 'session' });
         expect(written).toEqual([]);
+    });
+});
+
+// CORE-2827 review: a probe that cannot answer is not a missing target. tmux's own wording
+// is the only evidence the target is gone, so an unreachable server or a transient failure
+// gets a different reason than a genuinely absent session, window or pane.
+describe('placement target refusal distinguishes an absent target from a failed probe', () => {
+    const placement = (): Parameters<typeof placementTargetRefusal>[0] => ({
+        kind: 'pane',
+        session: 'operator',
+        target: 'operator:1',
+        maxPanes: 4,
+        socketArgs: [],
+    });
+
+    it('reports a target tmux says it cannot find as absent', () => {
+        const refusal = placementTargetRefusal(placement(), {
+            tmux: () => ({ status: 1, stdout: '', stderr: "can't find session: operator" }),
+        });
+        expect(refusal).toBe("tmux target 'operator:1' does not exist on the default tmux server; nothing was created");
+    });
+
+    it('reports an unreachable server as an inspection failure, not a missing target', () => {
+        const refusal = placementTargetRefusal(placement(), {
+            tmux: () => ({ status: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' }),
+        });
+        expect(refusal).toContain("could not inspect tmux target 'operator:1' on the default tmux server");
+        expect(refusal).toContain('no server running');
+        expect(refusal).not.toContain('does not exist');
+    });
+
+    it('treats a probe with no answer at all as an inspection failure', () => {
+        const refusal = placementTargetRefusal(placement(), { tmux: () => ({ status: null }) });
+        expect(refusal).toContain('could not inspect tmux target');
+        expect(refusal).not.toContain('does not exist');
     });
 });

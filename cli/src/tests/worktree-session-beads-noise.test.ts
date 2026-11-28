@@ -743,9 +743,11 @@ describe('worktree session .beads handling (no symlink; skip-worktree only)', ()
       ['delete-buffer', '-b', expect.stringMatching(/^xtrm-role-[0-9a-f]{32}$/)],
       { stdio: 'ignore' },
     );
+    // CORE-2827: the kill states the exact name (`=`) so a cleanup cannot match a
+    // different session by prefix, and it runs only for a session this launch created.
     expect(mocked.spawnSync).toHaveBeenCalledWith(
       'tmux',
-      ['kill-session', '-t', 'role-pi-blank'],
+      ['kill-session', '-t', '=role-pi-blank'],
       { stdio: 'ignore' },
     );
     expect(exitSpy).toHaveBeenCalledWith(1);
@@ -828,7 +830,7 @@ describe('worktree session .beads handling (no symlink; skip-worktree only)', ()
     if (failure !== 'launch') {
       expect(mocked.spawnSync).toHaveBeenCalledWith(
         'tmux',
-        ['kill-session', '-t', 'role-pi-blank'],
+        ['kill-session', '-t', '=role-pi-blank'],
         { stdio: 'ignore' },
       );
     }
