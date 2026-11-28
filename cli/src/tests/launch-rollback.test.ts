@@ -69,6 +69,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
             return { status: script.sessionExists ? 0 : 1, stdout: '', stderr: '' };
         }
         if (verb === 'display-message') {
+            if (argv.includes('nosuch')) return { status: 1, stdout: '', stderr: "can't find session: nosuch" };
             // resolveTmuxSessionIdentity: the shipped `<id>|<name>` format.
             return { status: 0, stdout: '$5|operator\n', stderr: '' };
         }
@@ -194,6 +195,9 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         if (process.env.ROLL_DEBUG) console.log(JSON.stringify({ git: gitCalls.map((a) => a.join(' ')), tmux: tmuxCalls.map((c) => c.argv.join(' ')), err: stderrChunks.join('') }, null, 1));
 
         expect(stderrChunks.join('')).toContain('tmux placement failed: no current client');
+        // CORE-2827 review: the rollback names what it took back.
+        expect(stderrChunks.join('')).toContain('↩ rolled back: removed worktree');
+        expect(stderrChunks.join('')).toContain('deleted branch xt/roll');
         expect(addedWorktreePath).not.toBe('');
         expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
         expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
@@ -221,9 +225,72 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         })).rejects.toThrow('exit:1');
 
         expect(stderrChunks.join('')).toContain('tmux placement failed: no current client');
+        // Nothing was created in this tree and the create verb made no pane, so the rollback
+        // has nothing to announce and says so by staying silent.
+        expect(stderrChunks.join('')).not.toContain('removed worktree');
         expect(gitVerbPairs()).not.toContain('worktree remove');
         expect(gitVerbPairs()).not.toContain('branch -D');
         expect(fs.pathExistsSync(reusedPath)).toBe(true);
+    });
+
+    it('refuses an unknown --parent after taking the worktree back (CORE-2827 review)', async () => {
+        installMock({ sessionExists: false });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            newSession: true,
+            parent: 'nosuch',
+        })).rejects.toThrow('exit:1');
+
+        expect(stderrChunks.join('')).toContain("--parent 'nosuch': tmux session not found");
+        expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
+        expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
+        // Refused before the create verb: no pane was made, so none is killed.
+        expect(tmuxCalls.filter((call) => ['new-window', 'split-window', 'new-session'].includes(call.argv[0] ?? ''))).toEqual([]);
+    });
+
+    it('refuses an unresolvable caller pane after taking the worktree back (CORE-2827 review)', async () => {
+        installMock({});
+        // Inside tmux, so the seat is this pane — but $TMUX_PANE names nothing, so the pane
+        // the launcher would write its options to cannot be resolved.
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        delete process.env.TMUX_PANE;
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(stderrChunks.join('')).toContain('Could not resolve current pane id');
+        expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
+        expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
+    });
+
+    it('refuses a taken session name after taking the worktree back (CORE-2827 review)', async () => {
+        installMock({ sessionExists: true });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            newSession: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(stderrChunks.join('')).toContain('Could not find a free session name variant');
+        expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
+        expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
+        expect(tmuxCalls.filter((call) => call.argv[0] === 'kill-session')).toEqual([]);
     });
 
     it('a failed create never kills a session the launch did not create', async () => {

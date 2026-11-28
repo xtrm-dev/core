@@ -344,8 +344,22 @@ function socketLabel(placement: ResolvedPlacement): string {
 export function placementTargetRefusal(placement: ResolvedPlacement, deps: PlacementDeps = {}): string | null {
     const server = socketLabel(placement);
     if (placement.kind === 'pane' && placement.target) {
-        const panes = tmuxCall(placement.socketArgs, ['list-panes', '-t', placement.target, '-F', '#{pane_id}'], deps);
-        if (!panes) return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+        const probe = tmuxRun([...placement.socketArgs, 'list-panes', '-t', placement.target, '-F', '#{pane_id}'], deps);
+        if (probe.status !== 0) {
+            const detail = (probe.stderr ?? '').trim().split('\n')[0] ?? '';
+            // tmux answers a missing session, window or pane with its own wording, and that
+            // wording is the only evidence the target is gone rather than unreachable
+            // (CORE-2827 review). An absent server, a transient error or a missing binary
+            // answers nothing, so it gets a distinct reason and never claims the target is
+            // missing.
+            if (/can't find (session|window|pane)|no such (session|window|pane)/i.test(detail)) {
+                return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+            }
+            return `could not inspect tmux target '${placement.target}' on ${server}${detail ? `: ${detail}` : ''}; nothing was created`;
+        }
+        if (!(probe.stdout ?? '').trim()) {
+            return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+        }
     }
     // Only an explicit pane target is probed here. A window or workers placement resolves its
     // session from the caller's identity, which the placement rule has already verified on the
