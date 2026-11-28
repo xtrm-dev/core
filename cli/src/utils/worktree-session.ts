@@ -3462,6 +3462,15 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         console.error(kleur.red(`\n  ✗ ${structuredCheck.error}\n`));
         process.exit(1);
     }
+    // docs/xt-pi-role.md: inside tmux a role launch takes the caller pane unless --new-session
+    // is given, and --no-attach alone is refused. checkStructuredLaunchOptions enforces that
+    // only for a --json launch (it returns ok at once otherwise), so the plain path is refused
+    // here, before any resource exists — the same rule, one message, from the same string.
+    if (roleName && !attach && Boolean(process.env.TMUX) && !opts.newSession
+        && resolvedPlacement.kind === 'current') {
+        console.error(kleur.red('\n  ✗ --no-attach requires --new-session for role launches inside tmux\n'));
+        process.exit(1);
+    }
 
     // A placement that names a session, window or pane is refused before the worktree and
     // branch exist when that target is not on the launch's server (CORE-2827): discovering
@@ -4321,7 +4330,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
      * worktree and branch go only when this invocation created them (SEC-FINAL-01 and the
      * CORE-2827 constraint: a reused tree may hold work this launch did not create).
      */
-    const rollbackLaunch = (): void => {
+    const rollbackLaunch = (): string[] => {
         const actions: string[] = [];
         if (!effectiveWindow && !placementTargeted) {
             if (createdSessionName) actions.push(`killed session ${createdSessionName}`);
@@ -4336,6 +4345,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             rollbackLauncherWorktree(args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher));
         }
         announceRollback(actions);
+        return actions;
     };
     // Only the provisioning window rolls back on a signal: disarmSignals removes the
     // handlers the moment the pane holds the runtime, so a later interrupt reaches the
@@ -4369,11 +4379,9 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // new-session there regardless of --new-session. xtmux-1lb.5.1.
     const currentPaneMode = insideTmux && !newSession && !effectiveWindow && !placementTargeted && placementKind === 'current' && (args.mode === 'role' || attach);
 
-    // The --no-attach/current-pane conflict has one owner: checkStructuredLaunchOptions
-    // refuses `--no-attach` for a role inside tmux before any worktree exists, and the bare
-    // mode cannot reach current-pane mode with `--no-attach` because current-pane mode
-    // requires attachment. A second post-provisioning guard here was unreachable, so it is
-    // gone rather than given a rollback it could never run (CORE-2827 review).
+    // A role launch with --no-attach never reaches current-pane mode: launchWorktreeSession
+    // refuses it before provisioning (docs/xt-pi-role.md:75), and current-pane mode also
+    // requires attachment. So currentPaneMode implies attachment here.
 
     // Resolve parent session id. Precedence: --parent wins over --child
     // wins over auto (current session).
@@ -4549,6 +4557,12 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             }).stdout ?? '').trim()
             : '';
         applyPaneOptions(paneId, plan.paneOptions, undefined, { mainRoot: args.repoRoot });
+
+        // CORE-2827 review: this pane is the launch's seat and the runtime takes it over from
+        // here, so a Ctrl-C must reach the runtime instead of removing the worktree and branch
+        // the agent is working in. Both spawns below are covered by this.
+        runtimeLive = true;
+        disarmSignals();
 
         if (args.mode === 'role') {
             emitAgentRoleLaunched({
@@ -4950,8 +4964,23 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             throw error;
         }
         if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-        rollbackLaunch();
+        const rolledBack = rollbackLaunch();
         process.stderr.write(kleur.red(`\n  ✗ ${error.message}\n`));
+        if (structuredOutput) {
+            // CORE-2827 review: a rolled-back --json launch answers in the same contract as a
+            // pre-provisioning refusal, and says what it took back.
+            const outcome = buildRefusedLaunchOutcome({
+                runtime,
+                reasonCode: 'launch_failed_after_provisioning',
+                summary: `${error.message}; ${rolledBack.length
+                    ? `rolled back ${rolledBack.join('; ')}`
+                    : 'nothing to roll back'}`.slice(0, 240),
+                placement: placementKind === 'pane'
+                    ? 'pane'
+                    : placementKind === 'window' || placementKind === 'workers' ? 'window' : 'session',
+            });
+            process.stdout.write(`${JSON.stringify(outcome)}\n`);
+        }
         process.exit(1);
     }
 }

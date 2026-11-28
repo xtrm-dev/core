@@ -70239,6 +70239,10 @@ async function launchWorktreeSession(opts) {
 `));
     process.exit(1);
   }
+  if (roleName && !attach && Boolean(process.env.TMUX) && !opts.newSession && resolvedPlacement.kind === "current") {
+    console.error(kleur_default.red("\n  \u2717 --no-attach requires --new-session for role launches inside tmux\n"));
+    process.exit(1);
+  }
   const placementRefusal = placementTargetRefusal(resolvedPlacement);
   if (placementRefusal) {
     console.error(kleur_default.red(`
@@ -70795,6 +70799,7 @@ async function launchTmuxSession(args) {
       rollbackLauncherWorktree(args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher));
     }
     announceRollback(actions);
+    return actions;
   };
   const disarmSignals = () => {
     process.off("SIGINT", cleanupOnSignal);
@@ -70919,6 +70924,8 @@ async function launchTmuxSession(args) {
         stdio: "pipe"
       }).stdout ?? "").trim() : "";
       applyPaneOptions(paneId2, plan.paneOptions, void 0, { mainRoot: args.repoRoot });
+      runtimeLive = true;
+      disarmSignals();
       if (args.mode === "role") {
         emitAgentRoleLaunched({
           pane: paneId2,
@@ -71217,10 +71224,20 @@ async function launchTmuxSession(args) {
       throw error62;
     }
     if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-    rollbackLaunch();
+    const rolledBack = rollbackLaunch();
     process.stderr.write(kleur_default.red(`
   \u2717 ${error62.message}
 `));
+    if (structuredOutput) {
+      const outcome = buildRefusedLaunchOutcome({
+        runtime,
+        reasonCode: "launch_failed_after_provisioning",
+        summary: `${error62.message}; ${rolledBack.length ? `rolled back ${rolledBack.join("; ")}` : "nothing to roll back"}`.slice(0, 240),
+        placement: placementKind === "pane" ? "pane" : placementKind === "window" || placementKind === "workers" ? "window" : "session"
+      });
+      process.stdout.write(`${JSON.stringify(outcome)}
+`);
+    }
     process.exit(1);
   }
 }

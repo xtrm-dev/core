@@ -218,13 +218,13 @@ describe('rejected subordinate launch leaves no worktree behind', () => {
     // before it tests, so this exercises the artifact that actually ships.
     const CLI_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'index.cjs');
 
-    const runXt = (repo: string, bin: string, args: string[]) => spawnSync(
+    const runXt = (repo: string, bin: string, args: string[], env: Record<string, string> = {}) => spawnSync(
         process.execPath,
         [CLI_BIN, ...args],
         {
             cwd: repo,
             encoding: 'utf8',
-            env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMUX: '' },
+            env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMUX: '', ...env },
         },
     );
 
@@ -234,6 +234,21 @@ describe('rejected subordinate launch leaves no worktree behind', () => {
         const r = runXt(repo, bin, ['claude', 'c', '--role', 'chain-coordinator', '--subordinate', '--parent', 'x']);
         expect(r.status).not.toBe(0);
         expect(`${r.stdout}${r.stderr}`).toContain('requires --issue');
+        expect(worktreeCount(repo)).toBe(0);
+    });
+
+    it('refuses --no-attach for a role inside tmux instead of taking the caller pane', () => {
+        // CORE-2827 review: checkStructuredLaunchOptions returns ok for a non-json launch, so
+        // this path is the one that keeps the documented refusal (docs/xt-pi-role.md:75)
+        // reachable. It refuses after provisioning, so the worktree it made is taken back.
+        const { repo, bin } = sandboxRepo();
+        writeSp(bin, true);
+        const r = runXt(repo, bin, ['pi', 'c', '--role', 'chain-coordinator', '--no-attach'], {
+            TMUX: '/tmp/seat.sock,4242,0',
+            TMUX_PANE: '%9',
+        });
+        expect(r.status).not.toBe(0);
+        expect(`${r.stdout}${r.stderr}`).toContain('--no-attach requires --new-session');
         expect(worktreeCount(repo)).toBe(0);
     });
 

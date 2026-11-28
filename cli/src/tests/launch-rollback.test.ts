@@ -35,6 +35,8 @@ interface Script {
     createFails?: string;
     /** A session of the resolved name already exists (a `--window` target, a reused seat). */
     sessionExists?: boolean;
+    /** The runtime spawn itself throws, after the seat pane is live (CORE-2827 review). */
+    runtimeSpawnThrows?: boolean;
 }
 
 describe('launch rollback after a failed placement (CORE-2827)', () => {
@@ -96,6 +98,11 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
                     fs.ensureDirSync(addedWorktreePath);
                     return { status: 0, stdout: '', stderr: '' };
                 }
+            }
+            // Anything the launcher runs that is not tmux, git, a shell, xt or bd is the
+            // runtime: the one spawn this case makes throw.
+            if (script.runtimeSpawnThrows && !['tmux', 'git', 'sh', 'xt', 'bd', 'node'].includes(command)) {
+                throw new Error('runtime spawn exploded');
             }
             return { status: 0, stdout: '', stderr: '' };
         });
@@ -202,9 +209,14 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(addedWorktreePath).not.toBe('');
         expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
         expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
-        // The rollback happens before the refusal is printed, so a follow-up launch of the
-        // same name never collides with the leftovers.
-        expect(stdoutChunks.join('')).toBe('');
+        // A --json launch answers in the same contract after a rollback as a pre-provisioning
+        // refusal does, and the outcome names what went (CORE-2827 review).
+        const outcome = JSON.parse(stdoutChunks.join('').trim());
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.reason_code).toBe('launch_failed_after_provisioning');
+        expect(outcome.summary).toContain('rolled back');
+        expect(outcome.summary).toContain('branch xt/roll');
+        expect(outcome.authoritative_mutation.completed).toBe(false);
     });
 
     it('a reused worktree survives the failure and only the pane is taken back', async () => {
@@ -296,6 +308,40 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
         expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
         expect(tmuxCalls.filter((call) => call.argv[0] === 'kill-session')).toEqual([]);
+    });
+
+    it('a current-pane launch that throws after the seat is live keeps the tree and the branch', async () => {
+        // `xt pi --role Y` inside tmux runs in the caller's pane. The pane is the seat the
+        // moment its options are written, so an error after that must not take the worktree
+        // the agent is working in, and no signal handler may survive to do it later.
+        installMock({ runtimeSpawnThrows: true });
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        process.env.TMUX_PANE = '%9';
+        // The test runner has its own signal listeners, so the launch must return the count to
+        // its baseline, not to zero.
+        const baseline = {
+            SIGINT: process.listenerCount('SIGINT'),
+            SIGTERM: process.listenerCount('SIGTERM'),
+            SIGHUP: process.listenerCount('SIGHUP'),
+        };
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: true,
+        })).rejects.toThrow('runtime spawn exploded');
+
+        expect(gitVerbPairs()).not.toContain('worktree remove');
+        expect(gitVerbPairs()).not.toContain('branch -D');
+        expect(stderrChunks.join('')).not.toContain('rolled back');
+        expect(addedWorktreePath).not.toBe('');
+        expect(fs.pathExistsSync(addedWorktreePath)).toBe(true);
+        // Disarmed before the runtime starts: a later Ctrl-C reaches the runtime.
+        expect(process.listenerCount('SIGINT')).toBe(baseline.SIGINT);
+        expect(process.listenerCount('SIGTERM')).toBe(baseline.SIGTERM);
+        expect(process.listenerCount('SIGHUP')).toBe(baseline.SIGHUP);
     });
 
     it('a failed create never kills a session the launch did not create', async () => {
