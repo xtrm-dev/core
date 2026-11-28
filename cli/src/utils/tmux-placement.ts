@@ -324,6 +324,36 @@ function paneTargetSession(target: string): string | undefined {
     return session && TARGET_RE.test(session) ? session : undefined;
 }
 
+/**
+ * The tmux server a placement is bound to, named for a refusal message.
+ */
+function socketLabel(placement: ResolvedPlacement): string {
+    const socket = placement.socketArgs[0] === '-S' ? placement.socketArgs[1] : undefined;
+    return socket ? `the tmux server at ${socket}` : 'the default tmux server';
+}
+
+/**
+ * Why this placement cannot be created, or null when its target exists (CORE-2827).
+ *
+ * A placement that names a session, window or pane is only creatable when that target is
+ * still on the server the launch is bound to. Discovering that at the create verb costs
+ * the worktree and branch the launch already made; this probe runs before either exists,
+ * so an unsupported target is refused with nothing to roll back. A new session needs no
+ * probe: the launcher suffixes its name until it is free.
+ */
+export function placementTargetRefusal(placement: ResolvedPlacement, deps: PlacementDeps = {}): string | null {
+    const server = socketLabel(placement);
+    if (placement.kind === 'pane' && placement.target) {
+        const panes = tmuxCall(placement.socketArgs, ['list-panes', '-t', placement.target, '-F', '#{pane_id}'], deps);
+        if (!panes) return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+    }
+    // Only an explicit pane target is probed here. A window or workers placement resolves its
+    // session from the caller's identity, which the placement rule has already verified on the
+    // same socket; a create that still fails there is taken back by the launcher's rollback
+    // (CORE-2827), so an unreliable probe never refuses a launch that would have worked.
+    return null;
+}
+
 function workersTarget(session: string | undefined, maxPanes: number, socketArgs: string[], deps: PlacementDeps): { target: string; name: string } | null {
     if (!session) return null;
     const listing = tmuxCall(socketArgs, ['list-windows', '-t', session, '-F', WINDOWS_LISTING_FORMAT], deps);

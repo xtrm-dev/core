@@ -305,7 +305,7 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         expect(stderrChunks.join('')).toContain('the pane is at the requested target');
     });
 
-    it('still fails a create that placed no pane anywhere', async () => {
+    it('refuses a placement target that is not on the server, before any worktree exists', async () => {
         exitSpy();
         const { launchWorktreeSession } = await import('../utils/worktree-session.js');
         const before = paneIds();
@@ -318,9 +318,21 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
             pane: 'nosuchsession:0',
         })).rejects.toThrow('exit:1');
 
-        expect(stderrChunks.join('')).toMatch(/tmux placement failed/);
+        // CORE-2827: the target is probed before the worktree and branch exist, so the
+        // refusal costs nothing to take back.
+        expect([...consoleErrors, ...stderrChunks].join('')).toContain("tmux target 'nosuchsession:0' does not exist");
+        expect([...consoleErrors, ...stderrChunks].join('')).toContain('nothing was created');
         expect(stdoutSpy).not.toHaveBeenCalled();
         expect(paneIds()).toEqual(before);
+        expect(worktreeAdds()).toEqual([]);
+        expect(await fs.pathExists(path.join(dir, 'repo', '.xtrm', 'worktrees'))).toBe(false);
+        // Nothing was created, so nothing had to be taken back.
+        const gitMutations = mocked.spawnSync.mock.calls
+            .filter(([command, args]) => command === 'git' && (
+                ((args as string[])[0] === 'worktree' && (args as string[])[1] === 'remove')
+                || ((args as string[])[0] === 'branch' && (args as string[])[1] === '-D')))
+            .map(([, args]) => (args as string[]).join(' '));
+        expect(gitMutations).toEqual([]);
     });
 
     it('refuses --window without a session before any side effect', async () => {

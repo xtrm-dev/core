@@ -33,7 +33,7 @@ import {
     XTRM_SESSION_ID_VAR,
 } from '../core/session-identity.js';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
-import { placementCreateArgs, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
+import { placementCreateArgs, placementTargetRefusal, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
 
 /**
  * Hard ceiling for the turn-1 shell command length. tmux new-session refuses
@@ -3457,6 +3457,15 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         process.exit(1);
     }
 
+    // A placement that names a session, window or pane is refused before the worktree and
+    // branch exist when that target is not on the launch's server (CORE-2827): discovering
+    // it at the create verb used to cost the tree and the branch, and the pane tmux had
+    // already made on other paths.
+    const placementRefusal = placementTargetRefusal(resolvedPlacement);
+    if (placementRefusal) {
+        console.error(kleur.red(`\n  ✗ ${placementRefusal}\n`));
+        process.exit(1);
+    }
     // Mutual exclusion: in role mode --issue renders a tracked task and
     // --prompt supplies a literal turn-1 body; the two contract different
     // composition paths and can't stack. Rejected at the launcher rather than
@@ -4035,6 +4044,8 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         worktreePath,
         branchName,
         branchCreatedByLauncher,
+        // CORE-2827: a reused worktree is not this launch's to remove on failure.
+        worktreeCreatedByLauncher: !existing,
         metadataPersisted,
         modelOverride: model,
         thinkingOverride: thinking,
@@ -4183,6 +4194,8 @@ type TmuxLaunchArgs = {
     branchName: string;
     /** CORE-2760: true when this invocation created the branch, so a refusal may delete it. */
     branchCreatedByLauncher?: boolean;
+    /** CORE-2827: true when this invocation created the worktree, so a failure may remove it. */
+    worktreeCreatedByLauncher?: boolean;
     /**
      * The main checkout. CORE-2761: it is NOT where project settings are read
      * from — the seat runs in the worktree, and Claude Code resolves project
@@ -4606,18 +4619,36 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // xtrm-3xgs5.
     let runtimeBuffer: string | null = null;
     let windowPaneId = '';
+    // CORE-2827: set only after this launch created the session, so a cleanup never
+    // kills a session of the same name that the launch did not create.
+    let createdSessionName = '';
     // An unbound `kill-session -t <name>` on a seat created on a private server would kill
     // a same-named session on the default one, so cleanup states the socket too.
     const seatTmux = (argv: string[]): void => {
         spawnSync('tmux', [...seatSocket, ...argv], { stdio: 'ignore' });
     };
     const discardLaunch = (): void => {
-        if (!effectiveWindow && !placementTargeted) seatTmux(['kill-session', '-t', plan.sessionName]);
-        else if (windowPaneId) seatTmux(['kill-pane', '-t', windowPaneId]);
+        if (!effectiveWindow && !placementTargeted) {
+            if (createdSessionName) seatTmux(['kill-session', '-t', `=${createdSessionName}`]);
+            return;
+        }
+        if (windowPaneId) seatTmux(['kill-pane', '-t', windowPaneId]);
+    };
+    /**
+     * CORE-2827: take back everything this launch created. A failed placement used to leave
+     * a running pane, the worktree and the branch behind, so the next launch of that name
+     * collided with the leftovers. The pane is killed on the launch's own socket, and the
+     * worktree and branch go only when this invocation created them (SEC-FINAL-01 and the
+     * CORE-2827 constraint: a reused tree may hold work this launch did not create).
+     */
+    const rollbackLaunch = (): void => {
+        discardLaunch();
+        if (!args.worktreeCreatedByLauncher || !args.repoRoot) return;
+        rollbackLauncherWorktree(args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher));
     };
     const cleanupOnSignal = (): void => {
         if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-        discardLaunch();
+        rollbackLaunch();
         process.exit(1);
     };
     process.once('SIGINT', cleanupOnSignal);
@@ -4627,6 +4658,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     const failNewSession = (stderr: string): never => {
         if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
         const verb = createArgs[0] === 'new-session' ? 'tmux new-session failed' : 'tmux placement failed';
+        rollbackLaunch();
         process.stderr.write(kleur.red(`\n  ✗ ${verb}: ${stderr || 'unknown error'}\n`));
         process.exit(1);
     };
@@ -4684,6 +4716,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
         createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
         if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
+        else createdSessionName = plan.sessionName;
         // Server-assigned id, now knowable: publish it onto the session
         // environment so in-session readers observe the same identity the
         // launcher holds. Absent when tmux cannot answer — never invented.
@@ -4700,6 +4733,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
         createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
         if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
+        else createdSessionName = plan.sessionName;
 
         const consumerReady = spawnSync('tmux', [...seatSocket, 'wait-for', `${runtimeBuffer}-consumer-ready`], {
             stdio: 'pipe',
@@ -4709,7 +4743,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         });
         if (consumerReady.status !== 0) {
             deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-            discardLaunch();
+            rollbackLaunch();
             const stderr = (consumerReady.stderr ?? consumerReady.error?.message ?? '').trim() || 'consumer readiness timed out';
             process.stderr.write(kleur.red(`\n  ✗ tmux prompt consumer failed to become ready: ${stderr}\n`));
             process.exit(1);
@@ -4739,7 +4773,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             : null;
         if (loaded.status !== 0 || signaled?.status !== 0) {
             deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-            discardLaunch();
+            rollbackLaunch();
             const stderr = ((loaded.stderr ?? signaled?.stderr) as string | undefined)?.trim() || 'unknown error';
             process.stderr.write(kleur.red(`\n  ✗ tmux prompt transport failed: ${stderr}\n`));
             process.exit(1);
@@ -4753,7 +4787,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         }).stdout ?? '').trim().split('\n')[0] ?? '';
     if (!paneId) {
         if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
-        discardLaunch();
+        rollbackLaunch();
         process.stderr.write(kleur.red('\n  ✗ Could not resolve pane id for new session\n'));
         process.exit(1);
     }
@@ -4793,6 +4827,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             // created.
             const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
             if (!paneId || !placedIdentity?.sessionName) {
+                rollbackLaunch();
                 process.stderr.write(kleur.red('\n  ✗ Could not resolve the placed pane and its session\n'));
                 process.exit(1);
             }
@@ -4839,6 +4874,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 plan.sessionName,
             );
             if (!sessionIdentity.ok) {
+                rollbackLaunch();
                 process.stderr.write(kleur.red(`\n  ✗ ${sessionIdentity.error}\n`));
                 process.exit(1);
             }

@@ -1,0 +1,246 @@
+import fs from 'fs-extra';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// CORE-2827: a launch that fails after it created resources takes them back. A failed
+// placement used to leave a running pane, the worktree and the branch behind, and the next
+// launch of that name collided with the leftovers. These tests run the REAL
+// launchWorktreeSession against a mocked spawnSync surface (no tmux server, no real git) and
+// assert what the failure path leaves: no worktree removal for a tree the launch did not
+// create, and a rollback of both the tree and the branch for one it did.
+
+const mocked = vi.hoisted(() => ({
+    spawnSync: vi.fn(),
+    ensureAgentsSkillsSymlink: vi.fn(async () => undefined),
+}));
+
+vi.mock('node:child_process', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:child_process')>();
+    return { ...actual, spawnSync: mocked.spawnSync };
+});
+
+vi.mock('../core/skills-scaffold.js', () => ({
+    ensureAgentsSkillsSymlink: mocked.ensureAgentsSkillsSymlink,
+}));
+
+interface TmuxCall {
+    argv: string[];
+}
+
+interface Script {
+    /** `list-panes` fails: the placement target is not on the server (pre-flight refusal). */
+    targetMissing?: boolean;
+    /** The create verb fails without printing a pane id. */
+    createFails?: string;
+    /** A session of the resolved name already exists (a `--window` target, a reused seat). */
+    sessionExists?: boolean;
+}
+
+describe('launch rollback after a failed placement (CORE-2827)', () => {
+    let dir = '';
+    let home = '';
+    let repoRoot = '';
+    let previousCwd = '';
+    let previousEnv: Record<string, string | undefined> = {};
+    const savedEnvKeys = [
+        'TMUX', 'TMUX_PANE', 'XTRM_SESSION_SOCKET', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME',
+        'XTRM_LAUNCH_CONFIG', 'PI_AGENT_DIR', 'PI_CODING_AGENT_DIR',
+    ] as const;
+    let tmuxCalls: TmuxCall[] = [];
+    let gitCalls: string[][] = [];
+    let addedWorktreePath = '';
+    let stdoutChunks: string[] = [];
+    let stderrChunks: string[] = [];
+
+    function tmuxFake(script: Script, argv: string[]): { status: number; stdout: string; stderr: string } {
+        tmuxCalls.push({ argv });
+        const verb = argv[0];
+        if (verb === 'list-panes') {
+            return script.targetMissing
+                ? { status: 1, stdout: '', stderr: "can't find window: missing" }
+                : { status: 0, stdout: '%9\n', stderr: '' };
+        }
+        if (verb === 'new-window' || verb === 'split-window' || verb === 'new-session') {
+            if (script.createFails) return { status: 1, stdout: '', stderr: script.createFails };
+            return { status: 0, stdout: '%9\n', stderr: '' };
+        }
+        if (verb === 'has-session') {
+            return { status: script.sessionExists ? 0 : 1, stdout: '', stderr: '' };
+        }
+        if (verb === 'display-message') {
+            // resolveTmuxSessionIdentity: the shipped `<id>|<name>` format.
+            return { status: 0, stdout: '$5|operator\n', stderr: '' };
+        }
+        return { status: 0, stdout: '', stderr: '' };
+    }
+
+    function installMock(script: Script): void {
+        mocked.spawnSync.mockImplementation((command: string, args: string[] = []) => {
+            if (command === 'tmux') return tmuxFake(script, args);
+            const joined = args.join(' ');
+            if (command === 'sh' && args[0] === '-c') return { status: 0, stdout: 'bin/pi\n', stderr: '' };
+            if (command === 'git') {
+                gitCalls.push(args);
+                if (joined === 'rev-parse --show-toplevel') return { status: 0, stdout: `${repoRoot}\n`, stderr: '' };
+                if (joined === 'rev-parse --git-common-dir') return { status: 0, stdout: '.git\n', stderr: '' };
+                // No pre-existing branch of this name: this launch creates and may delete it.
+                if (args[0] === 'rev-parse' && args[1] === '--verify' && args[2] === 'xt/roll') {
+                    return { status: 1, stdout: '', stderr: '' };
+                }
+                // `worktree add [-b <ref>] <path> <start>`: the path is the token after the
+                // optional branch flag.
+                if (args[0] === 'worktree' && args[1] === 'add') {
+                    addedWorktreePath = args[2] === '-b' ? args[4] ?? '' : args[2] ?? '';
+                    fs.ensureDirSync(addedWorktreePath);
+                    return { status: 0, stdout: '', stderr: '' };
+                }
+            }
+            return { status: 0, stdout: '', stderr: '' };
+        });
+    }
+
+    beforeEach(async () => {
+        dir = path.join(await fs.realpath(os.tmpdir()), `xtroll-${process.pid}-${Date.now()}`);
+        await fs.ensureDir(dir);
+        home = path.join(dir, 'home');
+        await fs.ensureDir(home);
+        repoRoot = path.join(dir, 'repo');
+        await fs.ensureDir(path.join(repoRoot, '.beads'));
+        // The caller the issue is about: no tmux identity, no client.
+        previousEnv = Object.fromEntries(savedEnvKeys.map((key) => [key, process.env[key]]));
+        for (const key of savedEnvKeys) delete process.env[key];
+        process.env.HOME = home;
+        process.env.PI_AGENT_DIR = path.join(home, 'pi-agent');
+        process.env.PI_CODING_AGENT_DIR = path.join(home, 'pi-agent');
+        previousCwd = process.cwd();
+        process.chdir(repoRoot);
+        tmuxCalls = [];
+        gitCalls = [];
+        addedWorktreePath = '';
+        stdoutChunks = [];
+        stderrChunks = [];
+        mocked.spawnSync.mockReset();
+        mocked.ensureAgentsSkillsSymlink.mockReset();
+        mocked.ensureAgentsSkillsSymlink.mockResolvedValue(undefined);
+        vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
+            stdoutChunks.push(String(chunk));
+            return true;
+        }) as never);
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
+            stderrChunks.push(String(chunk));
+            return true;
+        }) as never);
+        vi.spyOn(console, 'error').mockImplementation(((...args: unknown[]) => {
+            stderrChunks.push(args.map(String).join(' '));
+        }) as never);
+        vi.spyOn(process, 'exit').mockImplementation(((code?: string | number | null) => {
+            throw new Error(`exit:${code ?? 0}`);
+        }) as never);
+        vi.resetModules();
+    });
+
+    afterEach(async () => {
+        process.chdir(previousCwd);
+        for (const [key, value] of Object.entries(previousEnv)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+        vi.restoreAllMocks();
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    function gitVerbPairs(): string[] {
+        return gitCalls.map((args) => args.slice(0, 2).join(' '));
+    }
+
+    it('a refused placement target creates no worktree and no branch', async () => {
+        installMock({ targetMissing: true });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            pane: 'missing:0',
+        })).rejects.toThrow('exit:1');
+
+        expect(stderrChunks.join('')).toContain("does not exist on the default tmux server; nothing was created");
+        // Nothing was created, so nothing had to be taken back.
+        expect(gitVerbPairs()).not.toContain('worktree add');
+        expect(gitVerbPairs()).not.toContain('worktree remove');
+        expect(gitVerbPairs()).not.toContain('branch -D');
+        expect(tmuxCalls.filter((call) => ['new-window', 'split-window', 'new-session'].includes(call.argv[0] ?? ''))).toEqual([]);
+        // The probe is the only tmux call: the target was refused before any mutation.
+        expect(tmuxCalls.map((call) => call.argv[0])).toEqual(['list-panes']);
+    });
+
+    it('a failed window create removes the worktree and the branch this launch made', async () => {
+        installMock({ createFails: 'no current client', sessionExists: true });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            window: true,
+            session: 'operator',
+        })).rejects.toThrow('exit:1');
+        // eslint-disable-next-line no-console
+        if (process.env.ROLL_DEBUG) console.log(JSON.stringify({ git: gitCalls.map((a) => a.join(' ')), tmux: tmuxCalls.map((c) => c.argv.join(' ')), err: stderrChunks.join('') }, null, 1));
+
+        expect(stderrChunks.join('')).toContain('tmux placement failed: no current client');
+        expect(addedWorktreePath).not.toBe('');
+        expect(gitCalls).toContainEqual(['worktree', 'remove', '--force', addedWorktreePath]);
+        expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
+        // The rollback happens before the refusal is printed, so a follow-up launch of the
+        // same name never collides with the leftovers.
+        expect(stdoutChunks.join('')).toBe('');
+    });
+
+    it('a reused worktree survives the failure and only the pane is taken back', async () => {
+        installMock({ createFails: 'no current client', sessionExists: true });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+        // The launch continues in a tree it did not create: the operator's work lives there.
+        const reusedPath = path.join(repoRoot, '.xtrm', 'worktrees', 'reused');
+        await fs.ensureDir(reusedPath);
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'reused',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            window: true,
+            session: 'operator',
+            existingWorktree: { path: reusedPath, branch: 'xt/reused', slug: 'reused', dispatcher: {} },
+        })).rejects.toThrow('exit:1');
+
+        expect(stderrChunks.join('')).toContain('tmux placement failed: no current client');
+        expect(gitVerbPairs()).not.toContain('worktree remove');
+        expect(gitVerbPairs()).not.toContain('branch -D');
+        expect(fs.pathExistsSync(reusedPath)).toBe(true);
+    });
+
+    it('a failed create never kills a session the launch did not create', async () => {
+        installMock({ createFails: 'duplicate session: pi-roll' });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            newSession: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(stderrChunks.join('')).toContain('tmux new-session failed: duplicate session: pi-roll');
+        expect(gitCalls).toContainEqual(['branch', '-D', 'xt/roll']);
+        // `new-session` never succeeded, so the cleanup must not kill a same-named session.
+        expect(tmuxCalls.filter((call) => call.argv[0] === 'kill-session')).toEqual([]);
+    });
+});
