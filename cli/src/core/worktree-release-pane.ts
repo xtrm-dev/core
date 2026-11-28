@@ -40,6 +40,7 @@ import {
 import type { KeybindingProbe, ReleaseBlocker } from './worktree-release.js';
 import { TMUX_FIELD_SEP, splitTmuxFields } from './tmux-format.js';
 import { XTRM_SESSION_SOCKET_VAR } from './session-identity.js';
+import { socketAnswers, tmuxClientSocket } from '../utils/tmux-placement.js';
 
 /**
  * '|' and not U+001F or a TAB: under a non-UTF-8 locale tmux rewrites a control
@@ -102,8 +103,15 @@ export interface ReleaseServerResolution {
  * a pane id is unique per server, so a missing or dead socket would probe, and then
  * remove, a pane on whichever server tmux picks by default.
  *
- * Without `nonInteractive` nothing changes: a caller outside tmux is refused, whatever
- * its environment records.
+ * Precedence (CORE-2839): $TMUX wins, because it is a live client and the interactive
+ * path must keep acting on the server the key was pressed in. On the non-interactive
+ * path that rule is a hazard, not a convenience: an app launched from a tmux terminal
+ * inherits $TMUX, so its recorded socket would be ignored and the same pane id on the
+ * ambient server is a different pane. The actor path therefore refuses when both are set
+ * and they disagree — unsetting $TMUX is the fix the message names.
+ *
+ * Without `nonInteractive` nothing else changes: a caller outside tmux is refused,
+ * whatever its environment records.
  */
 export function resolveReleaseServer(input: {
     nonInteractive: boolean;
@@ -112,15 +120,24 @@ export function resolveReleaseServer(input: {
     probe?: (socket: string) => boolean;
 }): ReleaseServerResolution {
     const env = input.env ?? process.env;
-    if ((env.TMUX ?? '').trim()) return { socketArgs: [] };
+    const client = tmuxClientSocket(env);
+    const recorded = (env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
+    if (client) {
+        if (input.nonInteractive && recorded && recorded !== client) {
+            return {
+                socketArgs: [],
+                error: `$TMUX binds ${client}, but ${XTRM_SESSION_SOCKET_VAR} records ${recorded}; unset TMUX so the recorded server is the one this release acts on`,
+            };
+        }
+        return { socketArgs: [] };
+    }
     if (!input.nonInteractive) {
         return { socketArgs: [], error: 'not inside tmux — release acts on the pane that pressed the key' };
     }
-    const recorded = (env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
     if (!recorded) {
         return { socketArgs: [], error: `not inside tmux — set ${XTRM_SESSION_SOCKET_VAR} to the socket of the server that owns the pane` };
     }
-    const alive = input.probe ?? ((socket: string) => tmux(['display-message', '-p', '#{pid}'], ['-S', socket]).ok);
+    const alive = input.probe ?? socketAnswers;
     if (!alive(recorded)) {
         return { socketArgs: [], error: `the tmux server at ${recorded} (${XTRM_SESSION_SOCKET_VAR}) does not answer` };
     }
@@ -277,7 +294,7 @@ export function nudgePane(pane: PaneInfo, text: string, socketArgs: string[] = [
     return { ok: true, detail: 'nudge pasted and submitted' };
 }
 
-export type ReleaseAction = 'released' | 'nudged' | 'refused' | 'confirmed' | 'checked';
+export type ReleaseAction = 'released' | 'nudged' | 'refused' | 'confirmed' | 'checked' | 'not-a-worktree';
 
 export interface ReleaseOutcome {
     action: ReleaseAction;
@@ -386,7 +403,8 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         if (actorError) return refuse(`release refused: ${actorError}`);
         // Two confirmations for one release: the prompt would block for an answer the
         // caller already gave, and the ledger would name two authorities.
-        if (opts.client) return refuse('release refused: pass --client or --confirmed-by, not both');
+        // One action, one authority: an empty --client is still a supplied flag (CORE-2839).
+        if (opts.client !== undefined) return refuse('release refused: pass --client or --confirmed-by, not both');
     } else if (opts.client !== undefined && opts.client !== '') {
         const clientError = validateClientName(opts.client);
         if (clientError) return refuse(`release refused: ${clientError}`);
@@ -478,10 +496,17 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
             return { ...base, action: 'refused', detail: `${summary}; nudge skipped: ${nudge.detail}` };
         }
 
-        // Nothing to fix by working: report and stop. "Not registered" is already released.
+        // Nothing to fix by working: report and stop. The directory is no longer a git
+        // worktree, so nothing was removed — and that is not a release, so it gets its own
+        // action and a ledger row naming who asked (CORE-2839: a UI caller reaches this).
         if (check.blockers.some(blocker => blocker.kind === 'not-registered')) {
-            notify(`release: ${pane.worktree} is not registered by git — already released`, opts.paneId, socketArgs);
-            return { ...base, action: 'released', detail: 'not registered — already released' };
+            const detail = 'not a git worktree — nothing to release';
+            notify(`release: ${pane.worktree} is not a git worktree — nothing to release`, opts.paneId, socketArgs);
+            logEvent({
+                action: 'not-a-worktree', pane: opts.paneId, actor, worktree: pane.worktree,
+                branch: check.facts.branch, head: check.facts.head, detail,
+            });
+            return { ...base, action: 'not-a-worktree', detail };
         }
 
         notify(`release refused: ${summary}`, opts.paneId, socketArgs);

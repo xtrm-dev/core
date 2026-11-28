@@ -436,13 +436,13 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
                 .toBe(fs.realpathSync(repoRoot));
             expect(git(['rev-parse', '--verify', 'xt/pane'], repoRoot)).toBe(head);
 
-            // The ledger is the audit trail: the actor is a column of the released row.
+            // The ledger is the audit trail: the actor is its own column, appended last.
             const rows = fs.readFileSync(releaseLogPath(), 'utf8').trim().split('\n');
-            // Columns: timestamp+action, pane, client, actor, worktree, branch, head, detail.
+            // Columns: timestamp+action, pane, client, worktree, branch, head, detail, actor.
             const released = rows.map(row => row.split('\t'))
-                .find(fields => fields[0].endsWith(' released') && fields[4] === worktree);
+                .find(fields => fields[0].endsWith(' released') && fields[3] === worktree);
             expect(released).toBeDefined();
-            expect(released?.[3]).toBe('app:threads');
+            expect(released?.[7]).toBe('app:threads');
             expect(released?.[1]).toBe(paneId);
             expect(released?.[2]).toBe('');
         } finally {
@@ -477,9 +477,14 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
             expect(fs.existsSync(path.join(worktree, 'work.ts'))).toBe(true);
 
             // An agent pane WOULD have been nudged on the interactive path (the next test
-            // proves it). Nothing may arrive here.
-            spawnSync('sleep', ['0.3']);
-            const screen = tmuxBin(socket, ['capture-pane', '-p', '-t', paneId]);
+            // proves it). Nothing may arrive here. Poll like the positive case instead of
+            // waiting a fixed interval: a wrong nudge on a slow runner must be caught, not
+            // outrun (CORE-2839).
+            let screen = '';
+            for (let i = 0; i < 30 && !screen.includes('read:XTRM'); i += 1) {
+                spawnSync('sleep', ['0.1']);
+                screen = tmuxBin(socket, ['capture-pane', '-p', '-t', paneId]);
+            }
             expect(screen).not.toContain('read:XTRM');
         } finally {
             if (previousTmux === undefined) delete process.env.TMUX;
@@ -518,6 +523,95 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
             expect(screen).toContain('work.ts');
             expect(screen).toContain('Commit and push');
         } finally {
+            spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+        }
+    }, 120_000);
+
+    it('refuses the same dirty tree with the same blockers on --client and --confirmed-by', async () => {
+        // CORE-2839: the two paths must not drift. One fixture, one pane whose foreground
+        // command is not an agent, so the interactive path cannot nudge either — both calls
+        // reach the same predicate, and only the nudge attempt may differ.
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const socket = `xt-release-test-equivalence-${process.pid}`;
+
+        tmuxBin(socket, ['new-session', '-d', '-s', 't', '-c', worktree, `env XTMUX_AGENT_WORKTREE='${worktree}' sleep 300`]);
+        const paneId = tmuxBin(socket, ['list-panes', '-F', '#{pane_id}']);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_worktree', worktree]);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_branch', 'xt/pane']);
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+
+        try {
+            fs.writeFileSync(path.join(worktree, 'work.ts'), 'export const x = 1;\n', 'utf8');
+
+            process.env.TMUX = tmuxBin(socket, ['display-message', '-p', '#{socket_path},#{pid},0']);
+            delete process.env.XTRM_SESSION_SOCKET;
+            const interactive = await releasePane({ paneId, client: 'dev/pts/0', dryRun: false });
+
+            delete process.env.TMUX;
+            process.env.XTRM_SESSION_SOCKET = tmuxBin(socket, ['display-message', '-p', '#{socket_path}']);
+            const confirmed = await releasePane({ paneId, confirmedBy: 'app:threads', dryRun: false });
+
+            expect(interactive.action).toBe('refused');
+            expect(confirmed.action).toBe('refused');
+
+            const shape = (outcome: typeof interactive): string[] => outcome.blockers
+                .map(blocker => `${blocker.kind}|${blocker.detail}|${blocker.paths.join(',')}`)
+                .sort();
+            expect(shape(confirmed)).toEqual(shape(interactive));
+            expect(shape(confirmed).some(entry => entry.startsWith('dirty|'))).toBe(true);
+
+            // The intended asymmetry, pinned so it is a decision and not a drift: the
+            // interactive path tried a nudge and the pane is not an agent; the actor path
+            // never types into the pane.
+            expect(interactive.detail).toContain('nudge skipped');
+            expect(confirmed.detail).not.toContain('nudge skipped');
+
+            expect(fs.existsSync(worktree)).toBe(true);
+            expect(fs.existsSync(path.join(worktree, 'work.ts'))).toBe(true);
+        } finally {
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
+            spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+        }
+    }, 120_000);
+
+    it('reports a directory git no longer manages as not-a-worktree, with a ledger row', async () => {
+        // CORE-2839: the branch used to answer "released" without a ledger row, and a UI
+        // caller is the first to reach it. Nothing was removed, so nothing may be reported
+        // as released, and the actor that asked must be answerable afterwards.
+        const { repoRoot } = makeRepoWithWorktree();
+        const stale = path.join(repoRoot, '.xtrm', 'worktrees', 'stale');
+        fs.mkdirSync(stale, { recursive: true });
+        const socket = `xt-release-test-unregistered-${process.pid}`;
+
+        tmuxBin(socket, ['new-session', '-d', '-s', 't', '-c', stale, `env XTMUX_AGENT_WORKTREE='${stale}' sleep 300`]);
+        const paneId = tmuxBin(socket, ['list-panes', '-F', '#{pane_id}']);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_worktree', stale]);
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+        delete process.env.TMUX;
+        process.env.XTRM_SESSION_SOCKET = tmuxBin(socket, ['display-message', '-p', '#{socket_path}']);
+
+        try {
+            const outcome = await releasePane({ paneId, confirmedBy: 'app:threads', dryRun: false });
+            expect(outcome.action).toBe('not-a-worktree');
+            expect(outcome.detail).toContain('nothing to release');
+            expect(fs.existsSync(stale)).toBe(true);
+
+            const rows = fs.readFileSync(releaseLogPath(), 'utf8').trim().split('\n');
+            const row = rows.map(line => line.split('\t')).find(fields => fields[0].endsWith(' not-a-worktree'));
+            expect(row).toBeDefined();
+            expect(row?.[1]).toBe(paneId);
+            expect(row?.[3]).toBe(stale);
+            expect(row?.[7]).toBe('app:threads');
+        } finally {
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
             spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
         }
     }, 120_000);

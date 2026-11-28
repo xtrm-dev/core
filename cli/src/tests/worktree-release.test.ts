@@ -606,6 +606,13 @@ describe('non-interactive release (XTRM-1078)', () => {
         expect(outcome.detail).toContain('not both');
     });
 
+    it('refuses an empty --client alongside --confirmed-by', async () => {
+        // The flag was supplied, so two authorities were named — an empty value is not absence.
+        const outcome = await releasePane({ paneId: '%1', client: '', confirmedBy: 'app:threads', dryRun: false });
+        expect(outcome.action).toBe('refused');
+        expect(outcome.detail).toContain('not both');
+    });
+
     it('refuses an actor name the ledger cannot carry', async () => {
         const outcome = await releasePane({ paneId: '%1', confirmedBy: 'bad actor', dryRun: false });
         expect(outcome.action).toBe('refused');
@@ -645,6 +652,34 @@ describe('non-interactive release (XTRM-1078)', () => {
         expect(result.socketArgs).toEqual([]);
     });
 
+    it('refuses a $TMUX that disagrees with the recorded socket on the actor path', () => {
+        // CORE-2839: $TMUX wins for an interactive release, but an app launched from a tmux
+        // terminal inherits it, and the same pane id is a different pane on that server.
+        const disagreeing = resolveReleaseServer({
+            nonInteractive: true,
+            env: { ...process.env, TMUX: '/tmp/tmux-1000/default,42,0', XTRM_SESSION_SOCKET: '/run/app/tmux-1000/default' },
+        });
+        expect(disagreeing.socketArgs).toEqual([]);
+        expect(disagreeing.error).toContain('unset TMUX');
+        expect(disagreeing.error).toContain('/run/app/tmux-1000/default');
+
+        // The same server named both ways is not a disagreement: $TMUX binds it already.
+        const agreeing = resolveReleaseServer({
+            nonInteractive: true,
+            env: { ...process.env, TMUX: '/run/app/tmux-1000/default,42,0', XTRM_SESSION_SOCKET: '/run/app/tmux-1000/default' },
+        });
+        expect(agreeing.error).toBeUndefined();
+        expect(agreeing.socketArgs).toEqual([]);
+
+        // The interactive path keeps the documented precedence: $TMUX wins, nothing refused.
+        const interactive = resolveReleaseServer({
+            nonInteractive: false,
+            env: { ...process.env, TMUX: '/tmp/tmux-1000/default,42,0', XTRM_SESSION_SOCKET: '/run/app/tmux-1000/default' },
+        });
+        expect(interactive.error).toBeUndefined();
+        expect(interactive.socketArgs).toEqual([]);
+    });
+
     it('writes the actor into its own ledger column', () => {
         const state = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-state-'));
         created.push(state);
@@ -659,12 +694,30 @@ describe('non-interactive release (XTRM-1078)', () => {
             const rows = fs.readFileSync(releaseLogPath(), 'utf8').trim().split('\n');
             expect(rows).toHaveLength(1);
             const fields = rows[0].split('\t');
-            // The line starts with its timestamp; the actor column follows client.
+            // The line starts with its timestamp; the actor column is appended last, so a row
+            // written before it existed keeps every earlier field at its index (CORE-2839).
             expect(fields[0]).toMatch(/^\S+ released$/);
             expect(fields.slice(1)).toEqual([
-                '%7', '', 'app:threads',
+                '%7', '',
                 '/repo/.xtrm/worktrees/xt-x', 'xt/x', 'abcdef123456', 'removed',
+                'app:threads',
             ]);
+        } finally {
+            if (previous === undefined) delete process.env.XDG_STATE_HOME;
+            else process.env.XDG_STATE_HOME = previous;
+        }
+    });
+
+    it('writes the same seven fields for a row with no actor', () => {
+        const state = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-state-'));
+        created.push(state);
+        const previous = process.env.XDG_STATE_HOME;
+        process.env.XDG_STATE_HOME = state;
+        try {
+            logEvent({ action: 'refused', pane: '%8', client: 'dev/pts/1', worktree: '/w', branch: 'xt/y', head: '0123456789abcdef', detail: 'dirty' });
+            const fields = fs.readFileSync(releaseLogPath(), 'utf8').trim().split('\n')[0].split('\t');
+            expect(fields[0]).toMatch(/^\S+ refused$/);
+            expect(fields.slice(1)).toEqual(['%8', 'dev/pts/1', '/w', 'xt/y', '0123456789ab', 'dirty']);
         } finally {
             if (previous === undefined) delete process.env.XDG_STATE_HOME;
             else process.env.XDG_STATE_HOME = previous;

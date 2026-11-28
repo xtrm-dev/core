@@ -189,10 +189,21 @@ export function loadLaunchPlacementConfig(deps: PlacementDeps = {}): LaunchPlace
  * The socket a `$TMUX` value names (its first comma-separated field) (CORE-2802 review).
  * No socket is inferred from the uid or the system default: an inferred socket would be
  * exactly the guess that lets a private server's `%0` collide with the default one's.
+ *
+ * Exported because a release resolves its server by the same rule and the two decisions
+ * must move together (CORE-2839); only the failure semantics differ.
  */
-function clientSocket(env: NodeJS.ProcessEnv): string | undefined {
+export function tmuxClientSocket(env: NodeJS.ProcessEnv): string | undefined {
     const [socket] = (env.TMUX ?? '').trim().split(',');
     return socket || undefined;
+}
+
+/**
+ * Whether a server answers at this socket path. One question, so a dead path is never
+ * mistaken for a live server by either caller of the shared policy.
+ */
+export function socketAnswers(socket: string, deps: PlacementDeps = {}): boolean {
+    return tmuxCall(['-S', socket], ['display-message', '-p', '#{pid}'], deps) !== '';
 }
 
 /** One tmux call with the argv the binary receives, so `-S` is visible to every caller. */
@@ -230,11 +241,11 @@ export interface SocketBinding {
  */
 export function resolveSocketBinding(deps: PlacementDeps = {}, announce = true): SocketBinding {
     const env = deps.env ?? process.env;
-    const client = clientSocket(env);
+    const client = tmuxClientSocket(env);
     if (client) return { args: ['-S', client] };
     const recorded = (env[TMUX_SOCKET_ENV] ?? '').trim();
     if (!recorded) return { args: [] };
-    if (tmuxCall(['-S', recorded], ['display-message', '-p', '#{pid}'], deps)) return { args: ['-S', recorded] };
+    if (socketAnswers(recorded, deps)) return { args: ['-S', recorded] };
     if (announce) {
         process.stderr.write(`warning: ${recorded} is recorded as this seat's tmux server, but nothing answers there; creating on the default server\n`);
     }
