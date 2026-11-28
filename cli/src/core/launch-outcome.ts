@@ -215,12 +215,15 @@ export function buildRefusedLaunchOutcome(input: {
     placement?: 'session' | 'window' | 'pane';
 }): CommandOutcomeV1 {
     assertOutcomeString('reasonCode', input.reasonCode, 64);
-    assertOutcomeString('summary', input.summary, 4096);
+    // The schema caps the summary at 240 characters; a refusal states itself inside that.
+    assertOutcomeString('summary', input.summary, 240);
     return {
         schema_version: 'xtrm.command-outcome.v1',
         status: 'rejected',
         reason_code: input.reasonCode,
         summary: input.summary,
+        // The runtime that refused: nothing ran, so there is no version to report.
+        runtime: { name: input.runtime, version: null },
         authoritative_mutation: {
             completed: false,
             kind: input.placement === 'session' ? 'interactive-session.created' : 'interactive-session.pane-placed',

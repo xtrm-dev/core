@@ -50,6 +50,15 @@ export const PANE_TARGET_REQUIRES_SESSION =
     '--pane requires a tmux session: pass <session>:<window>, or set "session" in the launch config';
 export const PANE_TARGET_REQUIRES_SESSION_CODE = 'pane_target_requires_session';
 
+/**
+ * The refusal a `--workers` launch can give (CORE-2826 review). The workers window is a
+ * window of a session, so with no session resolved there is nothing to place — the same
+ * substitution, and the same reason, as a bare `--pane <window>`.
+ */
+export const WORKERS_REQUIRES_SESSION =
+    '--workers requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
+export const WORKERS_REQUIRES_SESSION_CODE = 'workers_requires_session';
+
 export interface LaunchPlacementConfig {
     version: 1;
     session?: string;
@@ -364,7 +373,14 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
         if (worker) {
             return { kind: 'workers', session, target: worker.target, windowName: worker.name, layout: options.layout ?? 'tiled', maxPanes, existingWindow: worker.target.startsWith('@'), socketArgs: socket.args };
         }
-        return newSessionPlacement(session, maxPanes, socket.args);
+        // `workersTarget` answers null only when there is no session to list windows in, so
+        // this is the same missing target as a bare `--pane <window>` (CORE-2826 review).
+        return {
+            kind: 'refused',
+            maxPanes,
+            socketArgs: socket.args,
+            refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION },
+        };
     }
     if (selected === 'window') {
         return session

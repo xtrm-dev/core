@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     PANE_TARGET_REQUIRES_SESSION,
     parseLaunchPlacementConfig,
+    WORKERS_REQUIRES_SESSION,
     resolvePlacement,
     resolveSocketBinding,
     validateLayout,
@@ -423,13 +424,35 @@ describe('placement session resolution order (CORE-2802)', () => {
         expect(written).toEqual([]);
     });
 
-    it('announces the new session on stderr only as a last resort', () => {
+    // CORE-2826 review: --workers names a window of a session; with no session resolved it is
+    // the same silent substitution as a bare --pane window, and refused with its own code.
+    it('refuses --workers with no session instead of creating a new session', () => {
         const written: string[] = [];
         vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
             written.push(String(chunk));
             return true;
         }) as never);
         const result = resolvePlacement({ workers: true, insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result.kind).toBe('refused');
+        expect(result.refusal).toEqual({
+            reasonCode: 'workers_requires_session',
+            message: WORKERS_REQUIRES_SESSION,
+        });
+        expect(written).toEqual([]);
+    });
+
+    it('announces the new session on stderr only as a last resort', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        // A role rule of 'current' with no caller session is the fallback this warning exists
+        // for: the rule asked for the caller's own pane, which this launch does not have.
+        const result = resolvePlacement({ role: 'worker', insideTmux: false }, {
+            ...config({ version: 1, placement: { worker: 'current' } }),
+            env: NO_TMUX,
+        });
         expect(result.kind).toBe('session');
         expect(written.join('')).toContain('no tmux session to place this launch in');
     });

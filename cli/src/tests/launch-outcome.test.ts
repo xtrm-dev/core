@@ -290,6 +290,8 @@ describe('detached launch command outcome', () => {
         expect(outcome).toMatchObject({
             status: 'rejected',
             reason_code: 'pane_target_requires_session',
+            // The runtime that refused is named; nothing ran, so there is no version.
+            runtime: { name: 'pi', version: null },
             authoritative_mutation: { completed: false, kind: 'interactive-session.pane-placed' },
             side_effects: [],
         });

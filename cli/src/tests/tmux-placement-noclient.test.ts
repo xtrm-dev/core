@@ -220,6 +220,15 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         // The server's after-split-window hook failed after the pane existed; the launch
         // continues and says so instead of dropping a placed pane.
         expect(stderrChunks.join('')).toContain('the pane is at the requested target');
+        // CORE-2826 review: the same fact is structured in the outcome, so a JSON reader
+        // never depends on the warning stream. This assertion fails if the launcher drops
+        // the hook warning on its way into buildDetachedLaunchOutcome.
+        expect(outcome.side_effects).toContainEqual({
+            kind: 'tmux.create.hook-reported-failure',
+            status: 'degraded',
+            id: outcome.identity.pane_id,
+        });
+        expect(outcome.side_effects).toContainEqual({ kind: 'tmux.pane.created', status: 'ok', id: outcome.identity.pane_id });
     });
 
     it('opens --window in the requested session with --json and names that session', async () => {
@@ -332,6 +341,34 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         expect(stdoutSpy).not.toHaveBeenCalled();
         expect(worktreeAdds()).toEqual([]);
         expect(await fs.pathExists(path.join(dir, 'repo', '.xtrm', 'worktrees'))).toBe(false);
+        expect(paneIds()).toEqual(before);
+    });
+
+    // CORE-2826 review: --workers names a window of a session, so it is refused with its own
+    // reason code when no session resolves — never a silent new session reported as ok.
+    it('refuses --workers with no session, and reports it under --json', async () => {
+        exitSpy();
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+        const before = paneIds();
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'refworkers',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            workers: true,
+        })).rejects.toThrow('exit:1');
+
+        const outcome = JSON.parse(String(stdoutSpy.mock.calls.at(-1)?.[0] ?? '{}'));
+        expect(outcome).toMatchObject({
+            status: 'rejected',
+            reason_code: 'workers_requires_session',
+            authoritative_mutation: { completed: false },
+            side_effects: [],
+        });
+        expect([...consoleErrors, ...stderrChunks].join('')).toMatch(/--workers requires a tmux session/);
+        expect(worktreeAdds()).toEqual([]);
         expect(paneIds()).toEqual(before);
     });
 

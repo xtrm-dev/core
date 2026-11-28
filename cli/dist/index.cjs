@@ -67850,12 +67850,14 @@ function placementTargetId(placement, input2) {
 }
 function buildRefusedLaunchOutcome(input2) {
   assertOutcomeString("reasonCode", input2.reasonCode, 64);
-  assertOutcomeString("summary", input2.summary, 4096);
+  assertOutcomeString("summary", input2.summary, 240);
   return {
     schema_version: "xtrm.command-outcome.v1",
     status: "rejected",
     reason_code: input2.reasonCode,
     summary: input2.summary,
+    // The runtime that refused: nothing ran, so there is no version to report.
+    runtime: { name: input2.runtime, version: null },
     authoritative_mutation: {
       completed: false,
       kind: input2.placement === "session" ? "interactive-session.created" : "interactive-session.pane-placed"
@@ -67950,6 +67952,8 @@ var WINDOWS_LISTING_FORMAT = [tmuxField("window_id"), tmuxField("window_name"), 
 var WINDOW_REQUIRES_SESSION = '--window requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
 var PANE_TARGET_REQUIRES_SESSION = '--pane requires a tmux session: pass <session>:<window>, or set "session" in the launch config';
 var PANE_TARGET_REQUIRES_SESSION_CODE = "pane_target_requires_session";
+var WORKERS_REQUIRES_SESSION = '--workers requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
+var WORKERS_REQUIRES_SESSION_CODE = "workers_requires_session";
 var DEFAULT_MAX_PANES = 4;
 var CONFIG_ENV = "XTRM_LAUNCH_CONFIG";
 var TMUX_SOCKET_ENV = "XTRM_SESSION_SOCKET";
@@ -68109,7 +68113,12 @@ function resolvePlacement(options, deps = {}) {
     if (worker) {
       return { kind: "workers", session, target: worker.target, windowName: worker.name, layout: options.layout ?? "tiled", maxPanes, existingWindow: worker.target.startsWith("@"), socketArgs: socket.args };
     }
-    return newSessionPlacement(session, maxPanes, socket.args);
+    return {
+      kind: "refused",
+      maxPanes,
+      socketArgs: socket.args,
+      refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION }
+    };
   }
   if (selected === "window") {
     return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args);
