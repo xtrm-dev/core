@@ -194,6 +194,62 @@ describe('detached launch command outcome', () => {
         });
     });
 
+    // CORE-2826: a role launch inside tmux refuses --no-attach because there is no session of
+    // its own to leave; an explicit pane or window target is exactly that session-independent
+    // transport, so the refusal must not fire for it.
+    it('accepts a targeted placement instead of demanding a new session', () => {
+        expect(checkStructuredLaunchOptions({
+            json: true, attach: false, reuse: false, role: true, insideTmux: true,
+        })).toEqual({
+            ok: false,
+            error: '--no-attach requires --new-session for role launches inside tmux',
+        });
+        expect(checkStructuredLaunchOptions({
+            json: true, attach: false, reuse: false, role: true, insideTmux: true, targeted: true,
+        })).toEqual({ ok: true });
+    });
+
+    // CORE-2826: the placement outcome must describe what happened — a pane in an existing
+    // session, not a new session — and still validate against the packaged schema.
+    it('reports a targeted placement without claiming a created session', () => {
+        for (const placement of ['pane', 'window'] as const) {
+            const outcome = buildDetachedLaunchOutcome({
+                runtime: 'pi',
+                runtimeVersion: '0.74.2',
+                sessionSlug: 'placed',
+                sessionName: 'operator',
+                tmuxSessionId: '$3',
+                paneId: '%12',
+                worktreePath: '/srv/project/.xtrm/worktrees/project-xt-placed',
+                branchName: 'xt/placed',
+                metadataPersisted: true,
+                placement,
+            });
+            expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
+            expect(outcome).toMatchObject({
+                status: 'ok',
+                identity: { session_name: 'operator', tmux_session_id: '$3', pane_id: '%12' },
+                authoritative_mutation: { completed: true, kind: 'interactive-session.pane-placed' },
+            });
+            expect(outcome.side_effects).toContainEqual({ kind: `tmux.${placement}.created`, status: 'ok', id: '%12' });
+            expect(outcome.side_effects).not.toContainEqual(expect.objectContaining({ kind: 'tmux.session.created' }));
+            expect(outcome.summary).toContain('requested tmux');
+        }
+        const session = buildDetachedLaunchOutcome({
+            runtime: 'claude',
+            runtimeVersion: null,
+            sessionSlug: 'plain',
+            sessionName: 'claude-plain',
+            tmuxSessionId: '$4',
+            paneId: '%13',
+            worktreePath: '/srv/project/.xtrm/worktrees/project-claude-plain',
+            branchName: 'xt/plain',
+            metadataPersisted: true,
+        });
+        expect(session.side_effects).toContainEqual({ kind: 'tmux.session.created', status: 'ok', id: '$4' });
+        expect(session.authoritative_mutation).toEqual({ completed: true, kind: 'interactive-session.created' });
+    });
+
     it('rejects control characters instead of emitting an invalid or injectable outcome', () => {
         expect(() => buildDetachedLaunchOutcome({
             runtime: 'pi',

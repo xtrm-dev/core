@@ -12,6 +12,11 @@ export interface DetachedLaunchOutcomeInput {
     branchName: string;
     metadataPersisted: boolean;
     insideTmux?: boolean;
+    /**
+     * CORE-2826: where the pane went. A placement into an existing session creates no
+     * session, so the outcome must not claim one.
+     */
+    placement?: 'session' | 'window' | 'pane';
 }
 
 export function checkStructuredLaunchOptions(input: {
@@ -22,11 +27,13 @@ export function checkStructuredLaunchOptions(input: {
     role?: boolean;
     insideTmux?: boolean;
     newSession?: boolean;
+    /** CORE-2826: an explicit pane target makes a new session unnecessary. */
+    targeted?: boolean;
 }): { ok: true } | { ok: false; error: string } {
     if (!input.json) return { ok: true };
     if (input.attach) return { ok: false, error: '--json requires --no-attach' };
     if (input.reuse) return { ok: false, error: '--json cannot be combined with --reuse' };
-    if (input.role && input.insideTmux && !input.newSession) {
+    if (input.role && input.insideTmux && !input.newSession && !input.targeted) {
         return { ok: false, error: '--no-attach requires --new-session for role launches inside tmux' };
     }
     if (input.sessionSlug !== undefined) {
@@ -158,6 +165,7 @@ export function action(
 
 export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): CommandOutcomeV1 {
     assertDetachedLaunchInput(input);
+    const placement = input.placement ?? 'session';
     const safetyProfile = input.runtime === 'pi'
         ? {
             name: 'pi-native',
@@ -178,9 +186,13 @@ export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): C
         reason_code: input.metadataPersisted
             ? 'session_created_readiness_unverified'
             : 'session_created_metadata_not_persisted',
-        summary: input.metadataPersisted
-            ? `Detached ${input.runtime} session created; runtime readiness is not asserted.`
-            : `Detached ${input.runtime} session created, but exact resume metadata was not persisted.`,
+        summary: placement === 'session'
+            ? input.metadataPersisted
+                ? `Detached ${input.runtime} session created; runtime readiness is not asserted.`
+                : `Detached ${input.runtime} session created, but exact resume metadata was not persisted.`
+            : placement === 'window'
+                ? `Detached ${input.runtime} window created in the requested tmux session; runtime readiness is not asserted.`
+                : `Detached ${input.runtime} pane created at the requested tmux target; runtime readiness is not asserted.`,
         runtime: { name: input.runtime, version: input.runtimeVersion },
         identity: {
             thread_id: null,
@@ -192,10 +204,17 @@ export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): C
         readiness: { status: 'unverified', source: 'tmux-pane' },
         safety_profile: safetyProfile,
         persistence: { completed: input.metadataPersisted, kind: 'worktree.session-metadata' },
-        authoritative_mutation: { completed: true, kind: 'interactive-session.created' },
+        authoritative_mutation: {
+            completed: true,
+            kind: placement === 'session' ? 'interactive-session.created' : 'interactive-session.pane-placed',
+        },
         side_effects: [
             { kind: 'worktree.created', status: 'ok', id: input.sessionSlug },
-            { kind: 'tmux.session.created', status: 'ok', id: input.tmuxSessionId },
+            {
+                kind: `tmux.${placement}.created`,
+                status: 'ok',
+                id: placement === 'session' ? input.tmuxSessionId : input.paneId,
+            },
             { kind: 'runtime.readiness', status: 'skipped', id: null },
         ],
         next_actions: [

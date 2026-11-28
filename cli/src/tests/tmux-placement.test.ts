@@ -383,6 +383,32 @@ describe('placement session resolution order (CORE-2802)', () => {
         })).toMatchObject({ kind: 'window', session: '$3' });
     });
 
+    // CORE-2826: the app host calls with --no-attach --json and no tmux client at all, so it
+    // has no session of its own. `<session>:<window>` names the session it lands in, and the
+    // flag must not be replaced by a new session.
+    it('takes the session of a <session>:<window> pane target from the target itself', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        const result = resolvePlacement({ pane: 'operator:workers', insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result).toMatchObject({ kind: 'pane', session: 'operator', target: 'operator:workers' });
+        expect(written).toEqual([]);
+    });
+
+    it('keeps an absolute pane id independent of any session', () => {
+        const result = resolvePlacement({ pane: '%7', insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result).toMatchObject({ kind: 'pane', target: '%7' });
+        expect(result.session).toBeUndefined();
+    });
+
+    it('still falls back to a new session for a bare window name with no session', () => {
+        vi.spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+        const result = resolvePlacement({ pane: 'workers', insideTmux: false }, { env: NO_TMUX, exists: () => false });
+        expect(result.kind).toBe('session');
+    });
+
     it('announces the new session on stderr only as a last resort', () => {
         const written: string[] = [];
         vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {

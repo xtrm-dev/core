@@ -275,6 +275,17 @@ function resolvePaneTarget(target: string, session: string | undefined, deps: Pl
     return `${session}:${target}`;
 }
 
+/**
+ * The session a `<session>:<window>` pane target names (CORE-2826), or undefined when the
+ * target names no session of its own (`%7`, a bare window name). tmux target syntax puts the
+ * session before the first `:`; the part must also be a target this module hands to tmux.
+ */
+function paneTargetSession(target: string): string | undefined {
+    if (!target.includes(':')) return undefined;
+    const [session] = target.split(':');
+    return session && TARGET_RE.test(session) ? session : undefined;
+}
+
 function workersTarget(session: string | undefined, maxPanes: number, socketArgs: string[], deps: PlacementDeps): { target: string; name: string } | null {
     if (!session) return null;
     const listing = tmuxCall(socketArgs, ['list-windows', '-t', session, '-F', WINDOWS_LISTING_FORMAT], deps);
@@ -338,9 +349,14 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
             : newSessionPlacement(session, maxPanes, socket.args);
     }
     const target = selected.slice(5);
-    // An absolute pane id is its own target: it needs no session to resolve against.
-    if (!session && !PANE_ID_RE.test(target)) return newSessionPlacement(session, maxPanes, socket.args);
-    return { kind: 'pane', session, target: resolvePaneTarget(target, session, deps), layout: options.layout ?? 'tiled', maxPanes, socketArgs: socket.args };
+    // `<session>:<window>` names the session it lands in, exactly as an absolute pane id is
+    // its own target (CORE-2826). Without this the flag was silently replaced by a new
+    // session whenever the caller had no session of its own, which is the normal case for a
+    // non-interactive caller (no $TMUX, no exported identity): the thread app host.
+    const targetSession = paneTargetSession(target);
+    const placementSession = session ?? targetSession;
+    if (!placementSession && !PANE_ID_RE.test(target)) return newSessionPlacement(session, maxPanes, socket.args);
+    return { kind: 'pane', session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? 'tiled', maxPanes, socketArgs: socket.args };
 }
 
 export interface PlacementCreateArgs {
