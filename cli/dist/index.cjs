@@ -80239,6 +80239,10 @@ function validatePaneId(value) {
 function validateClientName(value) {
   return CLIENT_RE.test(value) ? null : `client name must match [A-Za-z0-9/_.-]+, got '${value}'`;
 }
+var ACTOR_RE = /^[A-Za-z0-9:_.\/-]+$/;
+function validateActorName(value) {
+  return ACTOR_RE.test(value) ? null : `actor name must match [A-Za-z0-9:_.-/]+, got '${value}'`;
+}
 function appendLog2(line) {
   try {
     const target = releaseLogPath();
@@ -80573,6 +80577,7 @@ function logEvent(fields) {
     fields.action,
     fields.pane ?? "",
     fields.client ?? "",
+    fields.actor ?? "",
     fields.worktree ?? "",
     fields.branch ?? "",
     (fields.head ?? "").slice(0, 12),
@@ -80672,14 +80677,14 @@ var PANE_FORMAT2 = [
   "#{q:pane_current_path}"
 ].join(FIELD_SEP);
 var PANE_FIELD_COUNT = 8;
-function tmux(args, timeoutMs = 15e3) {
-  const r = (0, import_node_child_process26.spawnSync)("tmux", args, { encoding: "utf8", stdio: "pipe", timeout: timeoutMs });
+function tmux(args, socketArgs = [], timeoutMs = 15e3) {
+  const r = (0, import_node_child_process26.spawnSync)("tmux", [...socketArgs, ...args], { encoding: "utf8", stdio: "pipe", timeout: timeoutMs });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
-function notify(text, paneId) {
+function notify(text, paneId, socketArgs = []) {
   if (!process.env.TMUX) {
     console.error(text);
     return;
@@ -80687,7 +80692,23 @@ function notify(text, paneId) {
   const args = ["display-message", "-d", "8000"];
   if (paneId) args.push("-t", paneId);
   args.push(text);
-  tmux(args);
+  tmux(args, socketArgs);
+}
+function resolveReleaseServer(input2) {
+  const env3 = input2.env ?? process.env;
+  if ((env3.TMUX ?? "").trim()) return { socketArgs: [] };
+  if (!input2.nonInteractive) {
+    return { socketArgs: [], error: "not inside tmux \u2014 release acts on the pane that pressed the key" };
+  }
+  const recorded = (env3[XTRM_SESSION_SOCKET_VAR] ?? "").trim();
+  if (!recorded) {
+    return { socketArgs: [], error: `not inside tmux \u2014 set ${XTRM_SESSION_SOCKET_VAR} to the socket of the server that owns the pane` };
+  }
+  const alive = input2.probe ?? ((socket) => tmux(["display-message", "-p", "#{pid}"], ["-S", socket]).ok);
+  if (!alive(recorded)) {
+    return { socketArgs: [], error: `the tmux server at ${recorded} (${XTRM_SESSION_SOCKET_VAR}) does not answer` };
+  }
+  return { socketArgs: ["-S", recorded] };
 }
 function readAgentIdentity(panePid, procRoot = "/proc") {
   if (!Number.isFinite(panePid) || panePid <= 0) return {};
@@ -80742,8 +80763,8 @@ function readIdentityEnv(pid, procRoot) {
     branch: env3.XTMUX_AGENT_BRANCH?.trim() || void 0
   };
 }
-function readPaneInfo(paneId) {
-  const result = tmux(["display-message", "-p", "-t", paneId, "-F", PANE_FORMAT2]);
+function readPaneInfo(paneId, socketArgs = []) {
+  const result = tmux(["display-message", "-p", "-t", paneId, "-F", PANE_FORMAT2], socketArgs);
   if (!result.ok) return { error: result.err || "tmux could not read the pane" };
   const { fields, ok: ok2 } = splitTmuxFields(result.out, FIELD_SEP);
   if (!ok2 || fields.length !== PANE_FIELD_COUNT) return { error: "tmux returned an unreadable pane record" };
@@ -80771,19 +80792,19 @@ function mainRootFor(worktreePath) {
   const absolute = (0, import_node_path49.isAbsolute)(common) ? common : (0, import_node_path49.resolve)(worktreePath, common);
   return absolute.endsWith("/.git") || absolute.endsWith("\\.git") ? (0, import_node_path49.dirname)(absolute) : absolute;
 }
-function nudgePane(pane, text) {
+function nudgePane(pane, text, socketArgs = []) {
   if (pane.dead) return { ok: false, detail: "pane is dead" };
   if (pane.inMode) return { ok: false, detail: "pane is in copy mode" };
   if (!AGENT_PANE_COMMANDS.includes(pane.command)) {
     return { ok: false, detail: `pane foreground is '${pane.command || "unknown"}', not an agent` };
   }
   const buffer = `xt-release-${process.pid}-${Date.now()}`;
-  const set2 = tmux(["set-buffer", "-b", buffer, "--", text]);
+  const set2 = tmux(["set-buffer", "-b", buffer, "--", text], socketArgs);
   if (!set2.ok) return { ok: false, detail: `set-buffer failed: ${set2.err}` };
-  const paste = tmux(["paste-buffer", "-p", "-d", "-b", buffer, "-t", pane.paneId]);
+  const paste = tmux(["paste-buffer", "-p", "-d", "-b", buffer, "-t", pane.paneId], socketArgs);
   if (!paste.ok) return { ok: false, detail: `paste-buffer failed: ${paste.err}` };
   sleep(400);
-  const enter = tmux(["send-keys", "-t", pane.paneId, "Enter"]);
+  const enter = tmux(["send-keys", "-t", pane.paneId, "Enter"], socketArgs);
   if (!enter.ok) return { ok: false, detail: `send-keys failed: ${enter.err}` };
   return { ok: true, detail: "nudge pasted and submitted" };
 }
@@ -80815,21 +80836,27 @@ function confirmWith(spawn4, { client, prompt }) {
 }
 var confirmRelease = (input2) => confirmWith(import_node_child_process26.spawnSync, input2);
 async function releasePane(opts) {
+  const actor = opts.confirmedBy?.trim() || void 0;
+  let socketArgs = [];
   const refuse = (detail, worktree) => {
-    notify(detail, opts.paneId);
-    logEvent({ action: "refused", pane: opts.paneId, worktree, detail });
+    notify(detail, opts.paneId, socketArgs);
+    logEvent({ action: "refused", pane: opts.paneId, actor, worktree, detail });
     return { action: "refused", paneId: opts.paneId, ...worktree ? { worktree } : {}, blockers: [], detail };
   };
   const paneError = validatePaneId(opts.paneId);
   if (paneError) return refuse(`release refused: ${paneError}`);
-  if (opts.client !== void 0 && opts.client !== "") {
+  if (actor) {
+    const actorError = validateActorName(actor);
+    if (actorError) return refuse(`release refused: ${actorError}`);
+    if (opts.client) return refuse("release refused: pass --client or --confirmed-by, not both");
+  } else if (opts.client !== void 0 && opts.client !== "") {
     const clientError = validateClientName(opts.client);
     if (clientError) return refuse(`release refused: ${clientError}`);
   }
-  if (!process.env.TMUX) {
-    return refuse("not inside tmux \u2014 release acts on the pane that pressed the key");
-  }
-  const info = readPaneInfo(opts.paneId);
+  const server = resolveReleaseServer({ nonInteractive: Boolean(actor) });
+  if (server.error) return refuse(server.error);
+  socketArgs = server.socketArgs;
+  const info = readPaneInfo(opts.paneId, socketArgs);
   if (!info.pane) {
     return refuse(`cannot read pane ${opts.paneId}: ${info.error ?? "unknown error"}`);
   }
@@ -80873,42 +80900,42 @@ async function releasePane(opts) {
     blockers: check2.blockers
   };
   if (!check2.ok) {
+    const summary2 = check2.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
     const workBlockers = check2.blockers.filter((blocker) => NUDGEABLE_KINDS.has(blocker.kind));
-    if (workBlockers.length > 0) {
-      const nudge = nudgePane(pane, renderNudge({ branch: check2.facts.branch, blockers: workBlockers }));
-      const summary3 = check2.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
+    if (workBlockers.length > 0 && !actor) {
+      const nudge = nudgePane(pane, renderNudge({ branch: check2.facts.branch, blockers: workBlockers }), socketArgs);
       if (nudge.ok) {
-        notify(`release blocked (${check2.blockers.length}): nudge sent \u2014 press prefix+X again when the agent is done`, opts.paneId);
+        notify(`release blocked (${check2.blockers.length}): nudge sent \u2014 press prefix+X again when the agent is done`, opts.paneId, socketArgs);
         logEvent({
           action: "nudged",
           pane: opts.paneId,
           worktree: pane.worktree,
           branch: check2.facts.branch,
           head: check2.facts.head,
-          detail: summary3
+          detail: summary2
         });
-        return { ...base, action: "nudged", detail: summary3 };
+        return { ...base, action: "nudged", detail: summary2 };
       }
-      notify(`release blocked: ${summary3} (nudge not sent: ${nudge.detail})`, opts.paneId);
+      notify(`release blocked: ${summary2} (nudge not sent: ${nudge.detail})`, opts.paneId, socketArgs);
       logEvent({
         action: "refused",
         pane: opts.paneId,
         worktree: pane.worktree,
         branch: check2.facts.branch,
         head: check2.facts.head,
-        detail: `${summary3}; nudge skipped: ${nudge.detail}`
+        detail: `${summary2}; nudge skipped: ${nudge.detail}`
       });
-      return { ...base, action: "refused", detail: `${summary3}; nudge skipped: ${nudge.detail}` };
+      return { ...base, action: "refused", detail: `${summary2}; nudge skipped: ${nudge.detail}` };
     }
     if (check2.blockers.some((blocker) => blocker.kind === "not-registered")) {
-      notify(`release: ${pane.worktree} is not registered by git \u2014 already released`, opts.paneId);
+      notify(`release: ${pane.worktree} is not registered by git \u2014 already released`, opts.paneId, socketArgs);
       return { ...base, action: "released", detail: "not registered \u2014 already released" };
     }
-    const summary2 = check2.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
-    notify(`release refused: ${summary2}`, opts.paneId);
+    notify(`release refused: ${summary2}`, opts.paneId, socketArgs);
     logEvent({
       action: "refused",
       pane: opts.paneId,
+      actor,
       worktree: pane.worktree,
       branch: check2.facts.branch,
       head: check2.facts.head,
@@ -80919,16 +80946,26 @@ async function releasePane(opts) {
   const head = check2.facts.head ?? headOf(pane.worktree);
   if (!head) {
     const detail = "cannot read HEAD";
-    notify(`release refused: ${detail}`, opts.paneId);
+    notify(`release refused: ${detail}`, opts.paneId, socketArgs);
     return { ...base, action: "refused", detail };
   }
   if (opts.dryRun) {
-    notify(`release-ready: ${pane.worktree} (${check2.facts.branch ?? "detached"}) at ${head.slice(0, 12)}`, opts.paneId);
+    notify(`release-ready: ${pane.worktree} (${check2.facts.branch ?? "detached"}) at ${head.slice(0, 12)}`, opts.paneId, socketArgs);
     return { ...base, action: "checked", detail: `ready at ${head.slice(0, 12)}` };
   }
-  if (!opts.client) {
-    const detail = "needs confirmation: press prefix+X from the tmux client (or pass --client)";
-    notify(`release-ready: ${check2.facts.branch ?? "detached"} \u2014 ${detail}`, opts.paneId);
+  if (actor) {
+    logEvent({
+      action: "confirmed",
+      pane: opts.paneId,
+      actor,
+      worktree: pane.worktree,
+      branch: check2.facts.branch,
+      head,
+      detail: `confirmed by ${actor} outside tmux`
+    });
+  } else if (!opts.client) {
+    const detail = "needs confirmation: press prefix+X from the tmux client (or pass --client, or --confirmed-by from a UI)";
+    notify(`release-ready: ${check2.facts.branch ?? "detached"} \u2014 ${detail}`, opts.paneId, socketArgs);
     logEvent({
       action: "refused",
       pane: opts.paneId,
@@ -80938,41 +80975,42 @@ async function releasePane(opts) {
       detail
     });
     return { ...base, action: "checked", detail };
-  }
-  const prompt = `release ${escapePromptText(check2.facts.branch ?? "detached")} and move this pane to the main checkout? its .specialists runtime state goes too. y/n`;
-  logEvent({
-    action: "prompted",
-    pane: opts.paneId,
-    client: opts.client,
-    worktree: pane.worktree,
-    branch: check2.facts.branch,
-    head,
-    detail: "prompt shown to the pressing client"
-  });
-  const verdict = (opts.confirm ?? confirmRelease)({ client: opts.client, prompt });
-  if (verdict === "declined") {
-    const detail = "not confirmed \u2014 nothing removed";
-    notify(`release ${detail}`, opts.paneId);
+  } else {
+    const prompt = `release ${escapePromptText(check2.facts.branch ?? "detached")} and move this pane to the main checkout? its .specialists runtime state goes too. y/n`;
     logEvent({
-      action: "declined",
+      action: "prompted",
       pane: opts.paneId,
       client: opts.client,
       worktree: pane.worktree,
       branch: check2.facts.branch,
       head,
-      detail
+      detail: "prompt shown to the pressing client"
     });
-    return { ...base, action: "refused", detail };
+    const verdict = (opts.confirm ?? confirmRelease)({ client: opts.client, prompt });
+    if (verdict === "declined") {
+      const detail = "not confirmed \u2014 nothing removed";
+      notify(`release ${detail}`, opts.paneId, socketArgs);
+      logEvent({
+        action: "declined",
+        pane: opts.paneId,
+        client: opts.client,
+        worktree: pane.worktree,
+        branch: check2.facts.branch,
+        head,
+        detail
+      });
+      return { ...base, action: "refused", detail };
+    }
+    logEvent({
+      action: "confirmed",
+      pane: opts.paneId,
+      client: opts.client,
+      worktree: pane.worktree,
+      branch: check2.facts.branch,
+      head,
+      detail: "operator answered y"
+    });
   }
-  logEvent({
-    action: "confirmed",
-    pane: opts.paneId,
-    client: opts.client,
-    worktree: pane.worktree,
-    branch: check2.facts.branch,
-    head,
-    detail: "operator answered y"
-  });
   const reconfirm = checkRelease({
     worktree: pane.worktree,
     repoRoot,
@@ -80982,12 +81020,13 @@ async function releasePane(opts) {
   });
   if (!reconfirm.ok) {
     const summary2 = reconfirm.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
-    const detail = `state changed while the prompt was open (${summary2}); nothing removed`;
-    notify(`release refused: ${detail}`, opts.paneId);
+    const detail = actor ? `state changed before removal (${summary2}); nothing removed` : `state changed while the prompt was open (${summary2}); nothing removed`;
+    notify(`release refused: ${detail}`, opts.paneId, socketArgs);
     logEvent({
       action: "refused",
       pane: opts.paneId,
       client: opts.client,
+      actor,
       worktree: pane.worktree,
       branch: check2.facts.branch,
       head,
@@ -80995,11 +81034,11 @@ async function releasePane(opts) {
     });
     return { ...base, blockers: reconfirm.blockers, action: "refused", detail };
   }
-  const respawn = tmux(["respawn-pane", "-k", "-t", opts.paneId, "-c", repoRoot]);
+  const respawn = tmux(["respawn-pane", "-k", "-t", opts.paneId, "-c", repoRoot], socketArgs);
   if (!respawn.ok) {
     const detail = `respawn-pane failed: ${respawn.err || "unknown error"}; nothing removed`;
-    notify(`release failed: ${detail}`, opts.paneId);
-    logEvent({ action: "failed", pane: opts.paneId, worktree: pane.worktree, head, detail });
+    notify(`release failed: ${detail}`, opts.paneId, socketArgs);
+    logEvent({ action: "failed", pane: opts.paneId, actor, worktree: pane.worktree, head, detail });
     return { ...base, action: "refused", detail };
   }
   const deadline = Date.now() + 5e3;
@@ -81011,10 +81050,11 @@ async function releasePane(opts) {
   if (!verify.ok) {
     const summary2 = verify.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
     const detail = `re-check after respawn failed: ${summary2}; nothing removed`;
-    notify(`release failed: ${detail}`, opts.paneId);
+    notify(`release failed: ${detail}`, opts.paneId, socketArgs);
     logEvent({
       action: "failed",
       pane: opts.paneId,
+      actor,
       worktree: pane.worktree,
       branch: check2.facts.branch,
       head,
@@ -81030,11 +81070,12 @@ async function releasePane(opts) {
       const target = (0, import_node_fs25.readlinkSync)(linkPath);
       (0, import_node_fs25.unlinkSync)(linkPath);
       unlinked.push({ linkPath, target });
-      logEvent({ action: "released", pane: opts.paneId, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
+      logEvent({ action: "released", pane: opts.paneId, actor, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
     } catch (error62) {
       logEvent({
         action: "failed",
         pane: opts.paneId,
+        actor,
         worktree: pane.worktree,
         head,
         detail: `could not unlink ${linkPath}: ${error62 instanceof Error ? error62.message : String(error62)}`
@@ -81051,10 +81092,11 @@ async function releasePane(opts) {
     const detail = `git worktree remove refused: ${reason}`;
     const restored = restoreLauncherLinks(unlinked);
     const linksNote = unlinked.length > 0 ? `; ${restored}/${unlinked.length} launch links restored` : "";
-    notify(`release failed: ${reason.split("\n")[0]} \u2014 nothing was forced${linksNote}`, opts.paneId);
+    notify(`release failed: ${reason.split("\n")[0]} \u2014 nothing was forced${linksNote}`, opts.paneId, socketArgs);
     logEvent({
       action: "failed",
       pane: opts.paneId,
+      actor,
       worktree: pane.worktree,
       branch: check2.facts.branch,
       head,
@@ -81063,18 +81105,20 @@ async function releasePane(opts) {
     return { ...base, action: "refused", detail };
   }
   for (const option of ["@agent_worktree", "@agent_branch", "@agent_bead"]) {
-    tmux(["set-option", "-p", "-u", "-t", opts.paneId, option]);
+    tmux(["set-option", "-p", "-u", "-t", opts.paneId, option], socketArgs);
   }
-  notify(`released ${pane.worktree} (${check2.facts.branch ?? "detached"}); branch kept, .specialists runtime state removed with the tree`, opts.paneId);
+  notify(`released ${pane.worktree} (${check2.facts.branch ?? "detached"}); branch kept, .specialists runtime state removed with the tree`, opts.paneId, socketArgs);
   logEvent({
     action: "released",
     pane: opts.paneId,
+    actor,
     worktree: pane.worktree,
     branch: check2.facts.branch,
     head,
     detail: "removed; branch kept; .specialists runtime state removed"
   });
-  return { ...base, action: "released", detail: `removed ${pane.worktree}; branch ${check2.facts.branch ?? "(detached)"} kept` };
+  const audit = actor ? `; confirmed by ${actor}` : "";
+  return { ...base, action: "released", detail: `removed ${pane.worktree}; branch ${check2.facts.branch ?? "(detached)"} kept${audit}` };
 }
 function restoreLauncherLinks(unlinked) {
   let restored = 0;
@@ -82594,7 +82638,7 @@ function createWorktreeCommand() {
     }
     console.log("");
   });
-  cmd.command("release").description("Release the worktree of an agent pane: remove it when git state allows, otherwise nudge the agent").option("--pane <id>", "tmux pane id (the binding passes #{pane_id})").option("--client <name>", "tmux client that must answer the confirmation (the binding passes #{client_name})").option("--dry-run", "Check the worktree and print the verdict without removing anything", false).action(async (opts) => {
+  cmd.command("release").description("Release the worktree of an agent pane: remove it when git state allows, otherwise nudge the agent").option("--pane <id>", "tmux pane id (the binding passes #{pane_id})").option("--client <name>", "tmux client that must answer the confirmation (the binding passes #{client_name})").option("--confirmed-by <actor>", "a UI already confirmed the release; skip the tmux prompt and record this actor in the ledger").option("--dry-run", "Check the worktree and print the verdict without removing anything", false).action(async (opts) => {
     if (!opts.pane) {
       console.error(kleur_default.red("\n  \u2717 --pane is required (the tmux binding passes #{pane_id})\n"));
       process.exit(1);
@@ -82602,9 +82646,10 @@ function createWorktreeCommand() {
     const outcome = await releasePane({
       paneId: opts.pane,
       client: opts.client,
+      confirmedBy: opts.confirmedBy,
       dryRun: opts.dryRun
     });
-    if (opts.dryRun || !process.env.TMUX) {
+    if (opts.dryRun || opts.confirmedBy || !process.env.TMUX) {
       console.log(JSON.stringify({
         action: outcome.action,
         detail: outcome.detail,
