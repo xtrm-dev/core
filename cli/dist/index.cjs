@@ -70246,17 +70246,6 @@ async function launchWorktreeSession(opts) {
 `));
     process.exit(1);
   }
-  let resolvedParentSession;
-  if (opts.parent) {
-    const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
-    if (!resolved) {
-      console.error(kleur_default.red(`
-  \u2717 --parent '${opts.parent}': tmux session not found
-`));
-      process.exit(1);
-    }
-    resolvedParentSession = resolved;
-  }
   if (roleName && issue2 && prompt && !opts.existingWorktree) {
     console.error(kleur_default.red("\n  \u2717 --issue and --prompt are mutually exclusive; pick one\n"));
     process.exit(1);
@@ -70304,6 +70293,7 @@ async function launchWorktreeSession(opts) {
   let resolvedRole = null;
   let renderedTask;
   let composedTurn1Body = "";
+  let resolvedParentSession;
   let explicitSkillPaths = [];
   let claudePackEntries = [];
   const renderIssue = Boolean(issue2) && !opts.existingWorktree;
@@ -70520,6 +70510,16 @@ async function launchWorktreeSession(opts) {
       console.error(kleur_default.dim("    xt worktree doctor"));
       console.error(kleur_default.dim("    xt worktree clean --orphans --yes\n"));
       process.exit(1);
+    }
+    if (opts.parent) {
+      const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
+      if (!resolved) {
+        console.error(kleur_default.red(`
+  \u2717 --parent '${opts.parent}': tmux session not found
+`));
+        process.exit(1);
+      }
+      resolvedParentSession = resolved;
     }
     const branchExistedBefore = (0, import_node_child_process11.spawnSync)("git", ["rev-parse", "--verify", branchName], {
       cwd: mainRepoRoot,
@@ -70796,6 +70796,11 @@ async function launchTmuxSession(args) {
     }
     announceRollback(actions);
   };
+  const disarmSignals = () => {
+    process.off("SIGINT", cleanupOnSignal);
+    process.off("SIGTERM", cleanupOnSignal);
+    process.off("SIGHUP", cleanupOnSignal);
+  };
   const cleanupOnSignal = () => {
     if (!runtimeLive) {
       if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
@@ -71060,6 +71065,7 @@ async function launchTmuxSession(args) {
       if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
       else createdSessionName = plan.sessionName;
       runtimeLive = true;
+      disarmSignals();
       const bareSessionId = createdSessionId();
       if (bareSessionId) {
         (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, bareSessionId], { stdio: "pipe" });
@@ -71076,6 +71082,7 @@ async function launchTmuxSession(args) {
       if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
       else createdSessionName = plan.sessionName;
       runtimeLive = true;
+      disarmSignals();
       const consumerReady = (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "wait-for", `${runtimeBuffer}-consumer-ready`], {
         stdio: "pipe",
         encoding: "utf8",

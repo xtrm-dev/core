@@ -3472,17 +3472,6 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         console.error(kleur.red(`\n  ✗ ${placementRefusal}\n`));
         process.exit(1);
     }
-    // CORE-2827 review: a --parent that names no session on the launch's server is refused
-    // here, before the worktree and branch exist, so the refusal has nothing to take back.
-    let resolvedParentSession: string | undefined;
-    if (opts.parent) {
-        const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
-        if (!resolved) {
-            console.error(kleur.red(`\n  ✗ --parent '${opts.parent}': tmux session not found\n`));
-            process.exit(1);
-        }
-        resolvedParentSession = resolved;
-    }
     // Mutual exclusion: in role mode --issue renders a tracked task and
     // --prompt supplies a literal turn-1 body; the two contract different
     // composition paths and can't stack. Rejected at the launcher rather than
@@ -3557,6 +3546,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     let resolvedRole: ResolvedRole | null = null;
     let renderedTask: RenderedRoleTask | undefined;
     let composedTurn1Body: string = '';
+    let resolvedParentSession: string | undefined;
     let explicitSkillPaths: string[] = [];
     // Structured claude pack entries (bound '/<name>' + canonical identity),
     // computed preflight and consumed by gates and worktree materialization.
@@ -3886,6 +3876,19 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             console.error(kleur.dim('    xt worktree doctor'));
             console.error(kleur.dim('    xt worktree clean --orphans --yes\n'));
             process.exit(1);
+        }
+
+        // CORE-2827 review: an unresolvable --parent is refused before the worktree and
+        // branch exist, so the refusal has nothing to take back. It sits here, after the
+        // role and subordinate checks, so those keep their own message (a subordinate
+        // launch of a non-interactive role must name that rule, not the parent).
+        if (opts.parent) {
+            const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
+            if (!resolved) {
+                console.error(kleur.red(`\n  ✗ --parent '${opts.parent}': tmux session not found\n`));
+                process.exit(1);
+            }
+            resolvedParentSession = resolved;
         }
 
         // SEC-FINAL-01: record whether THIS invocation creates the branch. A
@@ -4334,9 +4337,14 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         }
         announceRollback(actions);
     };
-    // Only the provisioning window rolls back on a signal. The handler stays armed so an
-    // interrupt still exits, but its destructive half is gone once the pane holds the
-    // runtime (CORE-2827 review).
+    // Only the provisioning window rolls back on a signal: disarmSignals removes the
+    // handlers the moment the pane holds the runtime, so a later interrupt reaches the
+    // runtime instead of a rollback (CORE-2827 review), and no listener outlives the launch.
+    const disarmSignals = (): void => {
+        process.off('SIGINT', cleanupOnSignal);
+        process.off('SIGTERM', cleanupOnSignal);
+        process.off('SIGHUP', cleanupOnSignal);
+    };
     const cleanupOnSignal = (): void => {
         if (!runtimeLive) {
             if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
@@ -4759,9 +4767,10 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
         if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
         else createdSessionName = plan.sessionName;
-        // CORE-2827 review: the runtime is live in its pane from here, so a signal exits
-        // without rolling the launch back — only the provisioning window is destructive.
+        // CORE-2827 review: the runtime is live in its pane from here, so the signal rollback
+        // window is over and the handlers go.
         runtimeLive = true;
+        disarmSignals();
         // Server-assigned id, now knowable: publish it onto the session
         // environment so in-session readers observe the same identity the
         // launcher holds. Absent when tmux cannot answer — never invented.
@@ -4782,6 +4791,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         // CORE-2827 review: the pane now holds the consumer that execs the runtime, so the
         // signal rollback window ends here and a Ctrl-C cannot remove the tree under it.
         runtimeLive = true;
+        disarmSignals();
 
         const consumerReady = spawnSync('tmux', [...seatSocket, 'wait-for', `${runtimeBuffer}-consumer-ready`], {
             stdio: 'pipe',
