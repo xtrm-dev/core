@@ -14,11 +14,14 @@ import {
     launcherLinks,
     renderKeybindingSnippet,
     renderNudge,
+    validateActorName,
     validateClientName,
     validatePaneId,
+    logEvent,
+    releaseLogPath,
     sourceLine,
 } from '../core/worktree-release.js';
-import { confirmWith, escapePromptText, restoreLauncherLinks } from '../core/worktree-release-pane.js';
+import { confirmWith, escapePromptText, releasePane, resolveReleaseServer, restoreLauncherLinks } from '../core/worktree-release-pane.js';
 import type { ClassifyContext, ReleaseCheckOptions } from '../core/worktree-release.js';
 
 const created: string[] = [];
@@ -583,5 +586,88 @@ describe('prompt text', () => {
         expect(escapePromptText('#(touch /tmp/p)')).toBe('##(touch /tmp/p)');
         expect(escapePromptText('a\nb\r\nc')).toBe('a b c');
         expect(escapePromptText('release xt/plain and move this pane')).toBe('release xt/plain and move this pane');
+    });
+});
+
+describe('non-interactive release (XTRM-1078)', () => {
+    // The threads app confirms in its own UI and has no tmux client: `--confirmed-by`
+    // replaces the prompt and nothing else, so the predicate stays the one guard.
+    it('accepts an actor name the ledger can carry and rejects the rest', () => {
+        expect(validateActorName('app:threads')).toBeNull();
+        expect(validateActorName('ui/threads_2.0-close')).toBeNull();
+        expect(validateActorName('bad actor')).toContain('must match');
+        expect(validateActorName('a\tb')).toContain('must match');
+        expect(validateActorName('')).toContain('must match');
+    });
+
+    it('refuses to take both confirmations for one release', async () => {
+        const outcome = await releasePane({ paneId: '%1', client: 'dev/pts/0', confirmedBy: 'app:threads', dryRun: false });
+        expect(outcome.action).toBe('refused');
+        expect(outcome.detail).toContain('not both');
+    });
+
+    it('refuses an actor name the ledger cannot carry', async () => {
+        const outcome = await releasePane({ paneId: '%1', confirmedBy: 'bad actor', dryRun: false });
+        expect(outcome.action).toBe('refused');
+        expect(outcome.detail).toContain('actor name must match');
+    });
+
+    it('keeps the tmux-client requirement when no actor confirms', () => {
+        const previous = process.env.TMUX;
+        delete process.env.TMUX;
+        try {
+            const result = resolveReleaseServer({ nonInteractive: false, env: { ...process.env, XTRM_SESSION_SOCKET: '/tmp/x' } });
+            expect(result.error).toContain('not inside tmux');
+            expect(result.socketArgs).toEqual([]);
+        } finally {
+            if (previous !== undefined) process.env.TMUX = previous;
+        }
+    });
+
+    it('reads the server from XTRM_SESSION_SOCKET and probes it before use', () => {
+        const env: NodeJS.ProcessEnv = { ...process.env, XTRM_SESSION_SOCKET: '/tmp/xt-sock' };
+        delete env.TMUX;
+
+        const missing = resolveReleaseServer({ nonInteractive: true, env: { ...env, XTRM_SESSION_SOCKET: '' } });
+        expect(missing.error).toContain('XTRM_SESSION_SOCKET');
+
+        const dead = resolveReleaseServer({ nonInteractive: true, env, probe: () => false });
+        expect(dead.error).toContain('does not answer');
+
+        const live = resolveReleaseServer({ nonInteractive: true, env, probe: socket => socket === '/tmp/xt-sock' });
+        expect(live.error).toBeUndefined();
+        expect(live.socketArgs).toEqual(['-S', '/tmp/xt-sock']);
+    });
+
+    it('leaves every tmux call unqualified when $TMUX binds the server', () => {
+        const result = resolveReleaseServer({ nonInteractive: true, env: { ...process.env, TMUX: '/tmp/tmux-1000/default,42,0' } });
+        expect(result.error).toBeUndefined();
+        expect(result.socketArgs).toEqual([]);
+    });
+
+    it('writes the actor into its own ledger column', () => {
+        const state = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-state-'));
+        created.push(state);
+        const previous = process.env.XDG_STATE_HOME;
+        process.env.XDG_STATE_HOME = state;
+        try {
+            logEvent({
+                action: 'released', pane: '%7', actor: 'app:threads',
+                worktree: '/repo/.xtrm/worktrees/xt-x', branch: 'xt/x', head: 'abcdef1234567890',
+                detail: 'removed',
+            });
+            const rows = fs.readFileSync(releaseLogPath(), 'utf8').trim().split('\n');
+            expect(rows).toHaveLength(1);
+            const fields = rows[0].split('\t');
+            // The line starts with its timestamp; the actor column follows client.
+            expect(fields[0]).toMatch(/^\S+ released$/);
+            expect(fields.slice(1)).toEqual([
+                '%7', '', 'app:threads',
+                '/repo/.xtrm/worktrees/xt-x', 'xt/x', 'abcdef123456', 'removed',
+            ]);
+        } finally {
+            if (previous === undefined) delete process.env.XDG_STATE_HOME;
+            else process.env.XDG_STATE_HOME = previous;
+        }
     });
 });

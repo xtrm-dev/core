@@ -2179,8 +2179,9 @@ export function createWorktreeCommand(): Command {
         .description('Release the worktree of an agent pane: remove it when git state allows, otherwise nudge the agent')
         .option('--pane <id>', 'tmux pane id (the binding passes #{pane_id})')
         .option('--client <name>', 'tmux client that must answer the confirmation (the binding passes #{client_name})')
+        .option('--confirmed-by <actor>', 'a UI already confirmed the release; skip the tmux prompt and record this actor in the ledger')
         .option('--dry-run', 'Check the worktree and print the verdict without removing anything', false)
-        .action(async (opts: { pane?: string; client?: string; dryRun: boolean }) => {
+        .action(async (opts: { pane?: string; client?: string; confirmedBy?: string; dryRun: boolean }) => {
             if (!opts.pane) {
                 console.error(kleur.red('\n  ✗ --pane is required (the tmux binding passes #{pane_id})\n'));
                 process.exit(1);
@@ -2189,12 +2190,13 @@ export function createWorktreeCommand(): Command {
             const outcome = await releasePane({
                 paneId: opts.pane,
                 client: opts.client,
+                confirmedBy: opts.confirmedBy,
                 dryRun: opts.dryRun,
             });
 
             // Inside tmux the operator sees the verdict in the status line; this JSON is for
-            // --dry-run, scripts, and a run outside tmux.
-            if (opts.dryRun || !process.env.TMUX) {
+            // --dry-run, scripts, and a non-interactive caller that has no tmux client.
+            if (opts.dryRun || opts.confirmedBy || !process.env.TMUX) {
                 console.log(JSON.stringify({
                     action: outcome.action,
                     detail: outcome.detail,

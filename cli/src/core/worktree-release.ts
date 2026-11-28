@@ -99,6 +99,18 @@ export function validateClientName(value: string): string | null {
     return CLIENT_RE.test(value) ? null : `client name must match [A-Za-z0-9/_.-]+, got '${value}'`;
 }
 
+/**
+ * The actor that confirmed a release outside tmux (XTRM-1078) is validated like a tmux
+ * client name, plus `:` so a UI can name itself (`app:threads`). The value is written to
+ * the release ledger as one field and shown in a status line, so a value that could break
+ * either is refused before it is used.
+ */
+export const ACTOR_RE = /^[A-Za-z0-9:_.\/-]+$/;
+
+export function validateActorName(value: string): string | null {
+    return ACTOR_RE.test(value) ? null : `actor name must match [A-Za-z0-9:_.-/]+, got '${value}'`;
+}
+
 function appendLog(line: string): void {
     try {
         const target = releaseLogPath();
@@ -591,6 +603,8 @@ export interface ReleaseLogFields {
     action: 'prompted' | 'confirmed' | 'declined' | 'released' | 'refused' | 'nudged' | 'failed';
     pane?: string;
     client?: string;
+    /** The actor that confirmed outside tmux (XTRM-1078); empty for an interactive release. */
+    actor?: string;
     worktree?: string;
     branch?: string | null;
     head?: string | null;
@@ -600,13 +614,15 @@ export interface ReleaseLogFields {
 /**
  * One tab-separated line per keystroke: a destructive action must be answerable after the
  * fact. `prompted` is written before the prompt blocks, so a killed process still leaves
- * a trace of the question that was asked.
+ * a trace of the question that was asked. Columns, in order: action, pane, client, actor,
+ * worktree, branch, head, detail — the actor column stays empty on the interactive path.
  */
 export function logEvent(fields: ReleaseLogFields): void {
     appendLog([
         fields.action,
         fields.pane ?? '',
         fields.client ?? '',
+        fields.actor ?? '',
         fields.worktree ?? '',
         fields.branch ?? '',
         (fields.head ?? '').slice(0, 12),

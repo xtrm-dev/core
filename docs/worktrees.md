@@ -171,7 +171,9 @@ The binding is `bind X run-shell -b 'xt worktree release --pane #{pane_id} --cli
 | tracked changes, untracked work, ignored data, unpushed commits, a detached HEAD, or another process inside the tree | one nudge is typed into the agent pane naming every blocking path; press again when it is done. A pane whose foreground is not an agent (a shell, an editor) is never typed into |
 | clean and pushed | one confirmation in the pressing client; on `y` the pane respawns in the main checkout and the tree is removed |
 
-There is no flag that skips the confirmation, and no second invocation: `tmux confirm-before` blocks the `xt` process that showed the prompt and returns only when the operator answers, so the same process removes the tree on `y` and removes nothing on `n`, Esc, or a closed client. The confirmation prompt is a deliberate keystroke gate, not an authentication boundary — a same-UID process can run `git worktree remove` or `tmux kill-pane` directly, and `--client` is supplied by the binding, so the prompt proves that a tmux client answered, not that a human did. Each press records one tab-separated line in `$XDG_STATE_HOME/xt/worktree-release.log` (`~/.local/state/xt/` by default); the `prompted` line is written before the prompt blocks.
+A caller that is not a tmux client passes `--confirmed-by <actor>` instead of `--client` (XTRM-1078). The threads app confirms the close in its own UI, so the tmux keystroke gate would block on an answer nobody can give; `--confirmed-by` replaces that gate and nothing else. The predicate, the HEAD pin, the re-check, the respawn and the removal sequence run unchanged, so a dirty, unpushed or in-use tree is still refused — the blockers are returned to the caller and no nudge is typed, because the caller is not the agent's operator. Such a caller has no `$TMUX`, so it names the server: `XTRM_SESSION_SOCKET` must point at the socket that owns the pane, and a missing or dead socket refuses rather than falling back to the default server. The ledger records the actor in its own column (`action, pane, client, actor, worktree, branch, head, detail`), and `--client` with `--confirmed-by` together is refused.
+
+For the interactive binding there is no flag that skips the confirmation, and no second invocation: `tmux confirm-before` blocks the `xt` process that showed the prompt and returns only when the operator answers, so the same process removes the tree on `y` and removes nothing on `n`, Esc, or a closed client. The confirmation prompt is a deliberate keystroke gate, not an authentication boundary — a same-UID process can run `git worktree remove` or `tmux kill-pane` directly, and `--client` is supplied by the binding, so the prompt proves that a tmux client answered, not that a human did. Each press records one tab-separated line in `$XDG_STATE_HOME/xt/worktree-release.log` (`~/.local/state/xt/` by default); the `prompted` line is written before the prompt blocks.
 
 Order after `y`, so a failure is diagnosable: full re-check with the HEAD pinned to the value the prompt named (a file that appeared while the prompt was open refuses the release) → `respawn-pane -k -c <main checkout>` → wait up to five seconds for processes still inside → re-check with the pinned HEAD → unlink only the launcher's own `.specialists/{default,user}` links (logged, because the tree is no longer wired to the main checkout's skills) → `git worktree remove` without `--force` → unset `@agent_worktree`, `@agent_branch`, `@agent_bead`.
 
@@ -183,6 +185,13 @@ The prompt itself lives for at most two minutes: while it is open, that client's
 
 ```bash
 xt worktree release --pane %12 --dry-run
+```
+
+A UI-driven close, outside tmux:
+
+```bash
+XTRM_SESSION_SOCKET=/run/user/1000/tmux-1000/default \
+  xt worktree release --pane %12 --confirmed-by app:threads
 ```
 
 `xt end` belongs to the same lifecycle even though it is not a `worktree` subcommand: it is the publish step for a single worktree session. Run it from inside the worktree when you are ready to rebase, push, open the PR, and optionally remove that worktree.

@@ -32,12 +32,14 @@ import {
     selfAncestry,
     sourceLine,
     TMUX_SOURCE_MARKER,
+    validateActorName,
     validateClientName,
     validatePaneId,
     configSourcesSnippet,
 } from './worktree-release.js';
 import type { KeybindingProbe, ReleaseBlocker } from './worktree-release.js';
 import { TMUX_FIELD_SEP, splitTmuxFields } from './tmux-format.js';
+import { XTRM_SESSION_SOCKET_VAR } from './session-identity.js';
 
 /**
  * '|' and not U+001F or a TAB: under a non-UTF-8 locale tmux rewrites a control
@@ -63,8 +65,8 @@ export const PANE_FORMAT = [
 /** The eight fields `PANE_FORMAT` asks for, in order. */
 const PANE_FIELD_COUNT = 8;
 
-export function tmux(args: string[], timeoutMs = 15_000): { ok: boolean; out: string; err: string } {
-    const r = spawnSync('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs });
+export function tmux(args: string[], socketArgs: string[] = [], timeoutMs = 15_000): { ok: boolean; out: string; err: string } {
+    const r = spawnSync('tmux', [...socketArgs, ...args], { encoding: 'utf8', stdio: 'pipe', timeout: timeoutMs });
     return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
 }
 
@@ -74,7 +76,7 @@ function sleep(ms: number): void {
 
 /** A message the operator sees in the status line. The log is written by the caller,
  *  which knows whether the outcome was a refusal, a nudge or a release. */
-export function notify(text: string, paneId?: string): void {
+export function notify(text: string, paneId?: string, socketArgs: string[] = []): void {
     if (!process.env.TMUX) {
         console.error(text);
         return;
@@ -82,7 +84,47 @@ export function notify(text: string, paneId?: string): void {
     const args = ['display-message', '-d', '8000'];
     if (paneId) args.push('-t', paneId);
     args.push(text);
-    tmux(args);
+    tmux(args, socketArgs);
+}
+
+export interface ReleaseServerResolution {
+    /** `-S <socket>` for every tmux call of this release; empty when $TMUX already binds it. */
+    socketArgs: string[];
+    error?: string;
+}
+
+/**
+ * The tmux server this release acts on.
+ *
+ * Inside tmux, $TMUX binds the server and every call finds it without help. A caller
+ * without $TMUX — the threads app, which confirms in its own UI and has no tmux client
+ * (XTRM-1078) — names the server with XTRM_SESSION_SOCKET, and that socket must answer:
+ * a pane id is unique per server, so a missing or dead socket would probe, and then
+ * remove, a pane on whichever server tmux picks by default.
+ *
+ * Without `nonInteractive` nothing changes: a caller outside tmux is refused, whatever
+ * its environment records.
+ */
+export function resolveReleaseServer(input: {
+    nonInteractive: boolean;
+    env?: NodeJS.ProcessEnv;
+    /** Test seam: the liveness probe of a recorded socket. */
+    probe?: (socket: string) => boolean;
+}): ReleaseServerResolution {
+    const env = input.env ?? process.env;
+    if ((env.TMUX ?? '').trim()) return { socketArgs: [] };
+    if (!input.nonInteractive) {
+        return { socketArgs: [], error: 'not inside tmux — release acts on the pane that pressed the key' };
+    }
+    const recorded = (env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
+    if (!recorded) {
+        return { socketArgs: [], error: `not inside tmux — set ${XTRM_SESSION_SOCKET_VAR} to the socket of the server that owns the pane` };
+    }
+    const alive = input.probe ?? ((socket: string) => tmux(['display-message', '-p', '#{pid}'], ['-S', socket]).ok);
+    if (!alive(recorded)) {
+        return { socketArgs: [], error: `the tmux server at ${recorded} (${XTRM_SESSION_SOCKET_VAR}) does not answer` };
+    }
+    return { socketArgs: ['-S', recorded] };
 }
 
 export interface PaneInfo {
@@ -168,8 +210,8 @@ function readIdentityEnv(pid: number, procRoot: string): { worktree?: string; br
     };
 }
 
-export function readPaneInfo(paneId: string): { pane?: PaneInfo; error?: string } {
-    const result = tmux(['display-message', '-p', '-t', paneId, '-F', PANE_FORMAT]);
+export function readPaneInfo(paneId: string, socketArgs: string[] = []): { pane?: PaneInfo; error?: string } {
+    const result = tmux(['display-message', '-p', '-t', paneId, '-F', PANE_FORMAT], socketArgs);
     if (!result.ok) return { error: result.err || 'tmux could not read the pane' };
 
     const { fields, ok } = splitTmuxFields(result.out, FIELD_SEP);
@@ -212,7 +254,7 @@ export interface NudgeResult {
  * in copy mode, and its foreground process must be an agent — pasting a paragraph into
  * a shell would run the first line as a command.
  */
-export function nudgePane(pane: PaneInfo, text: string): NudgeResult {
+export function nudgePane(pane: PaneInfo, text: string, socketArgs: string[] = []): NudgeResult {
     if (pane.dead) return { ok: false, detail: 'pane is dead' };
     if (pane.inMode) return { ok: false, detail: 'pane is in copy mode' };
     if (!AGENT_PANE_COMMANDS.includes(pane.command)) {
@@ -222,14 +264,14 @@ export function nudgePane(pane: PaneInfo, text: string): NudgeResult {
     // The buffer name is ours alone: nothing here is derived from pane input, so there is
     // no sanitisation step that could be bypassed by a crafted name.
     const buffer = `xt-release-${process.pid}-${Date.now()}`;
-    const set = tmux(['set-buffer', '-b', buffer, '--', text]);
+    const set = tmux(['set-buffer', '-b', buffer, '--', text], socketArgs);
     if (!set.ok) return { ok: false, detail: `set-buffer failed: ${set.err}` };
 
-    const paste = tmux(['paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.paneId]);
+    const paste = tmux(['paste-buffer', '-p', '-d', '-b', buffer, '-t', pane.paneId], socketArgs);
     if (!paste.ok) return { ok: false, detail: `paste-buffer failed: ${paste.err}` };
 
     sleep(400);
-    const enter = tmux(['send-keys', '-t', pane.paneId, 'Enter']);
+    const enter = tmux(['send-keys', '-t', pane.paneId, 'Enter'], socketArgs);
     if (!enter.ok) return { ok: false, detail: `send-keys failed: ${enter.err}` };
 
     return { ok: true, detail: 'nudge pasted and submitted' };
@@ -305,6 +347,12 @@ export const confirmRelease: ConfirmFn = input => confirmWith(spawnSync, input);
 export interface ReleaseOptions {
     paneId: string;
     client?: string;
+    /**
+     * Non-interactive confirmation (XTRM-1078): the actor that answered in its own UI. The
+     * predicate and the liveness guard still decide; this only replaces the tmux prompt
+     * with a recorded assertion, validated like a client name.
+     */
+    confirmedBy?: string;
     dryRun: boolean;
     procRoot?: string;
     /** Test seam: the prompt is otherwise shown with `tmux confirm-before`. */
@@ -316,26 +364,39 @@ export interface ReleaseOptions {
  * nothing before it can be skipped by a flag.
  */
 export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome> {
+    // `--confirmed-by` is the non-interactive confirmation (XTRM-1078). It replaces the tmux
+    // prompt and nothing else: the same predicate, the same liveness guard and the same
+    // removal sequence run, and every row this call writes names the actor.
+    const actor = opts.confirmedBy?.trim() || undefined;
+    let socketArgs: string[] = [];
+
     // Every refusal leaves a log row: the operator pressed a key that could have deleted
     // a tree, so "why nothing happened" must survive the press.
     const refuse = (detail: string, worktree?: string): ReleaseOutcome => {
-        notify(detail, opts.paneId);
-        logEvent({ action: 'refused', pane: opts.paneId, worktree, detail });
+        notify(detail, opts.paneId, socketArgs);
+        logEvent({ action: 'refused', pane: opts.paneId, actor, worktree, detail });
         return { action: 'refused', paneId: opts.paneId, ...(worktree ? { worktree } : {}), blockers: [], detail };
     };
 
     const paneError = validatePaneId(opts.paneId);
     if (paneError) return refuse(`release refused: ${paneError}`);
 
-    if (opts.client !== undefined && opts.client !== '') {
+    if (actor) {
+        const actorError = validateActorName(actor);
+        if (actorError) return refuse(`release refused: ${actorError}`);
+        // Two confirmations for one release: the prompt would block for an answer the
+        // caller already gave, and the ledger would name two authorities.
+        if (opts.client) return refuse('release refused: pass --client or --confirmed-by, not both');
+    } else if (opts.client !== undefined && opts.client !== '') {
         const clientError = validateClientName(opts.client);
         if (clientError) return refuse(`release refused: ${clientError}`);
     }
-    if (!process.env.TMUX) {
-        return refuse('not inside tmux — release acts on the pane that pressed the key');
-    }
 
-    const info = readPaneInfo(opts.paneId);
+    const server = resolveReleaseServer({ nonInteractive: Boolean(actor) });
+    if (server.error) return refuse(server.error);
+    socketArgs = server.socketArgs;
+
+    const info = readPaneInfo(opts.paneId, socketArgs);
     if (!info.pane) {
         return refuse(`cannot read pane ${opts.paneId}: ${info.error ?? 'unknown error'}`);
     }
@@ -393,19 +454,22 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     };
 
     if (!check.ok) {
+        const summary = check.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
         const workBlockers = check.blockers.filter(blocker => NUDGEABLE_KINDS.has(blocker.kind));
-        if (workBlockers.length > 0) {
-            const nudge = nudgePane(pane, renderNudge({ branch: check.facts.branch, blockers: workBlockers }));
-            const summary = check.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
+        // A caller that confirmed in its own UI (the app) is closing the session and is not
+        // the agent's operator: a work order typed into that pane would come from the wrong
+        // source. The blockers are reported to the caller instead.
+        if (workBlockers.length > 0 && !actor) {
+            const nudge = nudgePane(pane, renderNudge({ branch: check.facts.branch, blockers: workBlockers }), socketArgs);
             if (nudge.ok) {
-                notify(`release blocked (${check.blockers.length}): nudge sent — press prefix+X again when the agent is done`, opts.paneId);
+                notify(`release blocked (${check.blockers.length}): nudge sent — press prefix+X again when the agent is done`, opts.paneId, socketArgs);
                 logEvent({
                     action: 'nudged', pane: opts.paneId, worktree: pane.worktree,
                     branch: check.facts.branch, head: check.facts.head, detail: summary,
                 });
                 return { ...base, action: 'nudged', detail: summary };
             }
-            notify(`release blocked: ${summary} (nudge not sent: ${nudge.detail})`, opts.paneId);
+            notify(`release blocked: ${summary} (nudge not sent: ${nudge.detail})`, opts.paneId, socketArgs);
             logEvent({
                 action: 'refused', pane: opts.paneId, worktree: pane.worktree,
                 branch: check.facts.branch, head: check.facts.head,
@@ -416,14 +480,13 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
 
         // Nothing to fix by working: report and stop. "Not registered" is already released.
         if (check.blockers.some(blocker => blocker.kind === 'not-registered')) {
-            notify(`release: ${pane.worktree} is not registered by git — already released`, opts.paneId);
+            notify(`release: ${pane.worktree} is not registered by git — already released`, opts.paneId, socketArgs);
             return { ...base, action: 'released', detail: 'not registered — already released' };
         }
 
-        const summary = check.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
-        notify(`release refused: ${summary}`, opts.paneId);
+        notify(`release refused: ${summary}`, opts.paneId, socketArgs);
         logEvent({
-            action: 'refused', pane: opts.paneId, worktree: pane.worktree,
+            action: 'refused', pane: opts.paneId, actor, worktree: pane.worktree,
             branch: check.facts.branch, head: check.facts.head, detail: summary,
         });
         return { ...base, action: 'refused', detail: summary };
@@ -432,50 +495,55 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     const head = check.facts.head ?? headOf(pane.worktree);
     if (!head) {
         const detail = 'cannot read HEAD';
-        notify(`release refused: ${detail}`, opts.paneId);
+        notify(`release refused: ${detail}`, opts.paneId, socketArgs);
         return { ...base, action: 'refused', detail };
     }
 
     if (opts.dryRun) {
-        notify(`release-ready: ${pane.worktree} (${check.facts.branch ?? 'detached'}) at ${head.slice(0, 12)}`, opts.paneId);
+        notify(`release-ready: ${pane.worktree} (${check.facts.branch ?? 'detached'}) at ${head.slice(0, 12)}`, opts.paneId, socketArgs);
         return { ...base, action: 'checked', detail: `ready at ${head.slice(0, 12)}` };
     }
 
     // --- confirmation ---------------------------------------------------------
-    // One phase. The prompt is shown by THIS process and blocks it until the operator
-    // answers, so nothing downstream needs a receipt: there is no flag, no ticket and no
-    // second invocation that could start the removal.
-    if (!opts.client) {
-        const detail = 'needs confirmation: press prefix+X from the tmux client (or pass --client)';
-        notify(`release-ready: ${check.facts.branch ?? 'detached'} — ${detail}`, opts.paneId);
+    // One phase. Interactive: the prompt is shown by THIS process and blocks it until the
+    // operator answers, so nothing downstream needs a receipt. Non-interactive: the caller
+    // already confirmed in its own UI, and the ledger records which actor said so.
+    if (actor) {
+        logEvent({
+            action: 'confirmed', pane: opts.paneId, actor, worktree: pane.worktree,
+            branch: check.facts.branch, head, detail: `confirmed by ${actor} outside tmux`,
+        });
+    } else if (!opts.client) {
+        const detail = 'needs confirmation: press prefix+X from the tmux client (or pass --client, or --confirmed-by from a UI)';
+        notify(`release-ready: ${check.facts.branch ?? 'detached'} — ${detail}`, opts.paneId, socketArgs);
         logEvent({
             action: 'refused', pane: opts.paneId, worktree: pane.worktree,
             branch: check.facts.branch, head, detail,
         });
         return { ...base, action: 'checked', detail };
-    }
-
-    const prompt = `release ${escapePromptText(check.facts.branch ?? 'detached')} and move this pane to the main checkout? its .specialists runtime state goes too. y/n`;
-    logEvent({
-        action: 'prompted', pane: opts.paneId, client: opts.client, worktree: pane.worktree,
-        branch: check.facts.branch, head, detail: 'prompt shown to the pressing client',
-    });
-
-    const verdict = (opts.confirm ?? confirmRelease)({ client: opts.client, prompt });
-    if (verdict === 'declined') {
-        const detail = 'not confirmed — nothing removed';
-        notify(`release ${detail}`, opts.paneId);
+    } else {
+        const prompt = `release ${escapePromptText(check.facts.branch ?? 'detached')} and move this pane to the main checkout? its .specialists runtime state goes too. y/n`;
         logEvent({
-            action: 'declined', pane: opts.paneId, client: opts.client, worktree: pane.worktree,
-            branch: check.facts.branch, head, detail,
+            action: 'prompted', pane: opts.paneId, client: opts.client, worktree: pane.worktree,
+            branch: check.facts.branch, head, detail: 'prompt shown to the pressing client',
         });
-        return { ...base, action: 'refused', detail };
-    }
 
-    logEvent({
-        action: 'confirmed', pane: opts.paneId, client: opts.client, worktree: pane.worktree,
-        branch: check.facts.branch, head, detail: 'operator answered y',
-    });
+        const verdict = (opts.confirm ?? confirmRelease)({ client: opts.client, prompt });
+        if (verdict === 'declined') {
+            const detail = 'not confirmed — nothing removed';
+            notify(`release ${detail}`, opts.paneId, socketArgs);
+            logEvent({
+                action: 'declined', pane: opts.paneId, client: opts.client, worktree: pane.worktree,
+                branch: check.facts.branch, head, detail,
+            });
+            return { ...base, action: 'refused', detail };
+        }
+
+        logEvent({
+            action: 'confirmed', pane: opts.paneId, client: opts.client, worktree: pane.worktree,
+            branch: check.facts.branch, head, detail: 'operator answered y',
+        });
+    }
 
     // The tree could have changed while the prompt was open: the whole predicate runs
     // again, with HEAD pinned, before anything is touched.
@@ -488,21 +556,26 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     });
     if (!reconfirm.ok) {
         const summary = reconfirm.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
-        const detail = `state changed while the prompt was open (${summary}); nothing removed`;
-        notify(`release refused: ${detail}`, opts.paneId);
+        const detail = actor
+            ? `state changed before removal (${summary}); nothing removed`
+            : `state changed while the prompt was open (${summary}); nothing removed`;
+        notify(`release refused: ${detail}`, opts.paneId, socketArgs);
         logEvent({
-            action: 'refused', pane: opts.paneId, client: opts.client, worktree: pane.worktree,
+            action: 'refused', pane: opts.paneId, client: opts.client, actor, worktree: pane.worktree,
             branch: check.facts.branch, head, detail,
         });
         return { ...base, blockers: reconfirm.blockers, action: 'refused', detail };
     }
 
     // --- confirmed path -------------------------------------------------------
-    const respawn = tmux(['respawn-pane', '-k', '-t', opts.paneId, '-c', repoRoot]);
+    // The respawn is what makes the removal safe on both paths: the pane's own process
+    // tree is exempt from the liveness guard, so its shell must move out of the tree
+    // before the tree goes. A non-interactive caller closes the pane afterwards.
+    const respawn = tmux(['respawn-pane', '-k', '-t', opts.paneId, '-c', repoRoot], socketArgs);
     if (!respawn.ok) {
         const detail = `respawn-pane failed: ${respawn.err || 'unknown error'}; nothing removed`;
-        notify(`release failed: ${detail}`, opts.paneId);
-        logEvent({ action: 'failed', pane: opts.paneId, worktree: pane.worktree, head, detail });
+        notify(`release failed: ${detail}`, opts.paneId, socketArgs);
+        logEvent({ action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree, head, detail });
         return { ...base, action: 'refused', detail };
     }
 
@@ -518,9 +591,9 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     if (!verify.ok) {
         const summary = verify.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
         const detail = `re-check after respawn failed: ${summary}; nothing removed`;
-        notify(`release failed: ${detail}`, opts.paneId);
+        notify(`release failed: ${detail}`, opts.paneId, socketArgs);
         logEvent({
-            action: 'failed', pane: opts.paneId, worktree: pane.worktree,
+            action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree,
             branch: check.facts.branch, head, detail,
         });
         return { ...base, blockers: verify.blockers, action: 'refused', detail };
@@ -538,10 +611,10 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
             const target = readlinkSync(linkPath);
             unlinkSync(linkPath);
             unlinked.push({ linkPath, target });
-            logEvent({ action: 'released', pane: opts.paneId, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
+            logEvent({ action: 'released', pane: opts.paneId, actor, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
         } catch (error) {
             logEvent({
-                action: 'failed', pane: opts.paneId, worktree: pane.worktree, head,
+                action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree, head,
                 detail: `could not unlink ${linkPath}: ${error instanceof Error ? error.message : String(error)}`,
             });
         }
@@ -561,24 +634,25 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         const linksNote = unlinked.length > 0
             ? `; ${restored}/${unlinked.length} launch links restored`
             : '';
-        notify(`release failed: ${reason.split('\n')[0]} — nothing was forced${linksNote}`, opts.paneId);
+        notify(`release failed: ${reason.split('\n')[0]} — nothing was forced${linksNote}`, opts.paneId, socketArgs);
         logEvent({
-            action: 'failed', pane: opts.paneId, worktree: pane.worktree, branch: check.facts.branch, head,
+            action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree, branch: check.facts.branch, head,
             detail: `${reason}; exact command: git -C ${repoRoot} worktree remove ${pane.worktree}${linksNote}`,
         });
         return { ...base, action: 'refused', detail };
     }
 
     for (const option of ['@agent_worktree', '@agent_branch', '@agent_bead']) {
-        tmux(['set-option', '-p', '-u', '-t', opts.paneId, option]);
+        tmux(['set-option', '-p', '-u', '-t', opts.paneId, option], socketArgs);
     }
 
-    notify(`released ${pane.worktree} (${check.facts.branch ?? 'detached'}); branch kept, .specialists runtime state removed with the tree`, opts.paneId);
+    notify(`released ${pane.worktree} (${check.facts.branch ?? 'detached'}); branch kept, .specialists runtime state removed with the tree`, opts.paneId, socketArgs);
     logEvent({
-        action: 'released', pane: opts.paneId, worktree: pane.worktree,
+        action: 'released', pane: opts.paneId, actor, worktree: pane.worktree,
         branch: check.facts.branch, head, detail: 'removed; branch kept; .specialists runtime state removed',
     });
-    return { ...base, action: 'released', detail: `removed ${pane.worktree}; branch ${check.facts.branch ?? '(detached)'} kept` };
+    const audit = actor ? `; confirmed by ${actor}` : '';
+    return { ...base, action: 'released', detail: `removed ${pane.worktree}; branch ${check.facts.branch ?? '(detached)'} kept${audit}` };
 }
 
 export interface UnlinkedLauncherLink {
