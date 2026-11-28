@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    PANE_TARGET_REQUIRES_SESSION,
     parseLaunchPlacementConfig,
     resolvePlacement,
     resolveSocketBinding,
@@ -403,10 +404,23 @@ describe('placement session resolution order (CORE-2802)', () => {
         expect(result.session).toBeUndefined();
     });
 
-    it('still falls back to a new session for a bare window name with no session', () => {
-        vi.spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+    // CORE-2826 review: a bare window name names a window of a session, and with no session
+    // resolved the launch has no target. Creating a new session instead would be the same
+    // silent substitution the <session>:<window> fix removed, reported as status ok.
+    it('refuses a bare window name with no session instead of creating a new session', () => {
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
         const result = resolvePlacement({ pane: 'workers', insideTmux: false }, { env: NO_TMUX, exists: () => false });
-        expect(result.kind).toBe('session');
+        expect(result.kind).toBe('refused');
+        expect(result.refusal).toEqual({
+            reasonCode: 'pane_target_requires_session',
+            message: PANE_TARGET_REQUIRES_SESSION,
+        });
+        // A refusal states itself; it is not announced as a fallback session.
+        expect(written).toEqual([]);
     });
 
     it('announces the new session on stderr only as a last resort', () => {

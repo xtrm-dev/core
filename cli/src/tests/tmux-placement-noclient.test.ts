@@ -335,6 +335,35 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         expect(paneIds()).toEqual(before);
     });
 
+    // CORE-2826 review: a window name with no session to place it in is refused, not turned
+    // into a new session that reports status ok. The JSON caller gets the reason code.
+    it('refuses a bare --pane window with no session, and reports it under --json', async () => {
+        exitSpy();
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+        const before = paneIds();
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'refbarepane',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            pane: 'workers',
+        })).rejects.toThrow('exit:1');
+
+        const outcome = JSON.parse(String(stdoutSpy.mock.calls.at(-1)?.[0] ?? '{}'));
+        expect(outcome).toMatchObject({
+            status: 'rejected',
+            reason_code: 'pane_target_requires_session',
+            authoritative_mutation: { completed: false },
+            side_effects: [],
+        });
+        expect(stderrChunks.join('')).toMatch(/--pane requires a tmux session/);
+        expect(worktreeAdds()).toEqual([]);
+        expect(await fs.pathExists(path.join(dir, 'repo', '.xtrm', 'worktrees'))).toBe(false);
+        expect(paneIds()).toEqual(before);
+    });
+
     it('refuses --json without --no-attach before any side effect', async () => {
         exitSpy();
         const { launchWorktreeSession } = await import('../utils/worktree-session.js');

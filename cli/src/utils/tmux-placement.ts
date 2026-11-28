@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
 
-export type PlacementKind = 'current' | 'session' | 'window' | 'pane' | 'workers';
+export type PlacementKind = 'current' | 'session' | 'window' | 'pane' | 'workers' | 'refused';
 
 /**
  * The workers-window listing (CORE-2811): '|' and not a TAB, because tmux rewrites a
@@ -38,6 +38,17 @@ export const WINDOWS_LISTING_FORMAT = [tmuxField('window_id'), tmuxField('window
  */
 export const WINDOW_REQUIRES_SESSION =
     '--window requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
+
+/**
+ * The refusal a `--pane` launch can give (CORE-2826 review). A bare window name means a
+ * window of a session, and with no session to place it in the launch has no target: creating
+ * a new session instead would be the silent substitution this issue removed for
+ * `<session>:<window>`. Stated once, with a stable reason code, because pi, claude and codex
+ * all resolve their placement here.
+ */
+export const PANE_TARGET_REQUIRES_SESSION =
+    '--pane requires a tmux session: pass <session>:<window>, or set "session" in the launch config';
+export const PANE_TARGET_REQUIRES_SESSION_CODE = 'pane_target_requires_session';
 
 export interface LaunchPlacementConfig {
     version: 1;
@@ -72,6 +83,18 @@ export interface ResolvedPlacement {
      * the layout and — above all — the failure cleanup. Empty means the default server.
      */
     socketArgs: string[];
+    /**
+     * Set only when the requested placement cannot be made at all (CORE-2826 review). The
+     * launcher stops on it before it provisions anything, so a refusal costs no side effect.
+     */
+    refusal?: PlacementRefusal;
+}
+
+export interface PlacementRefusal {
+    /** Stable snake_case code for the --json outcome; never a rendered message. */
+    reasonCode: string;
+    /** One line for the operator, the same one every runtime prints. */
+    message: string;
 }
 
 export interface PlacementDeps {
@@ -355,7 +378,16 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
     // non-interactive caller (no $TMUX, no exported identity): the thread app host.
     const targetSession = paneTargetSession(target);
     const placementSession = session ?? targetSession;
-    if (!placementSession && !PANE_ID_RE.test(target)) return newSessionPlacement(session, maxPanes, socket.args);
+    if (!placementSession && !PANE_ID_RE.test(target)) {
+        // A bare window name with no session to put it in: there is no target to place, and a
+        // new session is not what the flag asked for (CORE-2826 review, finding 1).
+        return {
+            kind: 'refused',
+            maxPanes,
+            socketArgs: socket.args,
+            refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION },
+        };
+    }
     return { kind: 'pane', session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? 'tiled', maxPanes, socketArgs: socket.args };
 }
 
@@ -378,6 +410,7 @@ export interface PlacementCreateArgs {
  * made on one server must be executed on that server.
  */
 export function placementCreateArgs(placement: ResolvedPlacement, args: PlacementCreateArgs): string[] {
+    if (placement.kind === 'refused') throw new Error(placement.refusal?.message ?? 'placement refused');
     const target = placement.target ?? args.targetSession;
     const socket = placement.socketArgs;
     if (placement.kind === 'pane' || (placement.kind === 'workers' && placement.existingWindow)) {

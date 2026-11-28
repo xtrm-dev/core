@@ -76,14 +76,17 @@ A caller with no attached client — the thread app host is one: it runs with `-
 | `--window [--session <s>] [--window-name <n>]` | A new window in `<s>`, named by `--window-name`. |
 | `--new-session` | A new session named after the seat. |
 
-Every one of them accepts `--json` with `--no-attach`, and the outcome names what the server holds: `identity.session_name` and `identity.tmux_session_id` of the session the pane is in, `identity.pane_id` of the created pane. A placement into an existing session reports `authoritative_mutation.kind = interactive-session.pane-placed` and `tmux.pane.created` or `tmux.window.created` as its side effect, never `tmux.session.created`. An unsupported combination is refused before any side effect — no worktree, no branch, no pane:
+Every one of them accepts `--json` with `--no-attach`, and the outcome names what the server holds: `identity.session_name` and `identity.tmux_session_id` of the session the pane is in, `identity.pane_id` of the created pane. A placement into an existing session reports `authoritative_mutation.kind = interactive-session.pane-placed` and `tmux.pane.created` or `tmux.window.created` as its side effect, never `tmux.session.created`. That side effect names the resource the verb created: the pane id for a pane, the window id for a window, with the pane id still in the `identity` block. An unsupported combination is refused before any side effect — no worktree, no branch, no pane:
 
 ```text
   ✗ --window requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config
+  ✗ --pane requires a tmux session: pass <session>:<window>, or set "session" in the launch config
   ✗ --json requires --no-attach
 ```
 
-A server whose global `after-new-window` or `after-split-window` hook needs a client — for example `refresh-client -S` — runs that hook after the pane exists and reports the hook's failure as the create verb's exit status (`no current client`). The launcher does not lose the pane: when the verb printed a pane id and that pane exists on the placement socket inside the session the placement resolved, the launch continues with one warning and reports the pane. A create that printed no such pane still fails.
+A bare `--pane <window>` names a window of a session. With no session resolved there is no target, and the launcher refuses it instead of creating a session the flag did not ask for. With `--json` the refusal is a `xtrm.command-outcome.v1` object with `status: "rejected"`, `reason_code: "pane_target_requires_session"` and no side effects.
+
+A server whose global `after-new-window` or `after-split-window` hook needs a client — for example `refresh-client -S` — runs that hook after the pane exists and reports the hook's failure as the create verb's exit status (`no current client`). The launcher does not lose the pane: when the verb printed a pane id and that pane exists on the placement socket inside the session the placement resolved, the launch continues with one warning and reports the pane. A create that printed no such pane still fails. The `--json` outcome carries the same fact as a `tmux.create.hook-reported-failure` side effect with status `degraded`, so no reader depends on a warning stream.
 
 ## Configuration
 

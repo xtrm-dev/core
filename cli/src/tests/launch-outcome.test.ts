@@ -3,6 +3,7 @@ import { validate } from '@xtrm/contracts';
 
 import {
     buildDetachedLaunchOutcome,
+    buildRefusedLaunchOutcome,
     checkStructuredLaunchOptions,
     parseLiveTmuxSessionId,
     parseLiveTmuxSessionListing,
@@ -210,7 +211,8 @@ describe('detached launch command outcome', () => {
     });
 
     // CORE-2826: the placement outcome must describe what happened — a pane in an existing
-    // session, not a new session — and still validate against the packaged schema.
+    // session, not a new session — and still validate against the packaged schema. A window
+    // placement names the window it created (review, finding 3); the pane stays in identity.
     it('reports a targeted placement without claiming a created session', () => {
         for (const placement of ['pane', 'window'] as const) {
             const outcome = buildDetachedLaunchOutcome({
@@ -220,6 +222,7 @@ describe('detached launch command outcome', () => {
                 sessionName: 'operator',
                 tmuxSessionId: '$3',
                 paneId: '%12',
+                windowId: placement === 'window' ? '@7' : null,
                 worktreePath: '/srv/project/.xtrm/worktrees/project-xt-placed',
                 branchName: 'xt/placed',
                 metadataPersisted: true,
@@ -231,10 +234,34 @@ describe('detached launch command outcome', () => {
                 identity: { session_name: 'operator', tmux_session_id: '$3', pane_id: '%12' },
                 authoritative_mutation: { completed: true, kind: 'interactive-session.pane-placed' },
             });
-            expect(outcome.side_effects).toContainEqual({ kind: `tmux.${placement}.created`, status: 'ok', id: '%12' });
+            expect(outcome.side_effects).toContainEqual({
+                kind: `tmux.${placement}.created`,
+                status: 'ok',
+                id: placement === 'window' ? '@7' : '%12',
+            });
             expect(outcome.side_effects).not.toContainEqual(expect.objectContaining({ kind: 'tmux.session.created' }));
             expect(outcome.summary).toContain('requested tmux');
         }
+
+        // CORE-2826 review: a create tmux reported a failure for, but whose pane exists, is a
+        // degraded side effect in the outcome — not a stderr line a JSON reader never sees.
+        const tolerated = buildDetachedLaunchOutcome({
+            runtime: 'pi',
+            runtimeVersion: '0.74.2',
+            sessionSlug: 'placed',
+            sessionName: 'operator',
+            tmuxSessionId: '$3',
+            paneId: '%12',
+            windowId: '@7',
+            worktreePath: '/srv/project/.xtrm/worktrees/project-xt-placed',
+            branchName: 'xt/placed',
+            metadataPersisted: true,
+            placement: 'window',
+            hookWarning: "tmux reported 'no current client' after creating %12",
+        });
+        expect(validate('xtrm.command-outcome.v1', tolerated)).toMatchObject({ valid: true, errors: [] });
+        expect(tolerated.side_effects).toContainEqual({ kind: 'tmux.create.hook-reported-failure', status: 'degraded', id: '%12' });
+        expect(tolerated.side_effects).toContainEqual({ kind: 'tmux.window.created', status: 'ok', id: '@7' });
         const session = buildDetachedLaunchOutcome({
             runtime: 'claude',
             runtimeVersion: null,
@@ -248,6 +275,26 @@ describe('detached launch command outcome', () => {
         });
         expect(session.side_effects).toContainEqual({ kind: 'tmux.session.created', status: 'ok', id: '$4' });
         expect(session.authoritative_mutation).toEqual({ completed: true, kind: 'interactive-session.created' });
+    });
+
+    // CORE-2826 review: a refused placement reports a stable reason code and claims no
+    // mutation, so a JSON caller cannot read a refusal as a completed launch.
+    it('reports a refused placement as a rejection with no side effects', () => {
+        const outcome = buildRefusedLaunchOutcome({
+            runtime: 'pi',
+            reasonCode: 'pane_target_requires_session',
+            summary: '--pane requires a tmux session: pass <session>:<window>, or set "session" in the launch config',
+            placement: 'pane',
+        });
+        expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
+        expect(outcome).toMatchObject({
+            status: 'rejected',
+            reason_code: 'pane_target_requires_session',
+            authoritative_mutation: { completed: false, kind: 'interactive-session.pane-placed' },
+            side_effects: [],
+        });
+        expect(outcome.identity).toBeUndefined();
+        expect(outcome.worktree).toBeUndefined();
     });
 
     it('rejects control characters instead of emitting an invalid or injectable outcome', () => {

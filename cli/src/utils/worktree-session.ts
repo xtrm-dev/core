@@ -19,6 +19,7 @@ import { resolveGitEmail } from '../core/git-identity.js';
 import { setWorktreeIssue } from '../core/trailer-hooks.js';
 import {
     buildDetachedLaunchOutcome,
+    buildRefusedLaunchOutcome,
     checkStructuredLaunchPaths,
     checkStructuredLaunchOptions,
     LIVE_SESSION_LISTING_FORMAT,
@@ -2834,6 +2835,20 @@ function createdPaneId(stdout: string | undefined): string {
     return /^%\d+$/.test(last) ? last : '';
 }
 
+/**
+ * The window a placed pane belongs to (CORE-2826 review). A window placement creates a
+ * window, so its outcome side effect names the window id; the pane id stays in the
+ * `identity` block. Null when tmux cannot answer, so the caller can fall back.
+ */
+function resolvePaneWindowId(paneId: string, socketArgs: string[]): string | null {
+    if (!/^%\d+$/.test(paneId)) return null;
+    const r = spawnSync('tmux', [...socketArgs, 'display-message', '-p', '-t', paneId, '#{window_id}'], {
+        encoding: 'utf8', stdio: 'pipe',
+    });
+    const windowId = (r.stdout ?? '').trim();
+    return r.status === 0 && /^@\d+$/.test(windowId) ? windowId : null;
+}
+
 function currentTmuxSessionId(): string {
     if (!process.env.TMUX) return '';
     const r = spawnSync('tmux', ['display-message', '-p', '-F', '#{session_id}'], {
@@ -3419,6 +3434,23 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     });
     if (!structuredCheck.ok) {
         console.error(kleur.red(`\n  ✗ ${structuredCheck.error}\n`));
+        process.exit(1);
+    }
+
+    // CORE-2826 review: a placement the resolver refuses has no target to place — the flag
+    // named a window and no session resolved, so creating a session instead would be the
+    // silent substitution this issue removed. Refused before repository discovery, so it
+    // costs no worktree, branch or pane; the JSON caller still learns why.
+    if (resolvedPlacement.refusal) {
+        if (structuredOutput) {
+            process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
+                runtime,
+                reasonCode: resolvedPlacement.refusal.reasonCode,
+                summary: resolvedPlacement.refusal.message,
+                placement: 'pane',
+            }))}\n`);
+        }
+        console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));
         process.exit(1);
     }
 
@@ -4629,11 +4661,15 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (!identity) return false;
         return !expectedPlacementSessionId || identity.sessionId === expectedPlacementSessionId;
     };
-    const noteHookOnlyFailure = (status: number | null, stderr: string | undefined, candidate: string): void => {
-        if (status === 0 || !candidate) return;
+    const noteHookOnlyFailure = (status: number | null, stderr: string | undefined, candidate: string): string => {
+        if (status === 0 || !candidate) return '';
         const reason = (stderr ?? '').trim() || `exit ${status ?? 'unknown'}`;
         process.stderr.write(`warning: tmux reported '${reason}' after creating ${candidate}; the pane is at the requested target, so the launch continues\n`);
+        return `tmux reported '${reason}' after creating ${candidate}`;
     };
+    // Set when a create was tolerated after reporting a failure, so the structured outcome
+    // carries it too and no reader depends on a warning stream (CORE-2826 review).
+    let createHookWarning = '';
 
     // Before the pane exists, so it strictly precedes any runtime start on either
     // transport. See AssignIssueOptions.readyAfterMs.
@@ -4643,7 +4679,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         const newSess = spawnSync('tmux', [...createArgs, ...envArgs, withPaneUnsets(runtimeCmdString, paneEnv)], { stdio: 'pipe', encoding: 'utf8' });
         const placedPane = (effectiveWindow || placementTargeted) ? createdPaneId(newSess.stdout) : '';
         if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
-        noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
+        createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
         if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
         // Server-assigned id, now knowable: publish it onto the session
         // environment so in-session readers observe the same identity the
@@ -4659,7 +4695,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         });
         const placedPane = (effectiveWindow || placementTargeted) ? createdPaneId(newSess.stdout) : '';
         if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? '').trim());
-        noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
+        createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
         if (effectiveWindow || placementTargeted) windowPaneId = placedPane;
 
         const consumerReady = spawnSync('tmux', [...seatSocket, 'wait-for', `${runtimeBuffer}-consumer-ready`], {
@@ -4771,6 +4807,12 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 placement: placementKind === 'pane'
                     ? 'pane'
                     : placementKind === 'workers' && placement.existingWindow ? 'pane' : 'window',
+                // CORE-2826 review: a window placement's side effect names the window it
+                // created; the pane stays in the identity block.
+                windowId: placementKind === 'pane' || (placementKind === 'workers' && placement.existingWindow)
+                    ? null
+                    : resolvePaneWindowId(paneId, seatSocket),
+                hookWarning: createHookWarning || null,
             });
             process.stdout.write(`${JSON.stringify(outcome)}\n`);
             process.exit(0);
@@ -4810,6 +4852,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 branchName,
                 metadataPersisted,
                 insideTmux,
+                hookWarning: createHookWarning || null,
             });
             process.stdout.write(`${JSON.stringify(outcome)}\n`);
         } else {
