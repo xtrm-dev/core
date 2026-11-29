@@ -135,7 +135,7 @@ export function createHelpCommand(): Command {
                 '  xt worktree audit-prs [--json]',
                 '    Audit PR merge-state for xt worktrees; reports needs-rebase/conflicts/blocked states without modifying branches.',
                 '  xt worktree branch-gc [--prefix xt/] [--apply --yes] [--json]',
-                '    Dry-run branch cleanup for managed PR branches; deletes only closed/merged PR branches when --apply is explicit.',
+                '    Dry-run branch cleanup for managed PR branches; deletes only closed/merged PR branches when --apply is explicit, and keeps a released branch whose CLOSED PR left commits off the default branch (see the release log).',
                 '  xt worktree restart-audit [--prefix xt/] [--json]',
                 '    Startup/cron-safe audit of orphaned dirs, branch/worktree drift, PR attention, and cleanup suggestions.',
                 '  xt worktree clean [--orphans] [--dry-run] [--yes/-y]',

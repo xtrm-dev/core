@@ -150,6 +150,21 @@ The guards read the command, they do not run it, so these limits are documented 
 
 `xt worktree list` shows each worktree's runtime badge `[claude]`/`[pi]`, last activity timestamp, last commit message, and a `xt attach <slug>` hint.
 
+### Branch cleanup and released branches (`branch-gc`)
+
+`xt worktree branch-gc` deletes managed branches (the `xt/` prefix by default) whose PR is merged or closed. A branch kept by `xt worktree release` is the exception: when its CLOSED PR never merged and the branch still carries commits the default branch cannot reach, branch-gc skips it instead of deleting the only pointer to that work. The skip names the head recorded in `$XDG_STATE_HOME/xt/worktree-release.log` and prints the command that recreates the branch:
+
+```bash
+xt worktree branch-gc --apply --yes
+# skip xt/foo
+#   reason: released from a worktree at 1a2b3c4d5e6f (worktree-release.log);
+#           3 commits not on origin/main — branch-gc keeps the only pointer;
+#           recover with: git -C /path/to/repo branch xt/foo 1a2b3c4d5e6f
+#   recover: git -C /path/to/repo branch xt/foo 1a2b3c4d5e6f
+```
+
+The guard is local: it compares the branch with the resolved default branch (`origin/HEAD`, then `origin/main`/`origin/master`) and reads the release log; it adds no state store and no network call beyond the `gh` lookup branch-gc already makes. A merged PR is still deleted even if the branch was released, because branch-gc keeps its current behavior for MERGED. If the default branch cannot be resolved or compared, branch-gc keeps a released CLOSED branch rather than guessing.
+
 ### Releasing the worktree behind a pane (prefix+X)
 
 The operator closes tmux windows whose agent never published, and those worktrees stay on disk. `xt worktree install-keybinding` installs one tmux binding that reclaims the worktree of the pane it is pressed in:
@@ -188,7 +203,7 @@ xt worktree release --worktree /home/me/dev/core/.xtrm/worktrees/core-xt-foo \
 
 `--worktree` releases the same class of tree without a pane: it runs the same predicate, the same HEAD pin, the same re-check, the same lock and the same removal as the pane path — both paths call one shared tail, so they cannot drift — requires `--confirmed-by` (there is no pane to prompt and no agent to stop), refuses `--client`, and clears `@agent_worktree`, `@agent_branch` and `@agent_bead` on any pane that still points at the removed tree when it can name a tmux server. It also refuses before anything is locked, stashed or removed when this process, or an ancestor of it, has a working directory inside the target tree: the liveness check exempts the caller's own ancestry, so without that refusal an agent could remove the tree its own cwd sits in. The command exits zero only for `released` (and a dry-run `checked`); every other outcome — `refused`, `stopped-not-removed`, `not-a-worktree` — exits non-zero, so a caller that reads the status never mistakes a stopped-but-kept tree for success.
 
-What the removal never does: it never passes `--force` to `git worktree remove`, never deletes the branch, and never follows the launcher's `.specialists/{default,user}` symlinks. `git worktree branch-gc` deletes branches whose PRs are closed, so do not run it on a released branch whose work was never merged.
+What the removal never does: it never passes `--force` to `git worktree remove`, never deletes the branch, and never follows the launcher's `.specialists/{default,user}` symlinks. `git worktree branch-gc` keeps a released branch whose CLOSED PR left commits the default branch cannot reach, and prints the release-log head and recovery command; see [Branch cleanup and released branches](#branch-cleanup-and-released-branches-branch-gc).
 
 The prompt itself lives for at most two minutes: while it is open, that client's keyboard belongs to the prompt. Outside a tmux server the `prefix X bound` and `xt on tmux PATH` probes report "not checked" and do not fail the doctor.
 

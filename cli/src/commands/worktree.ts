@@ -20,7 +20,7 @@ import {
     summarize,
 } from '../core/worktree-reap.js';
 import { gatherKeybindingProbes, installKeybinding, releasePane, releaseWorktree } from '../core/worktree-release-pane.js';
-import { releaseExitCode } from '../core/worktree-release.js';
+import { releaseExitCode, releaseLogPath } from '../core/worktree-release.js';
 import {
     callerProcessIds,
     callerWorktreeRoot,
@@ -106,6 +106,8 @@ export interface BranchGcFinding {
     command?: string;
     pr_url?: string;
     pr_number?: number;
+    release_log_head?: string;
+    recovery_command?: string;
     error?: string;
 }
 
@@ -890,6 +892,79 @@ function checkedOutBranches(repoRoot: string): Set<string> {
         .filter((branch): branch is string => Boolean(branch)));
 }
 
+interface ReleasedBranchRecord {
+    head: string;
+}
+
+interface ReleaseGuard {
+    head: string;
+    recovery: string;
+    reason: string;
+}
+
+function isPathInside(root: string, candidate: string): boolean {
+    if (!candidate) return false;
+    const child = resolve(candidate);
+    return child === root || child.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+}
+
+/**
+ * The release log is the only record a release leaves: a `released` row keeps the
+ * branch and the head it pointed at. Columns are timestamp+action, pane, client,
+ * worktree, branch, head, detail, actor.
+ */
+function readReleasedBranches(repoRoot: string): Map<string, ReleasedBranchRecord> {
+    const records = new Map<string, ReleasedBranchRecord>();
+    let log: string;
+    try {
+        log = readFileSync(releaseLogPath(), 'utf8');
+    } catch {
+        return records;
+    }
+
+    const root = resolve(repoRoot);
+    for (const line of log.split('\n')) {
+        const fields = line.split('\t');
+        if (fields.length < 6) continue;
+        if (fields[0].split(' ').pop() !== 'released') continue;
+
+        const worktree = fields[3]?.trim() ?? '';
+        const branch = normalizeBranchName(fields[4]?.trim() ?? '');
+        const head = fields[5]?.trim() ?? '';
+        if (!branch || !head || !isPathInside(root, worktree)) continue;
+        records.set(branch, { head });
+    }
+    return records;
+}
+
+function releaseGuard(
+    repoRoot: string,
+    branch: string,
+    status: PrStatus,
+    released: Map<string, ReleasedBranchRecord>,
+): ReleaseGuard | null {
+    if (status.state !== 'CLOSED') return null;
+    const record = released.get(branch);
+    if (!record) return null;
+
+    const defaultRef = resolveDefaultBranchRef(repoRoot);
+    const count = defaultRef ? git(['rev-list', '--count', `${defaultRef}..${branch}`], repoRoot) : null;
+    const ahead = count?.ok ? Number.parseInt(count.out, 10) : Number.NaN;
+    if (ahead === 0) return null;
+
+    const recovery = `git -C ${repoRoot} branch ${branch} ${record.head}`;
+    const reach = defaultRef
+        ? Number.isFinite(ahead)
+            ? `${ahead} commit${ahead === 1 ? '' : 's'} not on ${defaultRef}`
+            : `cannot compare ${branch} with ${defaultRef}`
+        : 'cannot resolve the default branch';
+    return {
+        head: record.head,
+        recovery,
+        reason: `released from a worktree at ${record.head} (worktree-release.log); ${reach} — branch-gc keeps the only pointer; recover with: ${recovery}`,
+    };
+}
+
 function branchGcReason(status: PrStatus, isCheckedOut: boolean): string {
     if (isCheckedOut) return 'branch is checked out in a worktree; remove/finish the worktree first';
     if (status.state === 'MERGED') return 'PR is merged';
@@ -910,8 +985,17 @@ function branchGcReason(status: PrStatus, isCheckedOut: boolean): string {
     }
 }
 
-function buildBranchGcFinding(repoRoot: string, branch: string, status: PrStatus, checkedAtMs: number, isCheckedOut: boolean): BranchGcFinding {
+function buildBranchGcFinding(
+    repoRoot: string,
+    branch: string,
+    status: PrStatus,
+    checkedAtMs: number,
+    isCheckedOut: boolean,
+    released: Map<string, ReleasedBranchRecord>,
+): BranchGcFinding {
     const shouldDelete = !isCheckedOut && (status.state === 'MERGED' || status.state === 'CLOSED' || status.classification === 'closed');
+    const guard = shouldDelete ? releaseGuard(repoRoot, branch, status, released) : null;
+    const deleteNow = shouldDelete && !guard;
 
     return {
         component: 'xt.branch_gc.finding',
@@ -919,11 +1003,12 @@ function buildBranchGcFinding(repoRoot: string, branch: string, status: PrStatus
         branch,
         pr_state: status.state,
         classification: status.classification,
-        action: shouldDelete ? 'delete' : 'skip',
-        reason: branchGcReason(status, isCheckedOut),
-        outcome: shouldDelete ? 'dry_run' : 'skipped',
+        action: deleteNow ? 'delete' : 'skip',
+        reason: guard ? guard.reason : branchGcReason(status, isCheckedOut),
+        outcome: deleteNow ? 'dry_run' : 'skipped',
         checked_at_ms: checkedAtMs,
-        ...(shouldDelete ? { command: `git -C ${repoRoot} branch -D ${branch}` } : {}),
+        ...(deleteNow ? { command: `git -C ${repoRoot} branch -D ${branch}` } : {}),
+        ...(guard ? { release_log_head: guard.head, recovery_command: guard.recovery } : {}),
         ...(status.pr_url ? { pr_url: status.pr_url } : {}),
         ...(typeof status.pr_number === 'number' ? { pr_number: status.pr_number } : {}),
         ...(status.error ? { error: status.error } : {}),
@@ -941,9 +1026,10 @@ function summarizeBranchGc(findings: BranchGcFinding[]): BranchGcReport['summary
 
 export function planBranchGc(repoRoot: string, prefixes: string[], checkedAtMs = Date.now()): BranchGcReport {
     const checkedOut = checkedOutBranches(repoRoot);
+    const released = readReleasedBranches(repoRoot);
     const findings = listManagedBranches(repoRoot, prefixes).map(branch => {
         const status = getPrStatus(branch, repoRoot);
-        return buildBranchGcFinding(repoRoot, branch, status, checkedAtMs, checkedOut.has(branch));
+        return buildBranchGcFinding(repoRoot, branch, status, checkedAtMs, checkedOut.has(branch), released);
     });
 
     return {
@@ -1001,6 +1087,7 @@ function printBranchGcHuman(report: BranchGcReport): void {
         console.log(kleur.dim(`    pr_state: ${finding.pr_state ?? 'null'} classification: ${finding.classification}`));
         console.log(kleur.dim(`    reason: ${finding.reason}`));
         if (finding.command) console.log(kleur.dim(`    command: ${finding.command}`));
+        if (finding.recovery_command) console.log(kleur.dim(`    recover: ${finding.recovery_command}`));
         if (finding.error) console.log(kleur.dim(`    error: ${finding.error}`));
     }
 
@@ -1828,7 +1915,7 @@ export function createWorktreeCommand(): Command {
         });
 
     cmd.command('branch-gc')
-        .description('Dry-run or apply deletion of managed branches whose PRs are closed or merged')
+        .description('Dry-run or apply deletion of managed branches whose PRs are closed or merged; keeps a released branch whose PR closed without merging')
         .option('--prefix <prefixes>', 'Comma-separated managed branch prefixes (default: xt/)', 'xt/')
         .option('--apply', 'Delete candidates (default is dry-run)', false)
         .option('-y, --yes', 'Skip confirmation prompt with --apply', false)
