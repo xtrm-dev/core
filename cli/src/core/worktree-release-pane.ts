@@ -13,12 +13,17 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
+    acquireReleaseLock,
     AGENT_PANE_COMMANDS,
+    callerInsideWorktree,
+    callerIsInsidePane,
     checkRelease,
+    dropReleaseLock,
+    dropXtStateStash,
     keybindingPaths,
     keybindingProbes,
     launcherLinks,
@@ -29,15 +34,19 @@ import {
     readTextIfExists,
     renderKeybindingSnippet,
     renderNudge,
+    restoreXtState,
     selfAncestry,
+    snapshotAgentTree,
     sourceLine,
+    stashXtState,
+    stopAgentTree,
     TMUX_SOURCE_MARKER,
     validateActorName,
     validateClientName,
     validatePaneId,
     configSourcesSnippet,
 } from './worktree-release.js';
-import type { KeybindingProbe, ReleaseBlocker } from './worktree-release.js';
+import type { KeybindingProbe, ReleaseBlocker, ReleaseLogFields, XtStateStash } from './worktree-release.js';
 import { TMUX_FIELD_SEP, splitTmuxFields } from './tmux-format.js';
 import { XTRM_SESSION_SOCKET_VAR } from './session-identity.js';
 import { SOCKET_PROBE_TIMEOUT_MS, probeSocket, tmuxClientSocket, type SocketProbe } from '../utils/tmux-placement.js';
@@ -311,7 +320,8 @@ export function nudgePane(pane: PaneInfo, text: string, socketArgs: string[] = [
     return { ok: true, detail: 'nudge pasted and submitted' };
 }
 
-export type ReleaseAction = 'released' | 'nudged' | 'refused' | 'confirmed' | 'checked' | 'not-a-worktree';
+export type ReleaseAction = 'released' | 'nudged' | 'refused' | 'confirmed' | 'checked' | 'not-a-worktree'
+    | 'stopped-not-removed';
 
 export interface ReleaseOutcome {
     action: ReleaseAction;
@@ -378,6 +388,16 @@ export function confirmWith(
 
 export const confirmRelease: ConfirmFn = input => confirmWith(spawnSync, input);
 
+/**
+ * The one removal call, never forced. A helper so the caller's `let` keeps the `utf8`
+ * overload and its stderr stays a string.
+ */
+function runGitRemove(repoRoot: string, worktree: string) {
+    return spawnSync('git', ['worktree', 'remove', worktree], {
+        cwd: repoRoot, encoding: 'utf8', stdio: 'pipe',
+    });
+}
+
 export interface ReleaseOptions {
     paneId: string;
     client?: string;
@@ -393,6 +413,11 @@ export interface ReleaseOptions {
     confirm?: ConfirmFn;
     /** Test seam: the recorded-socket probe, bounded in production (CORE-2840). */
     probe?: (socket: string) => SocketProbe | boolean;
+    /** Test seams for stopping the recorded agent tree after the respawn (CORE-2841). */
+    stopWaitMs?: number;
+    killWaitMs?: number;
+    sleep?(ms: number): void;
+    signal?(pid: number, signal: NodeJS.Signals): void;
 }
 
 /**
@@ -460,6 +485,16 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     const repoRoot = mainRootFor(pane.worktree);
     if (!repoRoot) {
         return refuse(`cannot resolve the main checkout for ${pane.worktree}`, pane.worktree);
+    }
+
+    // CORE-2842 ruling: a release started inside the pane cannot stop the agent it lives in.
+    // It refuses before the respawn, because respawning first would orphan the agent and then
+    // decline to stop it — a stuck pane with a removed-but-kept tree.
+    if (callerIsInsidePane(pane.panePid, readPpidMap(opts.procRoot ?? '/proc'))) {
+        return refuse(
+            'this process runs inside the pane it would release — release this pane from outside it (prefix+X, the threads app, or another pane)',
+            pane.worktree,
+        );
     }
 
     // A fresh exempt set per check: the pane's process tree and our own ancestry are
@@ -612,6 +647,13 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     }
 
     // --- confirmed path -------------------------------------------------------
+    // Everything that can refuse has run: the predicate twice, the HEAD pin, the liveness
+    // guard. The respawn is the point of no return, so the agent's process tree is recorded
+    // NOW, while the pane is still its root. A descendant that starts its own session (the
+    // MCP launchers do) is unreachable from the pane once the pty is hung up, and its parent
+    // may exit first, so there may be no second chance to find it (CORE-2841).
+    const agentTree = snapshotAgentTree(pane.panePid, opts.procRoot ?? '/proc');
+
     // The respawn is what makes the removal safe on both paths: the pane's own process
     // tree is exempt from the liveness guard, so its shell must move out of the tree
     // before the tree goes. A non-interactive caller closes the pane afterwards.
@@ -623,67 +665,67 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         return { ...base, action: 'refused', detail };
     }
 
-    // The respawned shell starts in the main checkout; anything still inside the tree is a
-    // user. Wait briefly for the old process tree to disappear.
-    const deadline = Date.now() + 5_000;
-    let verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, procRoot: opts.procRoot });
-    while (!verify.ok && Date.now() < deadline && verify.blockers.every(blocker => blocker.kind === 'held-by-process')) {
+    // The pty hangup does not reach the agent process itself — pi is its own session leader
+    // — nor anything it started in its own session, and they keep the tree busy for seconds
+    // after the respawn (measured: up to 6.4 s). Stop exactly the tree recorded above:
+    // TERM, a bounded wait, then KILL the survivors. Only pids from the snapshot are
+    // signalled, and only while their start time still matches, so nothing outside the
+    // agent's own tree is ever touched.
+    const stopped = stopAgentTree(agentTree, {
+        procRoot: opts.procRoot,
+        termWaitMs: opts.stopWaitMs,
+        killWaitMs: opts.killWaitMs,
+        sleep: opts.sleep,
+        signal: opts.signal,
+    });
+    if (stopped.terminated.length > 0 || stopped.killed.length > 0 || stopped.survived.length > 0) {
+        logEvent({
+            action: 'stopped-agent', pane: opts.paneId, actor, worktree: pane.worktree, head,
+            detail: `agent tree: ${stopped.terminated.length} terminated, ${stopped.killed.length} killed, ${stopped.survived.length} survived`,
+        });
+    }
+
+    // The stop is bounded and best effort: a pid it could not stop still holds the tree, and
+    // so does any process that is not a descendant of the agent (a user inside the tree). That
+    // is a refusal AFTER the respawn, so it must say so: the agent is already stopped and the
+    // tree is kept, and the outcome names the retry that reaches it.
+    const verifyDeadline = Date.now() + 2_000;
+    let verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, allowedPids: exemptPids(), procRoot: opts.procRoot });
+    while (!verify.ok && Date.now() < verifyDeadline && verify.blockers.every(blocker => blocker.kind === 'held-by-process')) {
         sleep(250);
-        verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, procRoot: opts.procRoot });
+        verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, allowedPids: exemptPids(), procRoot: opts.procRoot });
     }
 
     if (!verify.ok) {
         const summary = verify.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
-        const detail = `re-check after respawn failed: ${summary}; nothing removed`;
-        notify(`release failed: ${detail}`, opts.paneId, socketArgs);
+        const detail = `agent stopped, tree kept: re-check after the stop failed (${summary}) — retry with xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`;
+        notify(`release stopped, tree kept: ${summary}`, opts.paneId, socketArgs);
         logEvent({
-            action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree,
+            action: 'stopped-not-removed', pane: opts.paneId, actor, worktree: pane.worktree,
             branch: check.facts.branch, head, detail,
         });
-        return { ...base, blockers: verify.blockers, action: 'refused', detail };
+        return { ...base, blockers: verify.blockers, action: 'stopped-not-removed', detail };
     }
 
-    // Unlink only the launcher's own links, re-verified now, and say so: an operator who
-    // looks after a failed removal must know the tree is no longer wired to the main
-    // checkout's skills.
-    const links = launcherLinks(pane.worktree, repoRoot);
-    const unlinked: Array<{ linkPath: string; target: string }> = [];
-    for (const name of links) {
-        const linkPath = join(pane.worktree, '.specialists', name);
-        try {
-            // Remembered so a failed removal can put the tree back the way it was.
-            const target = readlinkSync(linkPath);
-            unlinkSync(linkPath);
-            unlinked.push({ linkPath, target });
-            logEvent({ action: 'released', pane: opts.paneId, actor, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
-        } catch (error) {
-            logEvent({
-                action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree, head,
-                detail: `could not unlink ${linkPath}: ${error instanceof Error ? error.message : String(error)}`,
-            });
-        }
-    }
-
-    // Never forced: if git still sees something, the tree stays and the operator keeps the work.
-    const remove = spawnSync('git', ['worktree', 'remove', pane.worktree], {
-        cwd: repoRoot, encoding: 'utf8', stdio: 'pipe',
+    // Everything that can take something out of the tree goes through one helper, so the two
+    // paths cannot drift: the lock, the stash, the links, the removal, and the restore of
+    // whatever a kept tree still needs (CORE-2842). It also restores on a throw and on an
+    // interrupt, which a bare respawn-then-remove sequence did not.
+    const removal = removePreparedTree({
+        worktree: pane.worktree,
+        repoRoot,
+        paneId: opts.paneId,
+        actor,
+        branch: check.facts.branch,
+        head,
+        xtState: verify.facts.xtState,
+        prefix: 'agent stopped, tree kept: ',
+        retryHint: `xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`,
     });
-
-    if (remove.status !== 0) {
-        const reason = (remove.stderr ?? '').trim() || 'unknown error';
-        const detail = `git worktree remove refused: ${reason}`;
-        // Put the launch links back: the tree stays, so it must stay wired to the
-        // main checkout's skills exactly as it was.
-        const restored = restoreLauncherLinks(unlinked);
-        const linksNote = unlinked.length > 0
-            ? `; ${restored}/${unlinked.length} launch links restored`
-            : '';
-        notify(`release failed: ${reason.split('\n')[0]} — nothing was forced${linksNote}`, opts.paneId, socketArgs);
-        logEvent({
-            action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree, branch: check.facts.branch, head,
-            detail: `${reason}; exact command: git -C ${repoRoot} worktree remove ${pane.worktree}${linksNote}`,
-        });
-        return { ...base, action: 'refused', detail };
+    if (!removal.removed) {
+        const reason = removal.detail.replace(/^agent stopped, tree kept: /, '').split(' — retry')[0];
+        notify(`release stopped, tree kept: ${reason}`, opts.paneId, socketArgs);
+        return { ...base, action: 'stopped-not-removed', detail: removal.detail };
     }
 
     for (const option of ['@agent_worktree', '@agent_branch', '@agent_bead']) {
@@ -697,6 +739,332 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     });
     const audit = actor ? `; confirmed by ${actor}` : '';
     return { ...base, action: 'released', detail: `removed ${pane.worktree}; branch ${check.facts.branch ?? '(detached)'} kept${audit}` };
+}
+
+export interface ReleaseWorktreeOptions {
+    /** The tree to remove. It no longer needs a pane, so a kept tree stays reachable. */
+    worktree: string;
+    /** Required: with no pane there is no operator to prompt, so the caller names itself. */
+    confirmedBy: string;
+    dryRun?: boolean;
+    procRoot?: string;
+    /** Test seam: a path release need not touch tmux. Production clears stale pane options. */
+    panePointers?: boolean;
+}
+
+/**
+ * Release a worktree by path, with no pane and no tmux.
+ *
+ * This is the retry path CORE-2841 requires: after `respawn-pane -k` the pane runs a fresh
+ * agent in the main checkout, so its worktree identity no longer points at a tree that was
+ * stopped but kept. The kept tree is still on disk and still registered with git, so the
+ * caller names it directly. Every guard is the same as the pane path — the predicate, the
+ * HEAD pin, the liveness check (no pane exemption here), the launch links, xt's own state —
+ * and only the confirmation differs: a path caller must name itself.
+ */
+export async function releaseWorktree(opts: ReleaseWorktreeOptions): Promise<ReleaseOutcome> {
+    const actor = opts.confirmedBy.trim();
+    // git reports a worktree by its real path, so a caller that names a symlinked or relative
+    // path must be read the same way; otherwise a valid tree looks unregistered.
+    const requested = resolve(opts.worktree);
+    let worktree = requested;
+    try {
+        worktree = realpathSync(requested);
+    } catch {
+        // Missing path: reported as its own refusal below.
+    }
+    const refuse = (detail: string, blockers: ReleaseBlocker[] = [], branch?: string): ReleaseOutcome => {
+        logEvent({ action: 'refused', actor, worktree, branch, detail });
+        return { action: 'refused', paneId: '', worktree, ...(branch ? { branch } : {}), blockers, detail };
+    };
+
+    const actorError = validateActorName(actor);
+    if (actorError) return refuse(`release refused: ${actorError}`);
+
+    if (!existsSync(worktree) || !statSync(worktree).isDirectory()) {
+        return refuse(`no such directory: ${requested}`);
+    }
+
+    // The by-path shape of the in-pane case: checkRelease exempts the caller's ancestry from
+    // liveness, so without this refusal an agent could remove the tree its own cwd sits in
+    // (CORE-2842). Refuse before the tree is locked, stashed or touched.
+    if (callerInsideWorktree(worktree, opts.procRoot)) {
+        return refuse('this process runs inside the worktree it would release — release this worktree from outside it');
+    }
+
+    const repoRoot = mainRootFor(worktree);
+    if (!repoRoot) return refuse(`cannot resolve the main checkout for ${worktree}`);
+
+    const check = checkRelease({ worktree, repoRoot, procRoot: opts.procRoot });
+    const outcomeBase = {
+        paneId: '',
+        worktree,
+        branch: check.facts.branch ?? undefined,
+        blockers: check.blockers,
+    };
+
+    if (!check.ok) {
+        const summary = check.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
+        if (check.blockers.some(blocker => blocker.kind === 'not-registered')) {
+            const detail = 'not a git worktree — nothing to release';
+            logEvent({ action: 'not-a-worktree', actor, worktree, detail });
+            return { ...outcomeBase, action: 'not-a-worktree', detail };
+        }
+        logEvent({ action: 'refused', actor, worktree, branch: check.facts.branch, head: check.facts.head, detail: summary });
+        return { ...outcomeBase, action: 'refused', detail: summary };
+    }
+
+    const head = check.facts.head ?? headOf(worktree);
+    if (!head) return refuse('cannot read HEAD');
+    if (opts.dryRun) return { ...outcomeBase, action: 'checked', detail: `ready at ${head.slice(0, 12)}` };
+
+    logEvent({
+        action: 'confirmed', actor, worktree, branch: check.facts.branch, head,
+        detail: `confirmed by ${actor} outside tmux (by path)`,
+    });
+
+    const reconfirm = checkRelease({ worktree, repoRoot, expectHead: head, procRoot: opts.procRoot });
+    if (!reconfirm.ok) {
+        const summary = reconfirm.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
+        const detail = `state changed before removal (${summary}); nothing removed`;
+        logEvent({ action: 'refused', actor, worktree, branch: check.facts.branch, head, detail });
+        return { ...outcomeBase, blockers: reconfirm.blockers, action: 'refused', detail };
+    }
+
+    // Same helper as the pane path, so the two releases cannot drift (CORE-2842).
+    const removal = removePreparedTree({
+        worktree,
+        repoRoot,
+        paneId: '',
+        actor,
+        branch: check.facts.branch,
+        head,
+        xtState: reconfirm.facts.xtState,
+        retryHint: `xt worktree release --worktree ${worktree} --confirmed-by <actor>`,
+    });
+    if (!removal.removed) {
+        return { ...outcomeBase, action: 'stopped-not-removed', detail: removal.detail };
+    }
+
+    // A pane still carrying the identity of a tree that is gone would point a later release at
+    // nothing, so clear it now when this process can name the server (CORE-2842).
+    if (opts.panePointers !== false) clearPanePointers(worktree);
+    logEvent({
+        action: 'released', actor, worktree, branch: check.facts.branch, head,
+        detail: 'removed by path; branch kept',
+    });
+    return {
+        ...outcomeBase,
+        action: 'released',
+        detail: `removed ${worktree}; branch ${check.facts.branch ?? '(detached)'} kept; confirmed by ${actor}`,
+    };
+}
+
+export interface RemovePreparedTreeOptions {
+    worktree: string;
+    repoRoot: string;
+    /** The pane the release came from; '' for a release by path. */
+    paneId: string;
+    actor?: string;
+    branch: string | null;
+    head: string;
+    /** Paths the caller's predicate classified as xt's own runtime state. */
+    xtState: string[];
+    /** Prefix for a refusal detail, e.g. `agent stopped, tree kept: ` on the pane path. */
+    prefix?: string;
+    /** What the caller does next when the tree is kept. */
+    retryHint: string;
+    /** Test seams: the removal call and the interrupt handlers. */
+    /** Only the fields the failure path reads: a test can return a bare refusal. */
+    runRemove?(repoRoot: string, worktree: string): { status: number | null; stderr?: string | Buffer | null };
+    handleSignals?: boolean;
+}
+
+export interface RemovePreparedTreeResult {
+    removed: boolean;
+    detail: string;
+    unlinked: number;
+    restored: number;
+    stateBack: number;
+}
+
+function messageOf(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Take a confirmed tree out of the world, or leave it whole.
+ *
+ * Both release paths end here. The order matters: the stash goes aside before the launch
+ * links are cut, so a stash that fails leaves the tree untouched; the tree goes with
+ * `git worktree remove` and never `--force`; and every exit that is not a removal puts the
+ * links and xt's state back, including a throw and an interrupt. A kept tree must keep its
+ * agent's session state and its wiring to the main checkout's skills (CORE-2841, CORE-2842).
+ *
+ * Only one release runs per tree: the lock is taken first, so a concurrent release is
+ * refused rather than allowed to share one stash directory.
+ */
+export function removePreparedTree(opts: RemovePreparedTreeOptions): RemovePreparedTreeResult {
+    const prefix = opts.prefix ?? '';
+    const log = (action: ReleaseLogFields['action'], detail: string): void => {
+        logEvent({
+            action, pane: opts.paneId, actor: opts.actor, worktree: opts.worktree,
+            branch: opts.branch, head: opts.head, detail,
+        });
+    };
+
+    const lock = acquireReleaseLock(opts.repoRoot, opts.worktree);
+    if (!lock.ok) {
+        const detail = `${prefix}${lock.detail} — retry with ${opts.retryHint}`;
+        log('stopped-not-removed', detail);
+        return { removed: false, detail, unlinked: 0, restored: 0, stateBack: 0 };
+    }
+
+    let stash: XtStateStash | undefined;
+    let unlinked: UnlinkedLauncherLink[] = [];
+
+    /** Put back everything this attempt took out of the tree. */
+    const putBack = (): { restored: number; stateBack: number } => {
+        const restored = restoreLauncherLinks(unlinked);
+        const stateBack = stash ? restoreXtState(opts.worktree, stash) : 0;
+        stash = undefined;
+        unlinked = [];
+        return { restored, stateBack };
+    };
+
+    const kept = (reason: string): RemovePreparedTreeResult => {
+        const links = unlinked.length;
+        const moved = stash?.moved.length ?? 0;
+        const { restored, stateBack } = putBack();
+        const linksNote = links > 0 ? `; ${restored}/${links} launch links restored` : '';
+        const stateNote = moved > 0 ? `; ${stateBack}/${moved} xt state file(s) restored` : '';
+        const detail = `${prefix}${reason}${linksNote}${stateNote} — retry with ${opts.retryHint}`;
+        log('stopped-not-removed', detail);
+        return { removed: false, detail, unlinked: links, restored, stateBack };
+    };
+
+    // An interrupt must not strand the stash: put the tree back, release the lock, then let
+    // the signal take its normal course (CORE-2842).
+    const handlers = new Map<NodeJS.Signals, () => void>();
+    let interrupted = false;
+    if (opts.handleSignals !== false) {
+        for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+            const handler = (): void => {
+                if (!interrupted) {
+                    interrupted = true;
+                    putBack();
+                    dropReleaseLock(lock.lock);
+                }
+                // Re-raise with the default disposition for this handler alone: other modules'
+                // SIGINT/SIGTERM cleanup keeps running, and the timer (deliberately not
+                // unref'd) still guarantees exit 128+n when a host swallows the signal
+                // (CORE-2842).
+                process.removeListener(signal, handler);
+                setTimeout(() => process.exit(128 + (signal === 'SIGINT' ? 2 : 15)), 100);
+                process.kill(process.pid, signal);
+            };
+            handlers.set(signal, handler);
+            process.on(signal, handler);
+        }
+    }
+
+    try {
+        try {
+            stash = stashXtState(opts.worktree, opts.repoRoot, opts.xtState);
+        } catch (error) {
+            return kept(`xt state could not be stashed (${messageOf(error)}); nothing was removed`);
+        }
+
+        // Unlink only the launcher's own links, re-verified now, and say so: an operator who
+        // looks after a failed removal must know the tree is no longer wired to the main
+        // checkout's skills.
+        for (const name of launcherLinks(opts.worktree, opts.repoRoot)) {
+            const linkPath = join(opts.worktree, '.specialists', name);
+            try {
+                // Remembered so a failed removal can put the tree back the way it was.
+                const target = readlinkSync(linkPath);
+                unlinkSync(linkPath);
+                unlinked.push({ linkPath, target });
+                log('released', `unlinked ${linkPath}`);
+            } catch (error) {
+                log('failed', `could not unlink ${linkPath}: ${messageOf(error)}`);
+            }
+        }
+
+        // Never forced: if git still sees something, the tree stays and the operator keeps the
+        // work. A throw from the call is treated like a refusal.
+        let remove: { status: number | null; stderr?: string | Buffer | null };
+        try {
+            remove = (opts.runRemove ?? runGitRemove)(opts.repoRoot, opts.worktree);
+        } catch (error) {
+            return kept(`git worktree remove did not run (${messageOf(error).replace(/\n/g, ' ')})`);
+        }
+        if (remove.status !== 0) {
+            const reason = String(remove.stderr ?? '').trim() || 'unknown error';
+            return kept(`git worktree remove refused (${reason.replace(/\n/g, ' ')})`);
+        }
+
+        const links = unlinked.length;
+        if (stash) dropXtStateStash(stash);
+        stash = undefined;
+        unlinked = [];
+        return { removed: true, detail: 'removed; branch kept', unlinked: links, restored: 0, stateBack: 0 };
+    } finally {
+        // A signal that arrived while the synchronous removal blocked is delivered only on the
+        // next event-loop turn. Removing these listeners here would swallow it and let a
+        // half-done release look complete, so they stay one more turn (CORE-2842).
+        for (const [signal, handler] of handlers) {
+            setImmediate(() => process.removeListener(signal, handler));
+        }
+        dropReleaseLock(lock.lock);
+    }
+}
+
+/**
+ * Clear the agent options of any pane that still points at a tree this process removed by
+ * path. Read-only when no server is named, so a path release from a plain shell stays tmux
+ * free (CORE-2842).
+ */
+export interface PanePointerOptions {
+    /** Test seam: run one tmux command instead of spawning it. */
+    run?(args: string[], socketArgs: string[]): { ok: boolean; out: string; err: string };
+}
+
+/**
+ * The server a path release talks to when it clears a stale pane: `$TMUX` when this process is
+ * a tmux client, else the recorded socket. Null means no server is named, so nothing is touched.
+ */
+export function panePointerServer(env: NodeJS.ProcessEnv = process.env): { socketArgs: string[] } | null {
+    if (tmuxClientSocket(env)) return { socketArgs: [] };
+    const recorded = (env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
+    return recorded ? { socketArgs: ['-S', recorded] } : null;
+}
+
+export function clearPanePointers(worktree: string, opts: PanePointerOptions = {}): number {
+    const server = panePointerServer();
+    if (!server) return 0;
+    const socketArgs = server.socketArgs;
+    const run = opts.run ?? tmux;
+    const listed = run(['list-panes', '-a', '-F', `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
+    if (!listed.ok) return 0;
+    let cleared = 0;
+    for (const line of listed.out.split('\n')) {
+        if (line.trim() === '') continue;
+        const { fields, ok } = splitTmuxFields(line);
+        const [paneId, target] = fields;
+        // Only an exact match is cleared: a stale option that names a different tree is that
+        // tree's business, and rewriting it would hand one release another release's pane.
+        if (!ok || !paneId || (target ?? '').trim() !== worktree) continue;
+        for (const option of ['@agent_worktree', '@agent_branch', '@agent_bead']) {
+            run(['set-option', '-p', '-u', '-t', paneId, option], socketArgs);
+        }
+        cleared += 1;
+        logEvent({
+            action: 'released', pane: paneId, worktree,
+            detail: 'unset the pane options that pointed at the removed tree',
+        });
+    }
+    return cleared;
 }
 
 export interface UnlinkedLauncherLink {

@@ -34,6 +34,11 @@ function git(args: string[], cwd: string): string {
     return (r.stdout ?? '').trim();
 }
 
+function ledgerLines(): string[] {
+    const file = releaseLogPath();
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : [];
+}
+
 function makeRepoWithWorktree(): { repoRoot: string; worktree: string } {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-pane-'));
     created.push(repoRoot);
@@ -622,4 +627,141 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
             spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
         }
     }, 120_000);
+
+    it('stops a descendant that outlives the pty hangup before removing the tree (CORE-2841)', async () => {
+        // The reproduction: an MCP launcher starts its own session, so `respawn-pane -k`
+        // hangs up the pty but never reaches it, and it keeps the tree's cwd until it is
+        // stopped. The release must record the agent tree BEFORE the respawn and stop it.
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const socket = `xt-release-test-descendant-${process.pid}`;
+
+        tmuxBin(socket, ['new-session', '-d', '-s', 't', '-c', worktree,
+            `env XTMUX_AGENT_WORKTREE='${worktree}' sh -c 'setsid sleep 300 & exec sleep 300'`]);
+        const paneId = tmuxBin(socket, ['list-panes', '-F', '#{pane_id}']);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_worktree', worktree]);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_branch', 'xt/pane']);
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+        delete process.env.TMUX;
+        process.env.XTRM_SESSION_SOCKET = tmuxBin(socket, ['display-message', '-p', '#{socket_path}']);
+
+        try {
+            // Let the setsid'd child start before the snapshot is taken.
+            spawnSync('sleep', ['0.3']);
+            // The ledger is shared and outlives a run, and pane ids restart at %0: only rows
+            // this call appends may be read.
+            const before = ledgerLines().length;
+            const outcome = await releasePane({ paneId, confirmedBy: 'app:threads', dryRun: false });
+
+            expect(outcome.action).toBe('released');
+            expect(fs.existsSync(worktree)).toBe(false);
+            expect(git(['worktree', 'list', '--porcelain'], repoRoot)).not.toContain(worktree);
+
+            const stopped = ledgerLines().slice(before).map(row => row.split('\t')).find(fields => fields[0].endsWith(' stopped-agent'));
+            expect(stopped).toBeDefined();
+            expect(stopped?.[6]).toContain('agent tree');
+        } finally {
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
+            spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+        }
+    }, 120_000);
+
+    it('refuses an untracked path before the respawn, so the agent is never stopped (CORE-2842)', async () => {
+        // The discriminating case: before CORE-2841 the predicate did not know about untracked
+        // work, so a release would respawn the pane, stop the agent, and only then fail in
+        // `git worktree remove`. Every check that can refuse now runs first, so the pane keeps
+        // its agent and the tree keeps its file.
+        const { worktree } = makeRepoWithWorktree();
+        const socket = `xt-release-test-untracked-${process.pid}`;
+
+        tmuxBin(socket, ['new-session', '-d', '-s', 't', '-c', worktree, `env XTMUX_AGENT_WORKTREE='${worktree}' sleep 300`]);
+        const paneId = tmuxBin(socket, ['list-panes', '-F', '#{pane_id}']);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_worktree', worktree]);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_branch', 'xt/pane']);
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+        delete process.env.TMUX;
+        process.env.XTRM_SESSION_SOCKET = tmuxBin(socket, ['display-message', '-p', '#{socket_path}']);
+
+        // Untracked and not ignored: exactly what `git worktree remove` refuses.
+        fs.writeFileSync(path.join(worktree, 'notes.txt'), 'kept work\n', 'utf8');
+        const panePidBefore = tmuxBin(socket, ['display-message', '-p', '-t', paneId, '#{pane_pid}']);
+
+        try {
+            const before = ledgerLines().length;
+            const outcome = await releasePane({ paneId, confirmedBy: 'app:threads', dryRun: false });
+
+            expect(outcome.action).toBe('refused');
+            expect(outcome.blockers.map(blocker => blocker.kind)).toContain('untracked');
+            // The blocker, not the summary line, names the paths.
+            const untrackedBlocker = outcome.blockers.find(blocker => blocker.kind === 'untracked');
+            expect((untrackedBlocker?.paths ?? []).join(' ')).toContain('notes.txt');
+            expect(fs.existsSync(worktree)).toBe(true);
+            expect(fs.readFileSync(path.join(worktree, 'notes.txt'), 'utf8')).toBe('kept work\n');
+            // No respawn and no stop: the pane still has the agent it started with.
+            expect(tmuxBin(socket, ['display-message', '-p', '-t', paneId, '#{pane_pid}'])).toBe(panePidBefore);
+            expect(tmuxBin(socket, ['display-message', '-p', '-t', paneId, '#{pane_current_command}'])).toBe('sleep');
+            expect(ledgerLines().slice(before).map(row => row.split('\t')).some(fields => fields[0].endsWith(' stopped-agent'))).toBe(false);
+        } finally {
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
+            spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+        }
+    }, 120_000);
+
+    it('refuses on a foreign holder before the respawn, and never signals the foreign process', async () => {
+        // A process that is not a descendant of the agent keeps the tree busy. It is visible
+        // before the respawn, so the release must refuse there, and the stop that runs after a
+        // respawn must never reach a process outside the recorded tree (CORE-2841, CORE-2842).
+        const { worktree } = makeRepoWithWorktree();
+        const socket = `xt-release-test-foreign-${process.pid}`;
+
+        tmuxBin(socket, ['new-session', '-d', '-s', 't', '-c', worktree, `env XTMUX_AGENT_WORKTREE='${worktree}' sleep 300`]);
+        const paneId = tmuxBin(socket, ['list-panes', '-F', '#{pane_id}']);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_worktree', worktree]);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_branch', 'xt/pane']);
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+        delete process.env.TMUX;
+        process.env.XTRM_SESSION_SOCKET = tmuxBin(socket, ['display-message', '-p', '#{socket_path}']);
+
+        // A holder outside the pane's tree: a child of the test runner with the tree as cwd.
+        const foreign = spawn('sleep', ['300'], { cwd: worktree, detached: true, stdio: 'ignore' });
+        foreign.unref();
+
+        try {
+            const before = ledgerLines().length;
+            const outcome = await releasePane({ paneId, confirmedBy: 'app:threads', dryRun: false });
+
+            expect(outcome.action).toBe('refused');
+            expect(outcome.blockers.map(blocker => blocker.kind)).toContain('held-by-process');
+            expect(fs.existsSync(worktree)).toBe(true);
+            // The pane was not respawned: its agent is still the foreground command.
+            expect(tmuxBin(socket, ['display-message', '-p', '-t', paneId, '#{pane_current_command}'])).toBe('sleep');
+            // And the foreign holder is still alive: a release that killed everything with a cwd
+            // inside the tree would fail here.
+            expect(foreign.pid).toBeDefined();
+            expect(() => process.kill(foreign.pid as number, 0)).not.toThrow();
+            // Only rows this call appended count: the ledger is shared across runs and pane ids
+            // restart at %0, so an earlier run's row looks like this one's.
+            expect(ledgerLines().slice(before).map(row => row.split('\t')).some(fields => fields[0].endsWith(' stopped-agent'))).toBe(false);
+        } finally {
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
+            spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+            try {
+                foreign.kill('SIGKILL');
+            } catch {
+                // already gone
+            }
+        }
+    }, 120_000);
 });
+

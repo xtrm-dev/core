@@ -4951,8 +4951,8 @@ var require_copy_sync = __commonJS({
       return getStats(destStat, src, dest, opts);
     }
     function getStats(destStat, src, dest, opts) {
-      const statSync12 = opts.dereference ? fs69.statSync : fs69.lstatSync;
-      const srcStat = statSync12(src);
+      const statSync14 = opts.dereference ? fs69.statSync : fs69.lstatSync;
+      const srcStat = statSync14(src);
       if (srcStat.isDirectory()) return onDir(srcStat, destStat, src, dest, opts);
       else if (srcStat.isFile() || srcStat.isCharacterDevice() || srcStat.isBlockDevice()) return onFile(srcStat, destStat, src, dest, opts);
       else if (srcStat.isSymbolicLink()) return onLink(destStat, src, dest, opts);
@@ -80188,6 +80188,7 @@ var import_node_path49 = require("path");
 
 // src/core/worktree-release.ts
 var import_node_child_process25 = require("child_process");
+var import_node_crypto18 = require("crypto");
 var import_node_fs24 = require("fs");
 var import_node_os26 = require("os");
 var import_node_path48 = require("path");
@@ -80324,6 +80325,15 @@ function classifyIgnored(path101, ctx) {
   if (isScaffoldPath(path101, ctx)) return "exempt";
   return "work";
 }
+function isXtRuntimeState(path101) {
+  if (RUNTIME_STATE_FILES.has(path101)) return true;
+  if (RUNTIME_STATE_NAMES.has(path101)) return true;
+  return RUNTIME_STATE_PREFIXES.some((prefix) => path101.startsWith(prefix));
+}
+function isLauncherLinkPath(path101, ctx) {
+  const match = /^\.specialists\/([^/]+)$/.exec(path101);
+  return match !== null && ctx.exemptLinks.has(match[1] ?? "");
+}
 function readPpidMap(procRoot = "/proc") {
   const ppids = /* @__PURE__ */ new Map();
   const entries = (0, import_node_fs24.readdirSync)(procRoot);
@@ -80362,6 +80372,171 @@ function selfAncestry(ppids, pid = process.pid) {
     current = ppids.get(current);
   }
   return chain2;
+}
+function startTimeOf(pid, procRoot) {
+  try {
+    const stat3 = (0, import_node_fs24.readFileSync)((0, import_node_path48.join)(procRoot, String(pid), "stat"), "utf8");
+    const close = stat3.lastIndexOf(")");
+    if (close === -1) return void 0;
+    const rest = stat3.slice(close + 2).trim().split(/\s+/);
+    const start = Number(rest[19]);
+    return Number.isFinite(start) ? start : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function readStartTimes(procRoot) {
+  const starts = /* @__PURE__ */ new Map();
+  for (const entry of (0, import_node_fs24.readdirSync)(procRoot)) {
+    if (!/^\d+$/.test(entry)) continue;
+    const start = startTimeOf(Number(entry), procRoot);
+    if (start !== void 0) starts.set(Number(entry), start);
+  }
+  return starts;
+}
+function snapshotAgentTree(rootPid, procRoot = "/proc") {
+  if (!Number.isFinite(rootPid) || rootPid <= 0) return /* @__PURE__ */ new Map();
+  const ppids = readPpidMap(procRoot);
+  const tree = processTree(rootPid, ppids);
+  const starts = readStartTimes(procRoot);
+  const snapshot = /* @__PURE__ */ new Map();
+  for (const pid of tree) {
+    if (pid === process.pid) continue;
+    const start = starts.get(pid);
+    if (start !== void 0) snapshot.set(pid, start);
+  }
+  return snapshot;
+}
+function callerIsInsidePane(panePid, ppids, pid = process.pid) {
+  if (!Number.isFinite(panePid) || panePid <= 1) return false;
+  return selfAncestry(ppids, pid).has(panePid);
+}
+function callerInsideWorktree(worktree, procRoot = "/proc", cwd = process.cwd(), pid = process.pid) {
+  const target = canonicalPath(worktree);
+  const inside = (candidate) => {
+    const rel = (0, import_node_path48.relative)(target, canonicalPath(candidate));
+    return rel === "" || !rel.startsWith("..") && !(0, import_node_path48.isAbsolute)(rel);
+  };
+  if (inside(cwd)) return true;
+  try {
+    const cwds = readProcessCwds(procRoot, { strict: true });
+    const own2 = selfAncestry(readPpidMap(procRoot), pid);
+    for (const [candidate, pids] of cwds) {
+      if (pids.some((holderPid) => own2.has(holderPid)) && inside(candidate)) return true;
+    }
+  } catch {
+  }
+  return false;
+}
+function stopAgentTree(snapshot, opts = {}) {
+  const procRoot = opts.procRoot ?? "/proc";
+  const sleep4 = opts.sleep ?? ((ms) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  });
+  const signal = opts.signal ?? ((pid, sig) => {
+    try {
+      process.kill(pid, sig);
+    } catch {
+    }
+  });
+  const live = () => [...snapshot].filter(([pid, start]) => pid > 1 && startTimeOf(pid, procRoot) === start).map(([pid]) => pid);
+  const waitUntil = (gone, budget) => {
+    const deadline = Date.now() + budget;
+    while (live().some((pid) => !gone.has(pid)) && Date.now() < deadline) sleep4(Math.min(200, Math.max(1, deadline - Date.now())));
+  };
+  const initially = live();
+  if (initially.length === 0) return { terminated: [], killed: [], survived: [] };
+  for (const pid of initially) signal(pid, "SIGTERM");
+  waitUntil(/* @__PURE__ */ new Set(), opts.termWaitMs ?? 1e4);
+  const afterTerm = live();
+  const terminated = initially.filter((pid) => !afterTerm.includes(pid));
+  for (const pid of afterTerm) signal(pid, "SIGKILL");
+  waitUntil(/* @__PURE__ */ new Set(), opts.killWaitMs ?? 5e3);
+  const survived = live();
+  const killed = afterTerm.filter((pid) => !survived.includes(pid));
+  return { terminated, killed, survived };
+}
+function stashXtState(worktree, repoRoot, paths) {
+  const unique = `${process.pid}-${Date.now().toString(36)}-${(0, import_node_crypto18.randomBytes)(3).toString("hex")}`;
+  const dir = (0, import_node_path48.join)(repoRoot, ".xtrm", "state", "release-stash", `${(0, import_node_path48.basename)(worktree)}-${unique}`);
+  const stash = { dir, moved: [] };
+  if (paths.length === 0) return stash;
+  (0, import_node_fs24.mkdirSync)(dir, { recursive: true });
+  for (const path101 of paths) {
+    const from = (0, import_node_path48.join)(worktree, path101);
+    const to = (0, import_node_path48.join)(dir, path101.split(/[\\/]/).join("__"));
+    try {
+      if (!(0, import_node_fs24.existsSync)(from)) continue;
+      (0, import_node_fs24.renameSync)(from, to);
+      stash.moved.push({ path: path101, stashPath: to });
+    } catch {
+    }
+  }
+  return stash;
+}
+function restoreXtState(worktree, stash) {
+  let restored = 0;
+  for (const { path: path101, stashPath } of stash.moved) {
+    try {
+      (0, import_node_fs24.renameSync)(stashPath, (0, import_node_path48.join)(worktree, path101));
+      restored += 1;
+    } catch {
+    }
+  }
+  dropXtStateStash(stash);
+  return restored;
+}
+function dropXtStateStash(stash) {
+  try {
+    (0, import_node_fs24.rmSync)(stash.dir, { recursive: true, force: true });
+  } catch {
+  }
+}
+var RELEASE_LOCK_STALE_MS = 10 * 6e4;
+function acquireReleaseLock(repoRoot, worktree) {
+  const dir = (0, import_node_path48.join)(repoRoot, ".xtrm", "state", "release-locks");
+  const lockPath = (0, import_node_path48.join)(dir, `${(0, import_node_path48.basename)(worktree)}.lock`);
+  const inProgress = `another release is in progress for ${worktree} (lock ${lockPath})`;
+  try {
+    (0, import_node_fs24.mkdirSync)(dir, { recursive: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let fd;
+      try {
+        fd = (0, import_node_fs24.openSync)(lockPath, "wx");
+      } catch (error62) {
+        if (error62.code !== "EEXIST") throw error62;
+      }
+      if (fd !== void 0) return { ok: true, lock: { lockPath } };
+      const age = lockAge(lockPath);
+      if (age === void 0 || age > RELEASE_LOCK_STALE_MS) {
+        try {
+          (0, import_node_fs24.rmSync)(lockPath, { force: true });
+        } catch {
+        }
+        continue;
+      }
+      return { ok: false, detail: inProgress };
+    }
+    return { ok: false, detail: inProgress };
+  } catch (error62) {
+    return { ok: false, detail: `cannot take the release lock ${lockPath} (${error62 instanceof Error ? error62.message : String(error62)})` };
+  }
+}
+function lockAge(lockPath) {
+  try {
+    return Date.now() - (0, import_node_fs24.statSync)(lockPath).mtimeMs;
+  } catch {
+    return void 0;
+  }
+}
+function dropReleaseLock(lock) {
+  try {
+    (0, import_node_fs24.rmSync)(lock.lockPath, { force: true });
+  } catch {
+  }
+}
+function releaseExitCode(action2) {
+  return action2 === "released" || action2 === "checked" ? 0 : 1;
 }
 function parseWorktreeList(stdout) {
   const entries = [];
@@ -80433,6 +80608,8 @@ function checkRelease(opts) {
     head: null,
     dirty: [],
     ignoredWork: [],
+    untrackedWork: [],
+    xtState: [],
     skipWorktree: [],
     exemptLinks: [],
     livePids: [],
@@ -80514,6 +80691,24 @@ function checkRelease(opts) {
   }
   facts.dirty = [...new Set(facts.dirty)];
   facts.ignoredWork = [...new Set(facts.ignoredWork)];
+  const untracked = (0, import_node_child_process25.spawnSync)("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+    cwd: worktree,
+    encoding: "utf8",
+    stdio: "pipe",
+    timeout: 6e4,
+    maxBuffer: 32 * 1024 * 1024
+  });
+  if (untracked.status !== 0) {
+    blockers.push({ kind: "unreadable", detail: `git ls-files --others failed: ${(untracked.stderr ?? "").trim() || "unknown error"}`, paths: [] });
+  } else {
+    for (const path101 of (untracked.stdout ?? "").split("\0")) {
+      if (path101.length === 0) continue;
+      if (isXtRuntimeState(path101) || isLauncherLinkPath(path101, ctx)) facts.xtState.push(path101);
+      else facts.untrackedWork.push(path101);
+    }
+  }
+  facts.xtState = [...new Set(facts.xtState)];
+  facts.untrackedWork = [...new Set(facts.untrackedWork)];
   if (facts.dirty.length > 0) {
     blockers.push({
       kind: "dirty",
@@ -80526,6 +80721,13 @@ function checkRelease(opts) {
       kind: "ignored-work",
       detail: `${facts.ignoredWork.length} ignored path(s) hold data, not regenerable artifacts`,
       paths: facts.ignoredWork.slice(0, MAX_NAMED_PATHS)
+    });
+  }
+  if (facts.untrackedWork.length > 0) {
+    blockers.push({
+      kind: "untracked",
+      detail: `${facts.untrackedWork.length} untracked path(s) have no ignore rule \u2014 git worktree remove would refuse`,
+      paths: facts.untrackedWork.slice(0, MAX_NAMED_PATHS)
     });
   }
   const tracked = git5(["ls-files", "-v"], worktree, 6e4);
@@ -80872,6 +81074,13 @@ function confirmWith(spawn4, { client, prompt }) {
   return (result.stdout ?? "").includes(CONFIRM_MARKER) ? "confirmed" : "declined";
 }
 var confirmRelease = (input2) => confirmWith(import_node_child_process26.spawnSync, input2);
+function runGitRemove(repoRoot, worktree) {
+  return (0, import_node_child_process26.spawnSync)("git", ["worktree", "remove", worktree], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    stdio: "pipe"
+  });
+}
 async function releasePane(opts) {
   const actor = opts.confirmedBy?.trim() || void 0;
   let socketArgs = [];
@@ -80913,6 +81122,12 @@ async function releasePane(opts) {
   const repoRoot = mainRootFor(pane.worktree);
   if (!repoRoot) {
     return refuse(`cannot resolve the main checkout for ${pane.worktree}`, pane.worktree);
+  }
+  if (callerIsInsidePane(pane.panePid, readPpidMap(opts.procRoot ?? "/proc"))) {
+    return refuse(
+      "this process runs inside the pane it would release \u2014 release this pane from outside it (prefix+X, the threads app, or another pane)",
+      pane.worktree
+    );
   }
   const exemptPids = () => {
     const pids = /* @__PURE__ */ new Set();
@@ -81081,6 +81296,7 @@ async function releasePane(opts) {
     });
     return { ...base, blockers: reconfirm.blockers, action: "refused", detail };
   }
+  const agentTree = snapshotAgentTree(pane.panePid, opts.procRoot ?? "/proc");
   const respawn = tmux(["respawn-pane", "-k", "-t", opts.paneId, "-c", repoRoot], socketArgs);
   if (!respawn.ok) {
     const detail = `respawn-pane failed: ${respawn.err || "unknown error"}; nothing removed`;
@@ -81088,18 +81304,35 @@ async function releasePane(opts) {
     logEvent({ action: "failed", pane: opts.paneId, actor, worktree: pane.worktree, head, detail });
     return { ...base, action: "refused", detail };
   }
-  const deadline = Date.now() + 5e3;
-  let verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, procRoot: opts.procRoot });
-  while (!verify.ok && Date.now() < deadline && verify.blockers.every((blocker) => blocker.kind === "held-by-process")) {
+  const stopped = stopAgentTree(agentTree, {
+    procRoot: opts.procRoot,
+    termWaitMs: opts.stopWaitMs,
+    killWaitMs: opts.killWaitMs,
+    sleep: opts.sleep,
+    signal: opts.signal
+  });
+  if (stopped.terminated.length > 0 || stopped.killed.length > 0 || stopped.survived.length > 0) {
+    logEvent({
+      action: "stopped-agent",
+      pane: opts.paneId,
+      actor,
+      worktree: pane.worktree,
+      head,
+      detail: `agent tree: ${stopped.terminated.length} terminated, ${stopped.killed.length} killed, ${stopped.survived.length} survived`
+    });
+  }
+  const verifyDeadline = Date.now() + 2e3;
+  let verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, allowedPids: exemptPids(), procRoot: opts.procRoot });
+  while (!verify.ok && Date.now() < verifyDeadline && verify.blockers.every((blocker) => blocker.kind === "held-by-process")) {
     sleep(250);
-    verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, procRoot: opts.procRoot });
+    verify = checkRelease({ worktree: pane.worktree, repoRoot, expectHead: head, allowedPids: exemptPids(), procRoot: opts.procRoot });
   }
   if (!verify.ok) {
     const summary2 = verify.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
-    const detail = `re-check after respawn failed: ${summary2}; nothing removed`;
-    notify(`release failed: ${detail}`, opts.paneId, socketArgs);
+    const detail = `agent stopped, tree kept: re-check after the stop failed (${summary2}) \u2014 retry with xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`;
+    notify(`release stopped, tree kept: ${summary2}`, opts.paneId, socketArgs);
     logEvent({
-      action: "failed",
+      action: "stopped-not-removed",
       pane: opts.paneId,
       actor,
       worktree: pane.worktree,
@@ -81107,49 +81340,23 @@ async function releasePane(opts) {
       head,
       detail
     });
-    return { ...base, blockers: verify.blockers, action: "refused", detail };
+    return { ...base, blockers: verify.blockers, action: "stopped-not-removed", detail };
   }
-  const links = launcherLinks(pane.worktree, repoRoot);
-  const unlinked = [];
-  for (const name of links) {
-    const linkPath = (0, import_node_path49.join)(pane.worktree, ".specialists", name);
-    try {
-      const target = (0, import_node_fs25.readlinkSync)(linkPath);
-      (0, import_node_fs25.unlinkSync)(linkPath);
-      unlinked.push({ linkPath, target });
-      logEvent({ action: "released", pane: opts.paneId, actor, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
-    } catch (error62) {
-      logEvent({
-        action: "failed",
-        pane: opts.paneId,
-        actor,
-        worktree: pane.worktree,
-        head,
-        detail: `could not unlink ${linkPath}: ${error62 instanceof Error ? error62.message : String(error62)}`
-      });
-    }
-  }
-  const remove = (0, import_node_child_process26.spawnSync)("git", ["worktree", "remove", pane.worktree], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    stdio: "pipe"
+  const removal = removePreparedTree({
+    worktree: pane.worktree,
+    repoRoot,
+    paneId: opts.paneId,
+    actor,
+    branch: check2.facts.branch,
+    head,
+    xtState: verify.facts.xtState,
+    prefix: "agent stopped, tree kept: ",
+    retryHint: `xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`
   });
-  if (remove.status !== 0) {
-    const reason = (remove.stderr ?? "").trim() || "unknown error";
-    const detail = `git worktree remove refused: ${reason}`;
-    const restored = restoreLauncherLinks(unlinked);
-    const linksNote = unlinked.length > 0 ? `; ${restored}/${unlinked.length} launch links restored` : "";
-    notify(`release failed: ${reason.split("\n")[0]} \u2014 nothing was forced${linksNote}`, opts.paneId, socketArgs);
-    logEvent({
-      action: "failed",
-      pane: opts.paneId,
-      actor,
-      worktree: pane.worktree,
-      branch: check2.facts.branch,
-      head,
-      detail: `${reason}; exact command: git -C ${repoRoot} worktree remove ${pane.worktree}${linksNote}`
-    });
-    return { ...base, action: "refused", detail };
+  if (!removal.removed) {
+    const reason = removal.detail.replace(/^agent stopped, tree kept: /, "").split(" \u2014 retry")[0];
+    notify(`release stopped, tree kept: ${reason}`, opts.paneId, socketArgs);
+    return { ...base, action: "stopped-not-removed", detail: removal.detail };
   }
   for (const option of ["@agent_worktree", "@agent_branch", "@agent_bead"]) {
     tmux(["set-option", "-p", "-u", "-t", opts.paneId, option], socketArgs);
@@ -81166,6 +81373,220 @@ async function releasePane(opts) {
   });
   const audit = actor ? `; confirmed by ${actor}` : "";
   return { ...base, action: "released", detail: `removed ${pane.worktree}; branch ${check2.facts.branch ?? "(detached)"} kept${audit}` };
+}
+async function releaseWorktree(opts) {
+  const actor = opts.confirmedBy.trim();
+  const requested = (0, import_node_path49.resolve)(opts.worktree);
+  let worktree = requested;
+  try {
+    worktree = (0, import_node_fs25.realpathSync)(requested);
+  } catch {
+  }
+  const refuse = (detail, blockers = [], branch) => {
+    logEvent({ action: "refused", actor, worktree, branch, detail });
+    return { action: "refused", paneId: "", worktree, ...branch ? { branch } : {}, blockers, detail };
+  };
+  const actorError = validateActorName(actor);
+  if (actorError) return refuse(`release refused: ${actorError}`);
+  if (!(0, import_node_fs25.existsSync)(worktree) || !(0, import_node_fs25.statSync)(worktree).isDirectory()) {
+    return refuse(`no such directory: ${requested}`);
+  }
+  if (callerInsideWorktree(worktree, opts.procRoot)) {
+    return refuse("this process runs inside the worktree it would release \u2014 release this worktree from outside it");
+  }
+  const repoRoot = mainRootFor(worktree);
+  if (!repoRoot) return refuse(`cannot resolve the main checkout for ${worktree}`);
+  const check2 = checkRelease({ worktree, repoRoot, procRoot: opts.procRoot });
+  const outcomeBase = {
+    paneId: "",
+    worktree,
+    branch: check2.facts.branch ?? void 0,
+    blockers: check2.blockers
+  };
+  if (!check2.ok) {
+    const summary2 = check2.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
+    if (check2.blockers.some((blocker) => blocker.kind === "not-registered")) {
+      const detail = "not a git worktree \u2014 nothing to release";
+      logEvent({ action: "not-a-worktree", actor, worktree, detail });
+      return { ...outcomeBase, action: "not-a-worktree", detail };
+    }
+    logEvent({ action: "refused", actor, worktree, branch: check2.facts.branch, head: check2.facts.head, detail: summary2 });
+    return { ...outcomeBase, action: "refused", detail: summary2 };
+  }
+  const head = check2.facts.head ?? headOf(worktree);
+  if (!head) return refuse("cannot read HEAD");
+  if (opts.dryRun) return { ...outcomeBase, action: "checked", detail: `ready at ${head.slice(0, 12)}` };
+  logEvent({
+    action: "confirmed",
+    actor,
+    worktree,
+    branch: check2.facts.branch,
+    head,
+    detail: `confirmed by ${actor} outside tmux (by path)`
+  });
+  const reconfirm = checkRelease({ worktree, repoRoot, expectHead: head, procRoot: opts.procRoot });
+  if (!reconfirm.ok) {
+    const summary2 = reconfirm.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
+    const detail = `state changed before removal (${summary2}); nothing removed`;
+    logEvent({ action: "refused", actor, worktree, branch: check2.facts.branch, head, detail });
+    return { ...outcomeBase, blockers: reconfirm.blockers, action: "refused", detail };
+  }
+  const removal = removePreparedTree({
+    worktree,
+    repoRoot,
+    paneId: "",
+    actor,
+    branch: check2.facts.branch,
+    head,
+    xtState: reconfirm.facts.xtState,
+    retryHint: `xt worktree release --worktree ${worktree} --confirmed-by <actor>`
+  });
+  if (!removal.removed) {
+    return { ...outcomeBase, action: "stopped-not-removed", detail: removal.detail };
+  }
+  if (opts.panePointers !== false) clearPanePointers(worktree);
+  logEvent({
+    action: "released",
+    actor,
+    worktree,
+    branch: check2.facts.branch,
+    head,
+    detail: "removed by path; branch kept"
+  });
+  return {
+    ...outcomeBase,
+    action: "released",
+    detail: `removed ${worktree}; branch ${check2.facts.branch ?? "(detached)"} kept; confirmed by ${actor}`
+  };
+}
+function messageOf(error62) {
+  return error62 instanceof Error ? error62.message : String(error62);
+}
+function removePreparedTree(opts) {
+  const prefix = opts.prefix ?? "";
+  const log = (action2, detail) => {
+    logEvent({
+      action: action2,
+      pane: opts.paneId,
+      actor: opts.actor,
+      worktree: opts.worktree,
+      branch: opts.branch,
+      head: opts.head,
+      detail
+    });
+  };
+  const lock = acquireReleaseLock(opts.repoRoot, opts.worktree);
+  if (!lock.ok) {
+    const detail = `${prefix}${lock.detail} \u2014 retry with ${opts.retryHint}`;
+    log("stopped-not-removed", detail);
+    return { removed: false, detail, unlinked: 0, restored: 0, stateBack: 0 };
+  }
+  let stash;
+  let unlinked = [];
+  const putBack = () => {
+    const restored = restoreLauncherLinks(unlinked);
+    const stateBack = stash ? restoreXtState(opts.worktree, stash) : 0;
+    stash = void 0;
+    unlinked = [];
+    return { restored, stateBack };
+  };
+  const kept = (reason) => {
+    const links = unlinked.length;
+    const moved = stash?.moved.length ?? 0;
+    const { restored, stateBack } = putBack();
+    const linksNote = links > 0 ? `; ${restored}/${links} launch links restored` : "";
+    const stateNote = moved > 0 ? `; ${stateBack}/${moved} xt state file(s) restored` : "";
+    const detail = `${prefix}${reason}${linksNote}${stateNote} \u2014 retry with ${opts.retryHint}`;
+    log("stopped-not-removed", detail);
+    return { removed: false, detail, unlinked: links, restored, stateBack };
+  };
+  const handlers = /* @__PURE__ */ new Map();
+  let interrupted = false;
+  if (opts.handleSignals !== false) {
+    for (const signal of ["SIGINT", "SIGTERM"]) {
+      const handler = () => {
+        if (!interrupted) {
+          interrupted = true;
+          putBack();
+          dropReleaseLock(lock.lock);
+        }
+        process.removeListener(signal, handler);
+        setTimeout(() => process.exit(128 + (signal === "SIGINT" ? 2 : 15)), 100);
+        process.kill(process.pid, signal);
+      };
+      handlers.set(signal, handler);
+      process.on(signal, handler);
+    }
+  }
+  try {
+    try {
+      stash = stashXtState(opts.worktree, opts.repoRoot, opts.xtState);
+    } catch (error62) {
+      return kept(`xt state could not be stashed (${messageOf(error62)}); nothing was removed`);
+    }
+    for (const name of launcherLinks(opts.worktree, opts.repoRoot)) {
+      const linkPath = (0, import_node_path49.join)(opts.worktree, ".specialists", name);
+      try {
+        const target = (0, import_node_fs25.readlinkSync)(linkPath);
+        (0, import_node_fs25.unlinkSync)(linkPath);
+        unlinked.push({ linkPath, target });
+        log("released", `unlinked ${linkPath}`);
+      } catch (error62) {
+        log("failed", `could not unlink ${linkPath}: ${messageOf(error62)}`);
+      }
+    }
+    let remove;
+    try {
+      remove = (opts.runRemove ?? runGitRemove)(opts.repoRoot, opts.worktree);
+    } catch (error62) {
+      return kept(`git worktree remove did not run (${messageOf(error62).replace(/\n/g, " ")})`);
+    }
+    if (remove.status !== 0) {
+      const reason = String(remove.stderr ?? "").trim() || "unknown error";
+      return kept(`git worktree remove refused (${reason.replace(/\n/g, " ")})`);
+    }
+    const links = unlinked.length;
+    if (stash) dropXtStateStash(stash);
+    stash = void 0;
+    unlinked = [];
+    return { removed: true, detail: "removed; branch kept", unlinked: links, restored: 0, stateBack: 0 };
+  } finally {
+    for (const [signal, handler] of handlers) {
+      setImmediate(() => process.removeListener(signal, handler));
+    }
+    dropReleaseLock(lock.lock);
+  }
+}
+function panePointerServer(env3 = process.env) {
+  if (tmuxClientSocket(env3)) return { socketArgs: [] };
+  const recorded = (env3[XTRM_SESSION_SOCKET_VAR] ?? "").trim();
+  return recorded ? { socketArgs: ["-S", recorded] } : null;
+}
+function clearPanePointers(worktree, opts = {}) {
+  const server = panePointerServer();
+  if (!server) return 0;
+  const socketArgs = server.socketArgs;
+  const run5 = opts.run ?? tmux;
+  const listed = run5(["list-panes", "-a", "-F", `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
+  if (!listed.ok) return 0;
+  let cleared = 0;
+  for (const line of listed.out.split("\n")) {
+    if (line.trim() === "") continue;
+    const { fields, ok: ok2 } = splitTmuxFields(line);
+    const [paneId, target] = fields;
+    if (!ok2 || !paneId || (target ?? "").trim() !== worktree) continue;
+    for (const option of ["@agent_worktree", "@agent_branch", "@agent_bead"]) {
+      run5(["set-option", "-p", "-u", "-t", paneId, option], socketArgs);
+    }
+    cleared += 1;
+    logEvent({
+      action: "released",
+      pane: paneId,
+      worktree,
+      detail: "unset the pane options that pointed at the removed tree"
+    });
+  }
+  return cleared;
 }
 function restoreLauncherLinks(unlinked) {
   let restored = 0;
@@ -82685,10 +83106,38 @@ function createWorktreeCommand() {
     }
     console.log("");
   });
-  cmd.command("release").description("Release the worktree of an agent pane: remove it when git state allows, otherwise nudge the agent").option("--pane <id>", "tmux pane id (the binding passes #{pane_id})").option("--client <name>", "tmux client that must answer the confirmation (the binding passes #{client_name})").option("--confirmed-by <actor>", "a UI already confirmed the release; skip the tmux prompt and record this actor in the ledger").option("--dry-run", "Check the worktree and print the verdict without removing anything", false).action(async (opts) => {
-    if (!opts.pane) {
-      console.error(kleur_default.red("\n  \u2717 --pane is required (the tmux binding passes #{pane_id})\n"));
+  cmd.command("release").description("Release an agent worktree: remove it when git state allows, otherwise nudge the agent (by pane, or by path)").option("--pane <id>", "tmux pane id (the binding passes #{pane_id})").option("--worktree <path>", "release this worktree by path with no pane \u2014 the retry path for a tree a failed release kept (requires --confirmed-by)").option("--client <name>", "tmux client that must answer the confirmation (the binding passes #{client_name})").option("--confirmed-by <actor>", "a UI already confirmed the release; skip the tmux prompt and record this actor in the ledger").option("--dry-run", "Check the worktree and print the verdict without removing anything", false).action(async (opts) => {
+    if (opts.pane && opts.worktree) {
+      console.error(kleur_default.red("\n  \u2717 pass --pane or --worktree, not both\n"));
       process.exit(1);
+    }
+    if (!opts.pane && !opts.worktree) {
+      console.error(kleur_default.red("\n  \u2717 --pane is required (the tmux binding passes #{pane_id}), or --worktree to retry a kept tree\n"));
+      process.exit(1);
+    }
+    if (opts.worktree) {
+      if (!opts.confirmedBy) {
+        console.error(kleur_default.red("\n  \u2717 --worktree requires --confirmed-by <actor>: there is no pane to prompt\n"));
+        process.exit(1);
+      }
+      if (opts.client) {
+        console.error(kleur_default.red("\n  \u2717 --client names a tmux client, which --worktree does not use\n"));
+        process.exit(1);
+      }
+      const outcome2 = await releaseWorktree({
+        worktree: opts.worktree,
+        confirmedBy: opts.confirmedBy,
+        dryRun: opts.dryRun
+      });
+      console.log(JSON.stringify({
+        action: outcome2.action,
+        detail: outcome2.detail,
+        worktree: outcome2.worktree ?? null,
+        branch: outcome2.branch ?? null,
+        blockers: outcome2.blockers
+      }, null, 2));
+      process.exitCode = releaseExitCode(outcome2.action);
+      return;
     }
     const outcome = await releasePane({
       paneId: opts.pane,
@@ -82705,7 +83154,7 @@ function createWorktreeCommand() {
         blockers: outcome.blockers
       }, null, 2));
     }
-    if (outcome.action === "refused") process.exitCode = 1;
+    process.exitCode = releaseExitCode(outcome.action);
   });
   cmd.command("install-keybinding").description("Install the tmux prefix+X binding that releases the agent pane worktree").option("--dry-run", "Print the snippet without writing anything", false).option("-y, --yes", "Skip confirmation", false).action(async (opts) => {
     let result;
@@ -83894,7 +84343,7 @@ var import_node_path55 = __toESM(require("path"), 1);
 var import_node_child_process31 = require("child_process");
 
 // src/core/agent-run-id.ts
-var import_node_crypto18 = require("crypto");
+var import_node_crypto19 = require("crypto");
 var import_node_fs28 = require("fs");
 function clockTicks(pid, read) {
   try {
@@ -83918,7 +84367,7 @@ function resolveAgentRunId(deps = {}) {
   const sid = deps.sid ?? 0;
   const pid = deps.pid ?? process.pid;
   const start = deps.startTime !== void 0 ? deps.startTime ?? "" : clockTicks(pid, read);
-  return (0, import_node_crypto18.createHash)("sha1").update(`${boot}:${sid}:${start}`).digest("hex").slice(0, 6);
+  return (0, import_node_crypto19.createHash)("sha1").update(`${boot}:${sid}:${start}`).digest("hex").slice(0, 6);
 }
 
 // src/core/merge-guard.ts
@@ -91399,7 +91848,7 @@ function createSpecCommand() {
 init_kleur();
 var import_fs_extra64 = __toESM(require_lib(), 1);
 var import_node_path80 = __toESM(require("path"), 1);
-var import_node_crypto19 = __toESM(require("crypto"), 1);
+var import_node_crypto20 = __toESM(require("crypto"), 1);
 var import_node_os40 = __toESM(require("os"), 1);
 var import_child_process8 = require("child_process");
 init_skills_layout();
@@ -91493,7 +91942,7 @@ async function appendMigrationLog(event) {
 }
 function hashFile4(filePath) {
   const content = import_fs_extra64.default.readFileSync(filePath);
-  return import_node_crypto19.default.createHash("sha256").update(content).digest("hex");
+  return import_node_crypto20.default.createHash("sha256").update(content).digest("hex");
 }
 async function createTarballBackup(sourceDir, backupName) {
   const backupRoot = import_node_path80.default.join(import_node_os40.default.homedir(), ".xtrm", "migration-backups");
@@ -91653,7 +92102,7 @@ async function readRegistryManagedSkillNames() {
   return names;
 }
 async function buildConvertedRuntimeDir(runtimeDir, targetDir, managedNames) {
-  const tempDir = `${runtimeDir}.migrate-${import_node_crypto19.default.randomUUID()}`;
+  const tempDir = `${runtimeDir}.migrate-${import_node_crypto20.default.randomUUID()}`;
   await import_fs_extra64.default.ensureDir(tempDir);
   const preserved = [];
   const omitted = [];
@@ -91690,7 +92139,7 @@ async function swapRuntimeRoot(runtimeDir, tempDir, targetDir) {
   if (!stat3?.isSymbolicLink() || import_node_path80.default.resolve(import_node_path80.default.dirname(runtimeDir), await import_fs_extra64.default.readlink(runtimeDir)) !== targetDir) {
     throw new Error(`Runtime directory ${runtimeDir} changed during migration; aborting.`);
   }
-  const oldDir = `${runtimeDir}.migrate-old-${import_node_crypto19.default.randomUUID()}`;
+  const oldDir = `${runtimeDir}.migrate-old-${import_node_crypto20.default.randomUUID()}`;
   await import_fs_extra64.default.rename(runtimeDir, oldDir);
   try {
     await import_fs_extra64.default.rename(tempDir, runtimeDir);
@@ -93218,7 +93667,7 @@ var import_node_http3 = __toESM(require("http"), 1);
 init_kleur();
 
 // src/core/agent-host-auth.ts
-var import_node_crypto20 = require("crypto");
+var import_node_crypto21 = require("crypto");
 var import_node_fs40 = require("fs");
 var import_node_net = __toESM(require("net"), 1);
 var import_node_os42 = __toESM(require("os"), 1);
@@ -95640,10 +96089,10 @@ function bearerToken(headers) {
   return match ? match[1] : null;
 }
 function hashToken(token) {
-  return (0, import_node_crypto20.createHash)("sha256").update(token, "utf8").digest();
+  return (0, import_node_crypto21.createHash)("sha256").update(token, "utf8").digest();
 }
 function newToken(prefix, bytes) {
-  return `${prefix}${(0, import_node_crypto20.randomBytes)(bytes).toString("base64url")}`;
+  return `${prefix}${(0, import_node_crypto21.randomBytes)(bytes).toString("base64url")}`;
 }
 function sanitizeDeviceName(value) {
   const name = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
@@ -95683,14 +96132,14 @@ var DeviceAuthority = class {
     const hash2 = hashToken(pairingToken);
     let match = -1;
     this.pending.forEach((entry2, i) => {
-      if ((0, import_node_crypto20.timingSafeEqual)(entry2.hash, hash2)) match = i;
+      if ((0, import_node_crypto21.timingSafeEqual)(entry2.hash, hash2)) match = i;
     });
     if (match === -1) return null;
     const [entry] = this.pending.splice(match, 1);
     if (entry.expiresAt <= this.now()) return null;
     const token = newToken(DEVICE_TOKEN_PREFIX, DEVICE_TOKEN_BYTES);
     const device = {
-      deviceId: (0, import_node_crypto20.randomUUID)(),
+      deviceId: (0, import_node_crypto21.randomUUID)(),
       name: sanitizeDeviceName(deviceName),
       createdAt: this.now(),
       tokenHash: hashToken(token).toString("hex")
@@ -95706,7 +96155,7 @@ var DeviceAuthority = class {
     let found = null;
     for (const device of this.devices) {
       const stored = Buffer.from(device.tokenHash, "hex");
-      if (stored.length === hash2.length && (0, import_node_crypto20.timingSafeEqual)(stored, hash2)) found = device;
+      if (stored.length === hash2.length && (0, import_node_crypto21.timingSafeEqual)(stored, hash2)) found = device;
     }
     return found ? summary(found) : null;
   }
@@ -95873,7 +96322,7 @@ function activeBranch(entries) {
 }
 
 // src/core/agent-host-launch.ts
-var import_node_crypto21 = require("crypto");
+var import_node_crypto22 = require("crypto");
 var import_node_child_process51 = require("child_process");
 var import_node_fs42 = require("fs");
 var import_node_path84 = __toESM(require("path"), 1);
@@ -96027,7 +96476,7 @@ var AgentHostLauncher = class {
     return launchResult(outcome);
   }
   async launchPi(cwd, options, parent) {
-    const sessionName = options.name ?? `pi-${(0, import_node_crypto21.randomBytes)(3).toString("hex")}`;
+    const sessionName = options.name ?? `pi-${(0, import_node_crypto22.randomBytes)(3).toString("hex")}`;
     const paneEnv = {
       [LAUNCH_ENV]: "gui",
       // CORE-2454: a --prompt option is the initial prompt (XTRM_INITIAL_PROMPT=1);
@@ -96112,7 +96561,7 @@ function firstLine2(text) {
 
 // src/core/agent-host-references.ts
 var import_node_child_process52 = require("child_process");
-var import_node_crypto22 = require("crypto");
+var import_node_crypto23 = require("crypto");
 var import_node_fs43 = require("fs");
 var import_promises = require("fs/promises");
 var import_node_path85 = __toESM(require("path"), 1);
@@ -96244,7 +96693,7 @@ async function resolveFile(ref, cwd) {
     await handle.close();
   }
   const relative2 = import_node_path85.default.relative(root, real) || import_node_path85.default.basename(real);
-  const revision = `sha256:${(0, import_node_crypto22.createHash)("sha256").update(buffer).digest("hex")}`;
+  const revision = `sha256:${(0, import_node_crypto23.createHash)("sha256").update(buffer).digest("hex")}`;
   const base = {
     kind: "file",
     raw: ref.raw,
@@ -98184,7 +98633,7 @@ function bounded2(value, max) {
 
 // src/core/topology-feed.ts
 var import_node_child_process54 = require("child_process");
-var import_node_crypto23 = require("crypto");
+var import_node_crypto24 = require("crypto");
 var import_node_readline2 = require("readline");
 var TOPOLOGY_UPDATE_MAX_BYTES = 64 * 1024;
 var TOPOLOGY_SNAPSHOT_MAX_BYTES = 4 * 1024 * 1024;
@@ -98200,7 +98649,7 @@ function topologyRevision(projection) {
     generated_at_ms: 0,
     sources: projection.sources.map((source) => ({ ...source, duration_ms: 0 }))
   };
-  return (0, import_node_crypto23.createHash)("sha256").update(JSON.stringify(stable)).digest("hex").slice(0, 16);
+  return (0, import_node_crypto24.createHash)("sha256").update(JSON.stringify(stable)).digest("hex").slice(0, 16);
 }
 function buildSnapshot(projection, seq, revision) {
   let message = {
@@ -99062,7 +99511,7 @@ function safeUnlink(file2) {
 
 // src/core/agent-host-ensure.ts
 var import_node_child_process55 = require("child_process");
-var import_node_crypto24 = require("crypto");
+var import_node_crypto25 = require("crypto");
 var import_node_fs47 = require("fs");
 var import_node_http2 = __toESM(require("http"), 1);
 var import_node_path89 = __toESM(require("path"), 1);
@@ -99242,7 +99691,7 @@ function logTail(logPath, from) {
   }
 }
 async function acquireLock(lockPath, deadline) {
-  const token = `${process.pid} ${(0, import_node_crypto24.randomUUID)()}`;
+  const token = `${process.pid} ${(0, import_node_crypto25.randomUUID)()}`;
   for (; ; ) {
     try {
       (0, import_node_fs47.writeFileSync)(lockPath, token, { flag: "wx", mode: 384 });
@@ -99272,7 +99721,7 @@ function breakStaleLock(lockPath) {
       return;
     }
   }
-  const aside = `${lockPath}.${process.pid}.${(0, import_node_crypto24.randomUUID)()}.stale`;
+  const aside = `${lockPath}.${process.pid}.${(0, import_node_crypto25.randomUUID)()}.stale`;
   try {
     (0, import_node_fs47.renameSync)(lockPath, aside);
   } catch {
