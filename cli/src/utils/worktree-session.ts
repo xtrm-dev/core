@@ -4868,10 +4868,20 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     }
     if (issue) await assignIssueToRuntime(issue, runtime, paneId, worktreePath, { readyAfterMs });
 
+    // CORE-2836: a targeted placement creates no session of its own, so plan.sessionName
+    // names a session this launch never made. The pane is the postcondition and it names the
+    // session it landed in; read that back once, for the event and the JSON outcome alike.
+    const placedIdentity = (effectiveWindow || placementTargeted)
+        ? resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity
+        : null;
+    const launchedSessionName = (effectiveWindow || placementTargeted)
+        ? placedIdentity?.sessionName ?? placement.session ?? ''
+        : plan.sessionName;
+
     if (args.mode === 'role') {
         emitAgentRoleLaunched({
             pane: paneId,
-            session: plan.sessionName,
+            session: launchedSessionName,
             bead: issue ?? '',
             role: args.role.name,
             parent: parentSessionId,
@@ -4888,10 +4898,8 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (structuredOutput) {
             // CORE-2826: this path answered only the shell line, so `--json` silently lost the
             // outcome — and the caller that most needs it (the app host) has no client and
-            // always asks for JSON. The identity is read back from the placed pane: the
-            // session exists already, and plan.sessionName names a session this launch never
-            // created.
-            const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
+            // always asks for JSON. `placedIdentity` was read back from the placed pane above,
+            // so the session reported is the one that holds it, not a session never created.
             if (!paneId || !placedIdentity?.sessionName) {
                 throw new ProvisioningRefusal('Could not resolve the placed pane and its session');
             }
