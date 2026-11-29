@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
     checkRelease,
     classifyIgnored,
+    isXtRuntimeState,
     configSourcesSnippet,
     isScaffoldPath,
     keybindingPaths,
@@ -19,9 +20,13 @@ import {
     validatePaneId,
     logEvent,
     releaseLogPath,
+    snapshotAgentTree,
     sourceLine,
+    stashXtState,
+    restoreXtState,
+    stopAgentTree,
 } from '../core/worktree-release.js';
-import { confirmWith, escapePromptText, releasePane, resolveReleaseServer, restoreLauncherLinks } from '../core/worktree-release-pane.js';
+import { confirmWith, escapePromptText, releasePane, releaseWorktree, resolveReleaseServer, restoreLauncherLinks } from '../core/worktree-release-pane.js';
 import type { ClassifyContext, ReleaseCheckOptions } from '../core/worktree-release.js';
 
 const created: string[] = [];
@@ -771,5 +776,172 @@ describe('non-interactive release (XTRM-1078)', () => {
             if (previous === undefined) delete process.env.XDG_STATE_HOME;
             else process.env.XDG_STATE_HOME = previous;
         }
+    });
+});
+
+describe('the predicate agrees with git worktree remove (CORE-2841)', () => {
+    it('treats xt runtime state as xt\'s, and lists it for disposal', () => {
+        // The reproduction: a repo that does not ignore `.xtrm/`. The file passed the old
+        // predicate as scaffolding and then made the removal refuse after the respawn.
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        write(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"x"}\n');
+        expect(isXtRuntimeState('.xtrm/session-meta.json')).toBe(true);
+
+        const result = check(worktree, repoRoot);
+        expect(kinds(result)).not.toContain('untracked');
+        expect(result.ok).toBe(true);
+        expect(result.facts.xtState).toContain('.xtrm/session-meta.json');
+        expect(result.facts.untrackedWork).toEqual([]);
+    });
+
+    it('blocks an untracked path no ignore rule covers, naming it', () => {
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        write(path.join(worktree, 'notes.txt'), 'work I would lose\n');
+
+        const result = check(worktree, repoRoot);
+        expect(kinds(result)).toContain('untracked');
+        expect(result.facts.untrackedWork).toContain('notes.txt');
+        expect(result.blockers.find(blocker => blocker.kind === 'untracked')?.paths).toContain('notes.txt');
+    });
+
+    it('counts an ignored untracked file as ignored work, not as untracked', () => {
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        write(path.join(worktree, '.gitignore'), '*.log\n');
+        git(['add', '.gitignore'], worktree);
+        git(['commit', '--quiet', '-m', 'ignore logs'], worktree);
+        write(path.join(worktree, 'debug.log'), 'noise\n');
+        const result = check(worktree, repoRoot);
+        expect(kinds(result)).not.toContain('untracked');
+        expect(result.facts.untrackedWork).toEqual([]);
+    });
+
+    it('stashes xt runtime state out of the tree and puts it back on request', () => {
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        write(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"x"}\n');
+
+        const stash = stashXtState(worktree, repoRoot, ['.xtrm/session-meta.json']);
+        expect(stash.moved).toHaveLength(1);
+        expect(fs.existsSync(path.join(worktree, '.xtrm', 'session-meta.json'))).toBe(false);
+
+        expect(restoreXtState(worktree, stash)).toBe(1);
+        expect(fs.existsSync(path.join(worktree, '.xtrm', 'session-meta.json'))).toBe(true);
+    });
+});
+
+describe('snapshot and stop of the agent tree (CORE-2841)', () => {
+    function fakeProcRoot(entries: Array<{ pid: number; ppid: number; start: number }>): string {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-proc-'));
+        created.push(root);
+        for (const { pid, ppid, start } of entries) {
+            // `/proc/<pid>/stat`: comm in parentheses, then state, ppid, ... starttime at index 19.
+            const fields = ['S', String(ppid), ...Array.from({ length: 17 }, () => '0'), String(start)];
+            write(path.join(root, String(pid), 'stat'), `${pid} (pi) ${fields.join(' ')} 0 0 0 0\n`);
+        }
+        return root;
+    }
+
+    it('records only the agent and its descendants, with their start times', () => {
+        const procRoot = fakeProcRoot([
+            { pid: 100, ppid: 1, start: 11 },
+            { pid: 101, ppid: 100, start: 12 },
+            { pid: 102, ppid: 101, start: 13 },
+            { pid: 200, ppid: 1, start: 21 },
+        ]);
+
+        const snapshot = snapshotAgentTree(100, procRoot);
+        expect([...snapshot.keys()].sort((a, b) => a - b)).toEqual([100, 101, 102]);
+        expect(snapshot.get(101)).toBe(12);
+    });
+
+    it('signals the snapshot TERM then KILL and never a process outside it', () => {
+        const procRoot = fakeProcRoot([
+            { pid: 100, ppid: 1, start: 11 },
+            { pid: 101, ppid: 100, start: 12 },
+            { pid: 200, ppid: 1, start: 21 },
+        ]);
+        const signals: string[] = [];
+
+        const stopped = stopAgentTree(snapshotAgentTree(100, procRoot), {
+            procRoot,
+            termWaitMs: 0,
+            killWaitMs: 0,
+            sleep: () => {},
+            signal: (pid, signal) => { signals.push(`${signal}:${pid}`); },
+        });
+
+        expect(signals.sort()).toEqual(['SIGKILL:100', 'SIGKILL:101', 'SIGTERM:100', 'SIGTERM:101']);
+        expect(stopped.survived.sort((a, b) => a - b)).toEqual([100, 101]);
+        expect(signals.some(entry => entry.endsWith(':200'))).toBe(false);
+    });
+
+    it('treats a pid whose start time changed as gone instead of signalling it', () => {
+        const procRoot = fakeProcRoot([
+            { pid: 100, ppid: 1, start: 11 },
+            { pid: 101, ppid: 100, start: 99 },
+        ]);
+        const snapshot = snapshotAgentTree(100, procRoot);
+        // The pid was recycled: the start time no longer matches the recorded one.
+        const recycled = ['S', '1', ...Array.from({ length: 17 }, () => '0'), '12345'].join(' ');
+        fs.writeFileSync(path.join(procRoot, '101', 'stat'), `101 (other) ${recycled} 0 0 0 0\n`, 'utf8');
+        const signals: string[] = [];
+
+        const stopped = stopAgentTree(snapshot, {
+            procRoot, termWaitMs: 0, killWaitMs: 0, sleep: () => {},
+            signal: (pid, signal) => { signals.push(`${signal}:${pid}`); },
+        });
+
+        expect(signals).toEqual(['SIGTERM:100', 'SIGKILL:100']);
+        expect(stopped.survived).toEqual([100]);
+    });
+});
+
+describe('release by path — the retry path for a kept tree (CORE-2841)', () => {
+    it('removes a registered worktree whose only untracked file is xt state, and keeps the branch', async () => {
+        const state = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-state-'));
+        created.push(state);
+        const previous = process.env.XDG_STATE_HOME;
+        process.env.XDG_STATE_HOME = state;
+        try {
+            const { repoRoot, worktree } = makeRepoWithWorktree();
+            const head = git(['rev-parse', 'HEAD'], worktree);
+            write(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"x"}\n');
+
+            const outcome = await releaseWorktree({ worktree, confirmedBy: 'app:threads' });
+
+            expect(outcome.action).toBe('released');
+            expect(fs.existsSync(worktree)).toBe(false);
+            expect(git(['worktree', 'list', '--porcelain'], repoRoot)).not.toContain(worktree);
+            expect(git(['rev-parse', 'refs/heads/xt/test'], repoRoot)).toBe(head);
+        } finally {
+            if (previous === undefined) delete process.env.XDG_STATE_HOME;
+            else process.env.XDG_STATE_HOME = previous;
+        }
+    });
+
+    it('refuses a dirty tree, names the blocker, and keeps the tree', async () => {
+        const state = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-state-'));
+        created.push(state);
+        const previous = process.env.XDG_STATE_HOME;
+        process.env.XDG_STATE_HOME = state;
+        try {
+            const { worktree } = makeRepoWithWorktree();
+            write(path.join(worktree, 'source.ts'), 'export const value = 2;\n');
+
+            const outcome = await releaseWorktree({ worktree, confirmedBy: 'app:threads' });
+
+            expect(outcome.action).toBe('refused');
+            expect(outcome.blockers.map(blocker => blocker.kind)).toContain('dirty');
+            expect(fs.existsSync(path.join(worktree, 'source.ts'))).toBe(true);
+        } finally {
+            if (previous === undefined) delete process.env.XDG_STATE_HOME;
+            else process.env.XDG_STATE_HOME = previous;
+        }
+    });
+
+    it('requires an actor name, because there is no pane to prompt', async () => {
+        const outcome = await releaseWorktree({ worktree: '/tmp/nowhere', confirmedBy: 'bad actor' });
+        expect(outcome.action).toBe('refused');
+        expect(outcome.detail).toContain('actor name');
+        expect(outcome.paneId).toBe('');
     });
 });

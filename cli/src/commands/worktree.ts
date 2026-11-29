@@ -19,7 +19,7 @@ import {
     readProcessCwds,
     summarize,
 } from '../core/worktree-reap.js';
-import { gatherKeybindingProbes, installKeybinding, releasePane } from '../core/worktree-release-pane.js';
+import { gatherKeybindingProbes, installKeybinding, releasePane, releaseWorktree } from '../core/worktree-release-pane.js';
 import {
     callerProcessIds,
     callerWorktreeRoot,
@@ -2176,19 +2176,52 @@ export function createWorktreeCommand(): Command {
         });
 
     cmd.command('release')
-        .description('Release the worktree of an agent pane: remove it when git state allows, otherwise nudge the agent')
+        .description('Release an agent worktree: remove it when git state allows, otherwise nudge the agent (by pane, or by path)')
         .option('--pane <id>', 'tmux pane id (the binding passes #{pane_id})')
+        .option('--worktree <path>', 'release this worktree by path with no pane — the retry path for a tree a failed release kept (requires --confirmed-by)')
         .option('--client <name>', 'tmux client that must answer the confirmation (the binding passes #{client_name})')
         .option('--confirmed-by <actor>', 'a UI already confirmed the release; skip the tmux prompt and record this actor in the ledger')
         .option('--dry-run', 'Check the worktree and print the verdict without removing anything', false)
-        .action(async (opts: { pane?: string; client?: string; confirmedBy?: string; dryRun: boolean }) => {
-            if (!opts.pane) {
-                console.error(kleur.red('\n  ✗ --pane is required (the tmux binding passes #{pane_id})\n'));
+        .action(async (opts: { pane?: string; worktree?: string; client?: string; confirmedBy?: string; dryRun: boolean }) => {
+            if (opts.pane && opts.worktree) {
+                console.error(kleur.red('\n  ✗ pass --pane or --worktree, not both\n'));
+                process.exit(1);
+            }
+            if (!opts.pane && !opts.worktree) {
+                console.error(kleur.red('\n  ✗ --pane is required (the tmux binding passes #{pane_id}), or --worktree to retry a kept tree\n'));
                 process.exit(1);
             }
 
+            if (opts.worktree) {
+                // A path caller has no pane, so there is nobody to prompt and no status line
+                // to read: it must name itself, and it always gets JSON back.
+                if (!opts.confirmedBy) {
+                    console.error(kleur.red('\n  ✗ --worktree requires --confirmed-by <actor>: there is no pane to prompt\n'));
+                    process.exit(1);
+                }
+                if (opts.client) {
+                    console.error(kleur.red('\n  ✗ --client names a tmux client, which --worktree does not use\n'));
+                    process.exit(1);
+                }
+
+                const outcome = await releaseWorktree({
+                    worktree: opts.worktree,
+                    confirmedBy: opts.confirmedBy,
+                    dryRun: opts.dryRun,
+                });
+                console.log(JSON.stringify({
+                    action: outcome.action,
+                    detail: outcome.detail,
+                    worktree: outcome.worktree ?? null,
+                    branch: outcome.branch ?? null,
+                    blockers: outcome.blockers,
+                }, null, 2));
+                if (outcome.action === 'refused' || outcome.action === 'stopped-not-removed') process.exitCode = 1;
+                return;
+            }
+
             const outcome = await releasePane({
-                paneId: opts.pane,
+                paneId: opts.pane as string,
                 client: opts.client,
                 confirmedBy: opts.confirmedBy,
                 dryRun: opts.dryRun,

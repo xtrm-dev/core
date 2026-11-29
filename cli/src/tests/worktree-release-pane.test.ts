@@ -34,6 +34,11 @@ function git(args: string[], cwd: string): string {
     return (r.stdout ?? '').trim();
 }
 
+function ledgerLines(): string[] {
+    const file = releaseLogPath();
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : [];
+}
+
 function makeRepoWithWorktree(): { repoRoot: string; worktree: string } {
     const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-pane-'));
     created.push(repoRoot);
@@ -620,6 +625,93 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
             if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
             else process.env.XTRM_SESSION_SOCKET = previousSocket;
             spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+        }
+    }, 120_000);
+
+    it('stops a descendant that outlives the pty hangup before removing the tree (CORE-2841)', async () => {
+        // The reproduction: an MCP launcher starts its own session, so `respawn-pane -k`
+        // hangs up the pty but never reaches it, and it keeps the tree's cwd until it is
+        // stopped. The release must record the agent tree BEFORE the respawn and stop it.
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const socket = `xt-release-test-descendant-${process.pid}`;
+
+        tmuxBin(socket, ['new-session', '-d', '-s', 't', '-c', worktree,
+            `env XTMUX_AGENT_WORKTREE='${worktree}' sh -c 'setsid sleep 300 & exec sleep 300'`]);
+        const paneId = tmuxBin(socket, ['list-panes', '-F', '#{pane_id}']);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_worktree', worktree]);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_branch', 'xt/pane']);
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+        delete process.env.TMUX;
+        process.env.XTRM_SESSION_SOCKET = tmuxBin(socket, ['display-message', '-p', '#{socket_path}']);
+
+        try {
+            // Let the setsid'd child start before the snapshot is taken.
+            spawnSync('sleep', ['0.3']);
+            // The ledger is shared and outlives a run, and pane ids restart at %0: only rows
+            // this call appends may be read.
+            const before = ledgerLines().length;
+            const outcome = await releasePane({ paneId, confirmedBy: 'app:threads', dryRun: false });
+
+            expect(outcome.action).toBe('released');
+            expect(fs.existsSync(worktree)).toBe(false);
+            expect(git(['worktree', 'list', '--porcelain'], repoRoot)).not.toContain(worktree);
+
+            const stopped = ledgerLines().slice(before).map(row => row.split('\t')).find(fields => fields[0].endsWith(' stopped-agent'));
+            expect(stopped).toBeDefined();
+            expect(stopped?.[6]).toContain('agent tree');
+        } finally {
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
+            spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+        }
+    }, 120_000);
+
+    it('refuses on a foreign holder before the respawn, and leaves the pane running its agent', async () => {
+        // A process that is not a descendant of the agent keeps the tree busy. It is visible
+        // before the respawn, so the release must refuse there: the agent is not stopped and
+        // the pane still runs it (CORE-2841: every check that can refuse runs first).
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const socket = `xt-release-test-foreign-${process.pid}`;
+
+        tmuxBin(socket, ['new-session', '-d', '-s', 't', '-c', worktree, `env XTMUX_AGENT_WORKTREE='${worktree}' sleep 300`]);
+        const paneId = tmuxBin(socket, ['list-panes', '-F', '#{pane_id}']);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_worktree', worktree]);
+        tmuxBin(socket, ['set-option', '-p', '-t', paneId, '@agent_branch', 'xt/pane']);
+        const previousTmux = process.env.TMUX;
+        const previousSocket = process.env.XTRM_SESSION_SOCKET;
+        delete process.env.TMUX;
+        process.env.XTRM_SESSION_SOCKET = tmuxBin(socket, ['display-message', '-p', '#{socket_path}']);
+
+        // A holder outside the pane's tree: a child of the test runner with the tree as cwd.
+        const foreign = spawn('sleep', ['300'], { cwd: worktree, detached: true, stdio: 'ignore' });
+        foreign.unref();
+
+        try {
+            const before = ledgerLines().length;
+            const outcome = await releasePane({ paneId, confirmedBy: 'app:threads', dryRun: false });
+
+            expect(outcome.action).toBe('refused');
+            expect(outcome.blockers.map(blocker => blocker.kind)).toContain('held-by-process');
+            expect(fs.existsSync(worktree)).toBe(true);
+            // The pane was not respawned: its agent is still the foreground command.
+            expect(tmuxBin(socket, ['display-message', '-p', '-t', paneId, '#{pane_current_command}'])).toBe('sleep');
+            // Only rows this call appended count: the ledger is shared across runs and pane ids
+            // restart at %0, so an earlier run's row looks like this one's.
+            expect(ledgerLines().slice(before).map(row => row.split('\t')).some(fields => fields[0].endsWith(' stopped-agent'))).toBe(false);
+        } finally {
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+            if (previousSocket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = previousSocket;
+            spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' });
+            try {
+                foreign.kill('SIGKILL');
+            } catch {
+                // already gone
+            }
         }
     }, 120_000);
 });

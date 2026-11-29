@@ -13,7 +13,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { readProcessCwds } from './worktree-reap.js';
@@ -231,6 +231,25 @@ export function classifyIgnored(path: string, ctx: ClassifyContext): 'exempt' | 
     return 'work';
 }
 
+/**
+ * xt's own untracked runtime state.
+ *
+ * These files are written by xt inside a worktree and are not hand-made work. In a repo
+ * that does not ignore them, `git worktree remove` still refuses on them, so release has to
+ * dispose of them itself (CORE-2841). One predicate, shared by the classifier and removal.
+ */
+export function isXtRuntimeState(path: string): boolean {
+    if (RUNTIME_STATE_FILES.has(path)) return true;
+    if (RUNTIME_STATE_NAMES.has(path)) return true;
+    return RUNTIME_STATE_PREFIXES.some(prefix => path.startsWith(prefix));
+}
+
+/** A `.specialists/<name>` path that is one of the launcher's own verified links. */
+function isLauncherLinkPath(path: string, ctx: ClassifyContext): boolean {
+    const match = /^\.specialists\/([^/]+)$/.exec(path);
+    return match !== null && ctx.exemptLinks.has(match[1] ?? '');
+}
+
 export type ReleaseBlockerKind =
     | 'not-managed'
     | 'not-registered'
@@ -240,11 +259,13 @@ export type ReleaseBlockerKind =
     | 'submodule'
     | 'dirty'
     | 'ignored-work'
+    | 'untracked'
     | 'skip-worktree'
     | 'unpushed'
     | 'expected-head'
     | 'held-by-process'
     | 'unreadable';
+
 
 export interface ReleaseBlocker {
     kind: ReleaseBlockerKind;
@@ -260,6 +281,10 @@ export interface ReleaseFacts {
     head: string | null;
     dirty: string[];
     ignoredWork: string[];
+    /** Untracked paths git would refuse the removal on, minus xt's own state. */
+    untrackedWork: string[];
+    /** xt's own untracked runtime state; release stashes it before removal. */
+    xtState: string[];
     skipWorktree: string[];
     exemptLinks: string[];
     livePids: number[];
@@ -318,6 +343,160 @@ export function selfAncestry(ppids: Map<number, number>, pid = process.pid): Set
         current = ppids.get(current);
     }
     return chain;
+}
+
+/** A process's start time, `/proc/<pid>/stat` field 22: tells a live pid from a reused one. */
+function startTimeOf(pid: number, procRoot: string): number | undefined {
+    try {
+        const stat = readFileSync(join(procRoot, String(pid), 'stat'), 'utf8');
+        const close = stat.lastIndexOf(')');
+        if (close === -1) return undefined;
+        const rest = stat.slice(close + 2).trim().split(/\s+/);
+        const start = Number(rest[19]);
+        return Number.isFinite(start) ? start : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function readStartTimes(procRoot: string): Map<number, number> {
+    const starts = new Map<number, number>();
+    for (const entry of readdirSync(procRoot)) {
+        if (!/^\d+$/.test(entry)) continue;
+        const start = startTimeOf(Number(entry), procRoot);
+        if (start !== undefined) starts.set(Number(entry), start);
+    }
+    return starts;
+}
+
+/**
+ * The pane's agent process and every descendant of it, taken BEFORE the respawn.
+ *
+ * A descendant that starts its own session (`setsid`, which MCP launchers do) stops being
+ * reachable from the pane once the pty is hung up, and its parent may exit first, so it can
+ * only be found while the pane is still its ancestor. Pids are paired with their start time
+ * so a recycled pid is never signalled (CORE-2841).
+ */
+export function snapshotAgentTree(rootPid: number, procRoot = '/proc'): Map<number, number> {
+    if (!Number.isFinite(rootPid) || rootPid <= 0) return new Map();
+    const tree = processTree(rootPid, readPpidMap(procRoot));
+    const starts = readStartTimes(procRoot);
+    const snapshot = new Map<number, number>();
+    for (const pid of tree) {
+        const start = starts.get(pid);
+        if (start !== undefined) snapshot.set(pid, start);
+    }
+    return snapshot;
+}
+
+export interface StopAgentTreeOptions {
+    procRoot?: string;
+    /** How long the tree gets to leave after TERM before the survivors are killed. */
+    termWaitMs?: number;
+    killWaitMs?: number;
+    /** Test seams: production waits and signals the real processes. */
+    sleep?(ms: number): void;
+    signal?(pid: number, signal: NodeJS.Signals): void;
+}
+
+export interface AgentTreeStop {
+    terminated: number[];
+    killed: number[];
+    survived: number[];
+}
+
+/**
+ * Stop exactly the recorded agent tree: TERM, a bounded wait, then KILL the survivors.
+ *
+ * Only pids from the snapshot are signalled and only while their start time still matches,
+ * so a process outside the agent's tree is never touched. Survivors are reported rather
+ * than retried: the caller re-runs the liveness guard, which refuses on anything left.
+ */
+export function stopAgentTree(snapshot: Map<number, number>, opts: StopAgentTreeOptions = {}): AgentTreeStop {
+    const procRoot = opts.procRoot ?? '/proc';
+    const sleep = opts.sleep ?? ((ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
+    const signal = opts.signal ?? ((pid: number, sig: NodeJS.Signals) => {
+        try {
+            process.kill(pid, sig);
+        } catch {
+            // Already gone, or not ours: the next liveness read decides.
+        }
+    });
+    const live = (): number[] => [...snapshot]
+        .filter(([pid, start]) => startTimeOf(pid, procRoot) === start)
+        .map(([pid]) => pid);
+    const waitUntil = (gone: Set<number>, budget: number): void => {
+        const deadline = Date.now() + budget;
+        while (live().some(pid => !gone.has(pid)) && Date.now() < deadline) sleep(Math.min(200, Math.max(1, deadline - Date.now())));
+    };
+
+    const initially = live();
+    if (initially.length === 0) return { terminated: [], killed: [], survived: [] };
+
+    // The respawned shell is not in the snapshot: only the agent's own tree is signalled.
+    for (const pid of initially) signal(pid, 'SIGTERM');
+    waitUntil(new Set(), opts.termWaitMs ?? 10_000);
+    const afterTerm = live();
+    const terminated = initially.filter(pid => !afterTerm.includes(pid));
+
+    for (const pid of afterTerm) signal(pid, 'SIGKILL');
+    waitUntil(new Set(), opts.killWaitMs ?? 5_000);
+    const survived = live();
+    const killed = afterTerm.filter(pid => !survived.includes(pid));
+
+    return { terminated, killed, survived };
+}
+
+/**
+ * Move xt's own untracked runtime state out of a tree before removal, and put it back when
+ * the removal still refuses: a tree that stays must keep its agent's session state.
+ */
+export interface XtStateStash {
+    dir: string;
+    moved: Array<{ path: string; stashPath: string }>;
+}
+
+export function stashXtState(worktree: string, repoRoot: string, paths: string[]): XtStateStash {
+    const dir = join(repoRoot, '.xtrm', 'state', 'release-stash', basename(worktree));
+    const stash: XtStateStash = { dir, moved: [] };
+    if (paths.length === 0) return stash;
+    mkdirSync(dir, { recursive: true });
+    for (const path of paths) {
+        const from = join(worktree, path);
+        const to = join(dir, path.split(/[\\/]/).join('__'));
+        try {
+            if (!existsSync(from)) continue;
+            renameSync(from, to);
+            stash.moved.push({ path, stashPath: to });
+        } catch {
+            // Left in place: the removal reports it instead of guessing.
+        }
+    }
+    return stash;
+}
+
+/** Undo `stashXtState`. Returns how many files were put back. */
+export function restoreXtState(worktree: string, stash: XtStateStash): number {
+    let restored = 0;
+    for (const { path, stashPath } of stash.moved) {
+        try {
+            renameSync(stashPath, join(worktree, path));
+            restored += 1;
+        } catch {
+            // A file that cannot be restored is reported by the caller; the tree is intact.
+        }
+    }
+    dropXtStateStash(stash);
+    return restored;
+}
+
+/** Drop a stash whose tree was removed: the state belonged to that tree. */
+export function dropXtStateStash(stash: XtStateStash): void {
+    try {
+        rmSync(stash.dir, { recursive: true, force: true });
+    } catch {
+        // Best effort: a leftover stash directory never blocks a later release.
+    }
 }
 
 interface WorktreeListEntry {
@@ -428,7 +607,7 @@ export function checkRelease(opts: ReleaseCheckOptions): ReleaseCheck {
     const blockers: ReleaseBlocker[] = [];
     const facts: ReleaseFacts = {
         worktree, repoRoot, branch: null, head: null,
-        dirty: [], ignoredWork: [], skipWorktree: [], exemptLinks: [], livePids: [],
+        dirty: [], ignoredWork: [], untrackedWork: [], xtState: [], skipWorktree: [], exemptLinks: [], livePids: [],
         pushed: 'not checked',
     };
 
@@ -514,6 +693,27 @@ export function checkRelease(opts: ReleaseCheckOptions): ReleaseCheck {
     facts.dirty = [...new Set(facts.dirty)];
     facts.ignoredWork = [...new Set(facts.ignoredWork)];
 
+    // `git worktree remove` refuses a tree with any untracked path no ignore rule covers —
+    // including one the predicate exempts as scaffolding: xt's own `.xtrm/session-meta.json`
+    // in a repo that does not ignore `.xtrm/` passed the predicate and then made the removal
+    // refuse after the pane had already been respawned (CORE-2841). This listing is exactly
+    // git's refusal surface: xt's own runtime state and the launcher's links are xt's to
+    // dispose of, and everything else is untracked work that must block BEFORE the respawn.
+    const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '-z'], {
+        cwd: worktree, encoding: 'utf8', stdio: 'pipe', timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
+    });
+    if (untracked.status !== 0) {
+        blockers.push({ kind: 'unreadable', detail: `git ls-files --others failed: ${(untracked.stderr ?? '').trim() || 'unknown error'}`, paths: [] });
+    } else {
+        for (const path of (untracked.stdout ?? '').split('\0')) {
+            if (path.length === 0) continue;
+            if (isXtRuntimeState(path) || isLauncherLinkPath(path, ctx)) facts.xtState.push(path);
+            else facts.untrackedWork.push(path);
+        }
+    }
+    facts.xtState = [...new Set(facts.xtState)];
+    facts.untrackedWork = [...new Set(facts.untrackedWork)];
+
     if (facts.dirty.length > 0) {
         blockers.push({
             kind: 'dirty',
@@ -526,6 +726,13 @@ export function checkRelease(opts: ReleaseCheckOptions): ReleaseCheck {
             kind: 'ignored-work',
             detail: `${facts.ignoredWork.length} ignored path(s) hold data, not regenerable artifacts`,
             paths: facts.ignoredWork.slice(0, MAX_NAMED_PATHS),
+        });
+    }
+    if (facts.untrackedWork.length > 0) {
+        blockers.push({
+            kind: 'untracked',
+            detail: `${facts.untrackedWork.length} untracked path(s) have no ignore rule — git worktree remove would refuse`,
+            paths: facts.untrackedWork.slice(0, MAX_NAMED_PATHS),
         });
     }
 
@@ -600,7 +807,8 @@ export function checkRelease(opts: ReleaseCheckOptions): ReleaseCheck {
 }
 
 export interface ReleaseLogFields {
-    action: 'prompted' | 'confirmed' | 'declined' | 'released' | 'refused' | 'nudged' | 'failed' | 'not-a-worktree';
+    action: 'prompted' | 'confirmed' | 'declined' | 'released' | 'refused' | 'nudged' | 'failed' | 'not-a-worktree'
+        | 'stopped-agent' | 'stopped-not-removed';
     pane?: string;
     client?: string;
     /** The actor that confirmed outside tmux (XTRM-1078); empty for an interactive release. */
