@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClaudeCommand } from '../commands/claude.js';
@@ -3315,6 +3315,35 @@ describe('resolveSkillPath', () => {
 });
 
 describe('rollbackLauncherWorktree', () => {
+    function spawnSleepingIn(dir: string): ChildProcess {
+        return spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: dir, stdio: 'ignore' });
+    }
+
+    async function waitUntil(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+            if (predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        throw new Error('condition not reached before timeout');
+    }
+
+    async function waitForChildExit(child: ChildProcess): Promise<void> {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        await new Promise<void>(resolve => {
+            child.once('exit', () => resolve());
+            child.kill('SIGKILL');
+        });
+    }
+
+    function procCwd(pid: number): string | null {
+        try {
+            return realpathSync(`/proc/${pid}/cwd`);
+        } catch {
+            return null;
+        }
+    }
+
     function setupRepo(repo: string, branch: string, wt: string): { git: (args: string[], cwd?: string) => ReturnType<typeof spawnSync> } {
         mkdirSync(repo, { recursive: true });
         const git = (args: string[], cwd = repo) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -3361,6 +3390,34 @@ describe('rollbackLauncherWorktree', () => {
             expect(git(['rev-parse', '--verify', 'refs/heads/xt/demo']).status).toBe(0);
             expect(git(['rev-parse', 'refs/heads/xt/demo']).stdout).toBe(before.stdout);
         } finally {
+            rmSync(sandbox, { recursive: true, force: true });
+        }
+    });
+
+    it('refuses a live worktree, names the holder, and keeps the branch (CORE-2820)', async () => {
+        const sandbox = path.join(os.tmpdir(), `xtrm-rollback-live-${process.pid}`);
+        const repo = path.join(sandbox, 'repo');
+        const wt = path.join(repo, '.xtrm', 'worktrees', 'demo');
+        const { git } = setupRepo(repo, 'xt/demo', wt);
+        const root = realpathSync(wt);
+        const holder = spawnSleepingIn(root);
+        const stderr: string[] = [];
+        const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+            stderr.push(String(chunk));
+            return true;
+        });
+        try {
+            await waitUntil(() => procCwd(holder.pid as number) === root);
+            const outcome = rollbackLauncherWorktree(repo, wt, 'xt/demo', true);
+            expect(outcome).toBe('refused-live');
+            expect(existsSync(wt)).toBe(true);
+            expect(git(['rev-parse', '--verify', 'refs/heads/xt/demo']).status).toBe(0);
+            expect(stderr.join('')).toContain('is in use');
+            expect(stderr.join('')).toContain(`pid ${holder.pid}`);
+            expect(stderr.join('')).toContain(`Left '${wt}'`);
+        } finally {
+            spy.mockRestore();
+            await waitForChildExit(holder);
             rmSync(sandbox, { recursive: true, force: true });
         }
     });

@@ -17,6 +17,7 @@ import { panePath } from '../core/pane-path.js';
 import { preflightLaunchIdentity, resolveLaunchIdentity } from '../core/launch-identity.js';
 import { resolveGitEmail } from '../core/git-identity.js';
 import { setWorktreeIssue } from '../core/trailer-hooks.js';
+import { callerProcessIds, describeLiveness, worktreeInUse } from '../core/worktree-liveness.js';
 import {
     buildDetachedLaunchOutcome,
     buildRefusedLaunchOutcome,
@@ -2920,15 +2921,6 @@ function gitMainRepoRoot(cwd: string): string | null {
 }
 
 /**
- * Transactional rollback of a launcher-created worktree and — only when THIS
- * invocation created the branch (SEC-FINAL-01) — its branch. `git worktree
- * remove --force` removes the working tree but leaves the `xt/<slug>` branch;
- * a pre-existing reused branch/ref/commit must survive provisioning failure,
- * so `git branch -D` runs only for launcher-created branches. When the
- * worktree removal itself fails, report that the branch may remain. Exported
- * for unit testing.
- */
-/**
  * The refusal a launch gives when it cannot resolve the model, with the worktree cleaned up first.
  *
  * XTRM-970 put this refusal on a path that runs AFTER the worktree exists, while its comment claimed
@@ -2956,7 +2948,35 @@ export function refuseModelAfterRollback(
  */
 class ProvisioningRefusal extends Error {}
 
-export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: string, branchName: string, deleteBranch: boolean): void {
+/**
+ * Transactional rollback of a launcher-created worktree and — only when THIS
+ * invocation created the branch (SEC-FINAL-01) — its branch. `git worktree
+ * remove --force` removes the working tree but leaves the `xt/<slug>` branch;
+ * a pre-existing reused branch/ref/commit must survive provisioning failure,
+ * so `git branch -D` runs only for launcher-created branches. When the
+ * worktree removal itself fails, report that the branch may remain. Exported
+ * for unit testing.
+ *
+ * CORE-2820: the ledger can be stale, and the path it names may since have been
+ * reused by another session. The tree is therefore checked for live holders —
+ * this process chain exempt — immediately before the forced removal; a live
+ * tree is left alone and its holders are named. The outcome is returned so the
+ * caller's rollback summary never claims a removal that was refused.
+ */
+export function rollbackLauncherWorktree(
+    mainRepoRoot: string,
+    worktreePath: string,
+    branchName: string,
+    deleteBranch: boolean,
+): 'removed' | 'refused-live' | 'failed' {
+    const liveness = worktreeInUse(worktreePath, { exemptPids: callerProcessIds() });
+    if (liveness.live) {
+        process.stderr.write(kleur.yellow(
+            `  ⚠ provisioning failed but ${describeLiveness(liveness)}\n`
+            + `    Left '${worktreePath}' and branch '${branchName}' in place\n`,
+        ));
+        return 'refused-live';
+    }
     // Resolved before the directory goes: after removal realpath cannot answer, and
     // the ledger is keyed by the canonical path (CORE-2792 review, item 4).
     const ledgerPath = canonicalWorktreePath(worktreePath);
@@ -2969,10 +2989,10 @@ export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: str
             `  ⚠ provisioning failed and worktree removal did not succeed; branch '${branchName}' may remain. `
             + `Run 'xt worktree doctor'; manually 'git branch -D ${branchName}'\n`,
         ));
-        return;
+        return 'failed';
     }
     removeLaunchLedger(os.homedir(), ledgerPath);
-    if (!deleteBranch) return;
+    if (!deleteBranch) return 'removed';
     const branchRemoval = spawnSync('git', ['branch', '-D', branchName], {
         cwd: mainRepoRoot,
         stdio: 'pipe',
@@ -2982,6 +3002,7 @@ export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: str
             `  ⚠ worktree removed but branch '${branchName}' could not be deleted; run 'git branch -D ${branchName}'\n`,
         ));
     }
+    return 'removed';
 }
 
 function ensureWorktreeSpecialists(worktreePath: string, mainRepoPath: string): void {
@@ -4348,10 +4369,18 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         }
         discardLaunch();
         if (args.worktreeCreatedByLauncher && args.repoRoot) {
-            actions.push(args.branchCreatedByLauncher
-                ? `removed worktree ${worktreePath} and branch ${branchName}`
-                : `removed worktree ${worktreePath} and kept branch ${branchName}, which existed before this launch`);
-            rollbackLauncherWorktree(args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher));
+            const outcome = rollbackLauncherWorktree(
+                args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher),
+            );
+            if (outcome === 'refused-live') {
+                actions.push(`kept worktree ${worktreePath} and branch ${branchName} (a live holder is using it)`);
+            } else if (outcome === 'failed') {
+                actions.push(`could not remove worktree ${worktreePath}, so branch ${branchName} may remain`);
+            } else {
+                actions.push(args.branchCreatedByLauncher
+                    ? `removed worktree ${worktreePath} and branch ${branchName}`
+                    : `removed worktree ${worktreePath} and kept branch ${branchName}, which existed before this launch`);
+            }
         }
         announceRollback(actions);
         return actions;
