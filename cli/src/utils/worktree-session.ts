@@ -12,7 +12,7 @@ import { isSafeRuntimeLinkName } from '../core/skills-state.js';
 import { RESERVED_PACK_NAMES, resolveSkillsRoot, SKILL_FILE_NAME } from '../core/skills-layout.js';
 import { runPiLaunchPreflight } from '../core/pi-runtime.js';
 import { runtimeCompatibilityError } from '../core/runtime-compat.js';
-import { absentDispatcherEnvKeys, buildDispatcherEnv, buildDispatcherEnvWithResolution, findLaunchBindingId, XTRM_DISPATCHER_PARTICIPANT_VAR, XTRM_PARENT_PANE_ID_VAR, XTRM_PARENT_SESSION_ID_VAR, recordDispatcherBinding, stripDispatcherEnv, withRestoredDispatcher, type DispatcherIdentityDeps } from '../core/dispatcher-identity.js';
+import { absentDispatcherEnvKeys, buildDispatcherEnvWithResolution, findLaunchBindingId, XTRM_DISPATCHER_PARTICIPANT_VAR, XTRM_PARENT_PANE_ID_VAR, XTRM_PARENT_SESSION_ID_VAR, recordDispatcherBinding, stripDispatcherEnv, withRestoredDispatcher, type DispatcherIdentityDeps } from '../core/dispatcher-identity.js';
 import { panePath } from '../core/pane-path.js';
 import { preflightLaunchIdentity, resolveLaunchIdentity } from '../core/launch-identity.js';
 import { resolveGitEmail } from '../core/git-identity.js';
@@ -248,11 +248,17 @@ export interface WorktreeSessionOptions {
     layout?: string;
     /**
      * Dispatcher-identity probing seam (CORE-2726). The launcher hands it to
-     * buildDispatcherEnv, so a launcher test pins its own process table and
-     * environment readers instead of depending on the host's real ancestors.
-     * Omitted in production: the module's /proc defaults apply.
+     * buildDispatcherEnv, so a launcher test pins its own environment and live
+     * session registry instead of depending on the host. Omitted in production:
+     * the module's /proc defaults apply.
      */
     dispatcherDeps?: DispatcherIdentityDeps;
+    /**
+     * CORE-2831: the Substrate participant this launch stamps as `@agent_dispatcher`
+     * (`--dispatcher`). When absent, the caller's own `SUBSTRATE_HOLDER` is its
+     * declared identity; a caller with neither leaves the dispatcher unset.
+     */
+    dispatcherParticipant?: string;
     /**
      * CORE-2775: start a FRESH runtime session in a worktree that already exists
      * (`xt attach --fresh`), through this same builder. Everything the launch
@@ -4104,6 +4110,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         layout: opts.layout,
         hasInitialPrompt,
         dispatcherDeps: opts.dispatcherDeps,
+        dispatcherParticipant: opts.dispatcherParticipant,
         restoredDispatcher: existing?.dispatcher,
         placement: resolvedPlacement,
         identityEnv: opts.identityEnv,
@@ -4146,6 +4153,16 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // and an installation for the repo owner. Otherwise the launch keeps the
     // operator identity (no XTRM_ROLE, no transport rewrite).
     const directIdentity = resolveLaunchIdentity({ holder: slug, roleName, cwd: worktreePath, env: opts.identityEnv });
+    // CORE-2831: the same explicit-only dispatcher as the tmux path. `identityEnv`
+    // is the stripped environment a nested launcher (`xt attach --fresh`) passes,
+    // so its attacher identity never becomes the dispatcher.
+    const directDispatcher = buildDispatcherEnvWithResolution(slug, {
+        ...opts.dispatcherDeps,
+        dispatcherParticipant: opts.dispatcherParticipant ?? opts.dispatcherDeps?.dispatcherParticipant,
+        env: opts.dispatcherDeps?.env ?? opts.identityEnv,
+        gitEmail: resolveGitEmail({ cwd: worktreePath }),
+        agentName: path.basename(worktreePath),
+    });
     // CORE-2816: the direct path is a real launch, so it publishes the same
     // identity the tmux plan does. Without this a plain `xt pi` wrote no pane
     // option and exported no XTMUX_AGENT_*, and the pi extension labelled the
@@ -4158,6 +4175,9 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         ...(roleName ? [{ key: '@agent_role', value: roleName }] : []),
         ...(issue ? [{ key: '@agent_issue', value: issue }] : []),
         { key: '@agent_holder', value: slug },
+        ...(directDispatcher.resolution.participant
+            ? [{ key: '@agent_dispatcher', value: directDispatcher.resolution.participant }]
+            : []),
     ];
     const directAgentEnv = buildAgentEnv(directPaneOptions);
     const directPane = callerPaneId();
@@ -4165,7 +4185,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     const launchResult = spawnSync(runtimeCmd, runtimeArgs, {
         cwd: worktreePath,
         stdio: 'inherit',
-        env: { ...stripInheritedLaunchEnv(stripDispatcherEnv(opts.identityEnv ?? process.env)), ...launcherModelResolution(runtime, runtimeArgs, { worktreePath, mainRepoRoot, env: process.env, refuse: refuseModelAfterRollback({ mainRepoRoot, worktreePath, branchName, branchCreatedByLauncher }) }), ...claudeMcpEnv(runtime), ...directSessionEnv, ...directAgentEnv, ...buildDispatcherEnv(slug, { ...opts.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: path.basename(worktreePath) }), ...directIdentity.env, ...piInitialPromptEnv(runtime, hasInitialPrompt), PWD: worktreePath },
+        env: { ...stripInheritedLaunchEnv(stripDispatcherEnv(opts.identityEnv ?? process.env)), ...launcherModelResolution(runtime, runtimeArgs, { worktreePath, mainRepoRoot, env: process.env, refuse: refuseModelAfterRollback({ mainRepoRoot, worktreePath, branchName, branchCreatedByLauncher }) }), ...claudeMcpEnv(runtime), ...directSessionEnv, ...directAgentEnv, ...directDispatcher.env, ...directIdentity.env, ...piInitialPromptEnv(runtime, hasInitialPrompt), PWD: worktreePath },
     });
 
     process.exit(launchResult.status ?? 0);
@@ -4270,6 +4290,8 @@ type TmuxLaunchArgs = {
     hasInitialPrompt?: boolean;
     /** CORE-2726: dispatcher-identity probing seam, forwarded from WorktreeSessionOptions. */
     dispatcherDeps?: DispatcherIdentityDeps;
+    /** CORE-2831: explicit dispatcher participant (`--dispatcher`); absent means the caller's own SUBSTRATE_HOLDER. */
+    dispatcherParticipant?: string;
     /** CORE-2775: the dispatcher restored from the worktree's binding (fresh session); absent for a first launch. */
     restoredDispatcher?: Record<string, string>;
     placement?: ResolvedPlacement;
@@ -4463,7 +4485,13 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // CORE-2390: who dispatched this worker and its Substrate participant name.
     // CORE-2728: the same resolution is persisted on the launch binding, so
     // `xt attach` can restore the ORIGINAL dispatcher later.
-    const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, { ...args.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: path.basename(worktreePath) });
+    const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, {
+        ...args.dispatcherDeps,
+        dispatcherParticipant: args.dispatcherParticipant ?? args.dispatcherDeps?.dispatcherParticipant,
+        env: args.dispatcherDeps?.env ?? args.identityEnv,
+        gitEmail: resolveGitEmail({ cwd: worktreePath }),
+        agentName: path.basename(worktreePath),
+    });
     // CORE-2775: a fresh session in an existing worktree keeps its ORIGINAL dispatcher
     // (the worktree's binding), never the caller's, and writes no second binding.
     const dispatcherEnv = args.restoredDispatcher

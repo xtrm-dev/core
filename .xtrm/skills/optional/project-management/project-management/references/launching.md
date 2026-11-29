@@ -64,10 +64,11 @@ launched under the shared `project-manager` role, or a running session from befo
 
 ### Identity and restore
 
-`xt` exports the dispatcher as three observed labels, never authority: `XTRM_DISPATCHER_PARTICIPANT` is the dispatcher's own
-`SUBSTRATE_HOLDER` (the name a worker messages and claims by, and the only one that names a participant), `XTRM_DISPATCHER_NAME` is the
-display name such as `g04z-lead`, and `XTRM_DISPATCHER_ADDRESS` is its `uds:` socket when it publishes one. `SUBSTRATE_HOLDER=<name>` beside
-them is the worker's OWN holder. Unknown values are absent; nothing is defaulted from the environment.
+`xt` exports the dispatcher as three observed labels, never authority. `XTRM_DISPATCHER_PARTICIPANT` is the participant named by the
+explicit `--dispatcher <participant>` flag, else the caller's own `SUBSTRATE_HOLDER` (the name a worker messages and claims by, and the only
+one that names a participant). It is never discovered from an ancestor process. `XTRM_DISPATCHER_NAME` is the display name of that
+participant's live session, such as `g04z-lead`, and `XTRM_DISPATCHER_ADDRESS` is its `uds:` socket when it publishes one. `SUBSTRATE_HOLDER=<name>`
+beside them is the worker's OWN holder. With neither the flag nor a caller `SUBSTRATE_HOLDER`, all three are absent.
 
 Every launch with `--issue` also records the dispatcher on the Issue's ExecutionBinding (`sb provenance dispatch
 --dispatcher-participant/--dispatcher-session`) and writes that binding's id into the worktree's `.xtrm/session-meta.json`. After a pause,

@@ -339,6 +339,16 @@ describe('role command flags', () => {
     it.each([
         ['pi', createPiCommand],
         ['claude', createClaudeCommand],
+    ] as const)('accepts an explicit --dispatcher on xt %s (CORE-2831)', (_runtime, createCommand) => {
+        const command = createCommand();
+        expect(command.helpInformation()).toContain('--dispatcher <participant>');
+        command.parseOptions(['--dispatcher', 'g04z']);
+        expect(command.opts().dispatcher).toBe('g04z');
+    });
+
+    it.each([
+        ['pi', createPiCommand],
+        ['claude', createClaudeCommand],
     ] as const)('documents --prompt on xt %s', (_runtime, createCommand) => {
         const command = createCommand();
         const help = command.helpInformation();

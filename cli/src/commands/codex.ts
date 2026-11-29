@@ -18,6 +18,7 @@ export function createCodexCommand(): Command {
         .option('--no-yolo', 'Use workspace-write sandboxing with on-request approval')
         .option('--window', 'Open the worker as a detached new window in the caller\'s tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
+        .option('--dispatcher <participant>', 'Substrate participant to stamp as @agent_dispatcher. Default: this caller\'s SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)')
         .allowExcessArguments(true)
         .allowUnknownOption(true)
         .addHelpText('after', `
@@ -41,6 +42,7 @@ Status:
             yolo?: boolean;
             base?: string;
             window?: boolean;
+            dispatcher?: string;
         }, command: Command) => {
             const passthrough = command.args.slice(name === undefined ? 0 : 1);
             await launchCodexWorktreeSession({
@@ -55,6 +57,7 @@ Status:
                 yolo: opts.yolo !== false,
                 base: opts.base,
                 window: opts.window,
+                dispatcherParticipant: opts.dispatcher,
                 passthrough,
             });
         });

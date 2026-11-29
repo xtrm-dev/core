@@ -121,6 +121,7 @@ export function createPiCommand(): Command {
         .option('--workers', 'Place in the first workers* window with capacity, or create the next workers window')
         .option('--session <name>', 'Tmux session used as the placement target')
         .option('--layout <name>', 'Tmux layout for --pane/--workers (default: tiled)')
+        .option('--dispatcher <participant>', 'Substrate participant to stamp as @agent_dispatcher. Default: this caller\'s SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
         .allowExcessArguments(true)
         .allowUnknownOption(true)
@@ -169,6 +170,7 @@ Examples:
             workers?: boolean;
             session?: string;
             layout?: string;
+            dispatcher?: string;
         }) => {
             // Everything after `--` is forwarded verbatim to pi (with guards
             // enforced in the launcher). This is the primary escape hatch for
@@ -198,6 +200,7 @@ Examples:
                 workers: opts.workers,
                 session: opts.session,
                 layout: opts.layout,
+                dispatcherParticipant: opts.dispatcher,
                 passthrough,
             });
         });
