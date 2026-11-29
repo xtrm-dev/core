@@ -376,6 +376,37 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         expect(paneIds()).toEqual(before);
     });
 
+    // CORE-2826 review: `--window --json` without `--no-attach` has two problems, and the
+    // placement refusal answers first — deliberately. Without a session the window cannot be
+    // placed at all, so `--no-attach` alone would not make the launch valid; the refusal is
+    // the actionable answer and it is the one that returns the JSON rejection.
+    it('answers a --window --json launch without --no-attach with the placement refusal', async () => {
+        exitSpy();
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+        const before = paneIds();
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'refwinjson',
+            prompt: 'echo hi',
+            attach: true,
+            json: true,
+            window: true,
+        })).rejects.toThrow('exit:1');
+
+        const diagnostics = [...consoleErrors, ...stderrChunks].join('');
+        expect(diagnostics).toMatch(/--window requires a tmux session/);
+        expect(diagnostics).not.toMatch(/--json requires --no-attach/);
+        const outcome = JSON.parse(String(stdoutSpy.mock.calls.at(-1)?.[0] ?? '{}'));
+        expect(outcome).toMatchObject({
+            status: 'rejected',
+            reason_code: 'window_requires_session',
+            side_effects: [],
+        });
+        expect(worktreeAdds()).toEqual([]);
+        expect(paneIds()).toEqual(before);
+    });
+
     // CORE-2826 review: --workers names a window of a session, so it is refused with its own
     // reason code when no session resolves — never a silent new session reported as ok.
     it('refuses --workers with no session, and reports it under --json', async () => {

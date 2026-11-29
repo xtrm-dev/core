@@ -3430,6 +3430,12 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // silent substitution this issue removed. It runs before the --window checks so one
     // refusal states itself once, with the JSON caller's reason code. Refused before
     // repository discovery, so it costs no worktree, branch or pane.
+    //
+    // It also runs before the `--json`/`--no-attach` rule, deliberately: on a `--window
+    // --json` launch without `--no-attach` the missing session is the blocker `--no-attach`
+    // cannot fix, so the refusal is the actionable answer and the one that still returns the
+    // JSON rejection the caller asked for. With a session resolved there is no refusal, and
+    // the flag rule answers instead.
     if (resolvedPlacement.refusal) {
         if (structuredOutput) {
             process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({

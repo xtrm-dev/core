@@ -205,10 +205,6 @@ function placementTargetId(
 }
 
 /**
- * A launch refused before it created anything (CORE-2826 review). Only the fields a rejection
- * must state are filled: there is no runtime identity, no worktree and no side effect yet.
- */
-/**
  * The mutation a placement performs. A window and a pane are different resources, so the kind
  * names the one the launch would have created (CORE-2826 review).
  */
@@ -218,6 +214,10 @@ function mutationKind(placement: 'session' | 'window' | 'pane'): string {
     return 'interactive-session.pane-placed';
 }
 
+/**
+ * A launch refused before it created anything (CORE-2826 review). Only the fields a rejection
+ * must state are filled: there is no runtime identity, no worktree and no side effect yet.
+ */
 export function buildRefusedLaunchOutcome(input: {
     runtime: 'pi' | 'claude';
     reasonCode: string;
