@@ -292,7 +292,11 @@ describe('Codex worktree launcher', () => {
             // expectations below do not depend on this host's /proc entries.
             await expect(launchCodexWorktreeSession({
                 name: 'win', attach: false, yolo: true, window: true,
-                dispatcherDeps: { readEnviron: () => null },
+                // CORE-2831: the caller's own SUBSTRATE_HOLDER is the declared dispatcher;
+                // the live lookup enriches it from the ancestor's session record.
+                dispatcherDeps: {
+                    readEnviron: (pid: number) => (pid === process.ppid ? { SUBSTRATE_HOLDER: 'coord-self' } : null),
+                },
             })).rejects.toThrow('exit:0');
         } finally {
             for (const [k, v] of Object.entries(saved)) {
@@ -333,16 +337,15 @@ describe('Codex worktree launcher', () => {
         // CORE-2727 (D7): a tmux `-e` cannot clear a key, so the Codex pane command
         // unsets every dispatcher key this launch carries no value for.
         const paneCommand = String(windowArgs[windowArgs.length - 1] ?? '');
-        expect(paneCommand.startsWith('env ')).toBe(true);
         for (const key of DISPATCHER_ENV_KEYS) {
             const carried = String(env[key] ?? '').trim() !== '';
             if (carried) expect(paneCommand).not.toContain(`-u '${key}'`);
             else expect(paneCommand).toContain(`-u '${key}'`);
         }
-        // The dispatcher's participant is not readable here, so it is cleared -
-        // never inherited from the tmux server's environment.
-        expect(env.XTRM_DISPATCHER_PARTICIPANT).toBeUndefined();
-        expect(paneCommand).toContain("-u 'XTRM_DISPATCHER_PARTICIPANT'");
+        // CORE-2831: the caller's declared identity is stamped, never inferred only from
+        // the tmux server environment.
+        expect(env.XTRM_DISPATCHER_PARTICIPANT).toBe('coord-self');
+        expect(paneCommand).not.toContain("-u 'XTRM_DISPATCHER_PARTICIPANT'");
     });
 
     // CORE-2802 (review finding 3): every codex change in this diff is pinned here. The
@@ -1066,6 +1069,7 @@ describe('Codex worktree launcher', () => {
             json: true,
             yolo: false,
             issue: 'CORE-2728',
+            dispatcherParticipant: 'g04z',
             dispatcherDeps: {
                 sessionsDir,
                 startPid: 300,

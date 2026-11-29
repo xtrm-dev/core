@@ -18,6 +18,7 @@ describe('xt codex command', () => {
             '--issue', 'xtrm-123',
             '--model', 'gpt-5.6-codex',
             '--skill', 'multiplexing',
+            '--dispatcher', 'g04z',
             '--no-attach',
             '--json',
             '--', '--search',
@@ -39,6 +40,7 @@ describe('xt codex command', () => {
             workers: undefined,
             session: undefined,
             layout: undefined,
+            dispatcherParticipant: 'g04z',
             passthrough: ['--search'],
         });
     });

@@ -24,6 +24,7 @@ export function createCodexCommand(): Command {
         .option('--session <name>', 'Tmux session used as the placement target')
         .option('--layout <name>', 'Tmux layout for --pane/--workers (default: tiled)')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
+        .option('--dispatcher <participant>', 'Substrate participant to stamp as @agent_dispatcher. Default: this caller\'s SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)')
         .allowExcessArguments(true)
         .allowUnknownOption(true)
         .addHelpText('after', `
@@ -53,6 +54,7 @@ Status:
             workers?: boolean;
             session?: string;
             layout?: string;
+            dispatcher?: string;
         }, command: Command) => {
             const passthrough = command.args.slice(name === undefined ? 0 : 1);
             await launchCodexWorktreeSession({
@@ -72,6 +74,7 @@ Status:
                 workers: opts.workers,
                 session: opts.session,
                 layout: opts.layout,
+                dispatcherParticipant: opts.dispatcher,
                 passthrough,
             });
         });

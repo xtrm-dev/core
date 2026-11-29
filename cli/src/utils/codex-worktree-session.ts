@@ -88,6 +88,12 @@ export interface CodexWorktreeSessionOptions {
      * of depending on the host's real ancestors. Omitted in production.
      */
     dispatcherDeps?: DispatcherIdentityDeps;
+    /**
+     * CORE-2831: the Substrate participant this launch stamps as `@agent_dispatcher`
+     * (`--dispatcher`). When absent, the caller's own `SUBSTRATE_HOLDER` is its
+     * declared identity; a caller with neither leaves the dispatcher unset.
+     */
+    dispatcherParticipant?: string;
     /** CORE-2775: start a FRESH Codex session in this existing worktree (`xt attach --fresh`); nothing is created or removed. */
     existingWorktree?: ExistingWorktree;
     /** CORE-2792: the environment the identity resolver reads; see WorktreeSessionOptions.identityEnv. */
@@ -584,7 +590,13 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     // CORE-2528: role App identity when this host has the App and its installation
     // covers the repo owner; otherwise the operator identity, as before.
     const launchIdentity = resolveLaunchIdentity({ holder: slug, roleName, cwd: worktreePath, forwardInherited: true, env: opts.identityEnv });
-    const dispatcher = buildDispatcherEnvWithResolution(slug, { ...opts.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: path.basename(worktreePath) });
+    const dispatcher = buildDispatcherEnvWithResolution(slug, {
+        ...opts.dispatcherDeps,
+        dispatcherParticipant: opts.dispatcherParticipant ?? opts.dispatcherDeps?.dispatcherParticipant,
+        env: opts.dispatcherDeps?.env ?? opts.identityEnv,
+        gitEmail: resolveGitEmail({ cwd: worktreePath }),
+        agentName: path.basename(worktreePath),
+    });
     const dispatcherEnv = existing ? withRestoredDispatcher(dispatcher.env, existing.dispatcher) : dispatcher.env;
     if (opts.issue && !existing) {
         // CORE-2728: persist who dispatched this Codex worker before it starts, from
