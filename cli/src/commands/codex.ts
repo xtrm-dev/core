@@ -19,6 +19,7 @@ export function createCodexCommand(): Command {
         .option('--new-session', 'Open the worker in a fresh detached tmux session (default outside $TMUX)')
         .option('--ns', 'Alias for --new-session')
         .option('--window', 'Open the worker as a detached new window in the caller\'s tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>')
+        .option('--window-name <name>', 'Place in window <name> of the resolved session, creating it when missing')
         .option('--pane <target>', 'Split into an existing tmux window (session:window, window name, or pane id)')
         .option('--workers', 'Place in the first workers* window with capacity, or create the next workers window')
         .option('--no-follow', 'Do not switch the client to the placed pane (default: an interactive targeted launch follows)')
@@ -53,6 +54,7 @@ Status:
             window?: boolean;
             pane?: string;
             workers?: boolean;
+            windowName?: string;
             session?: string;
             layout?: string;
             follow?: boolean;
@@ -74,6 +76,7 @@ Status:
                 window: opts.window,
                 pane: opts.pane,
                 workers: opts.workers,
+                windowName: opts.windowName,
                 session: opts.session,
                 layout: opts.layout,
                 follow: opts.follow === false ? false : undefined,

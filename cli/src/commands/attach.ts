@@ -559,15 +559,6 @@ export function buildFreshLaunchOptions(
     };
 }
 
-/**
- * The placement surface attach forwards to the Codex launcher: this intersection keeps the
- * forwarding typed until the launcher's own option type names named-window and follow placement.
- */
-type CodexAttachLaunchOptions = Parameters<typeof launchCodexWorktreeSession>[0] & {
-    windowName?: string;
-    follow?: boolean;
-};
-
 /** One xtrm.command-outcome.v1 refusal on stdout; the runtime is omitted when it is not known yet. */
 function emitAttachRefusal(
     structured: boolean | undefined,
@@ -703,7 +694,7 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                         process.exit(1);
                     }
                     // --new-session is implied: the Codex launcher always creates its own session.
-                    const codexLaunch: CodexAttachLaunchOptions = {
+                    const codexLaunch: Parameters<typeof launchCodexWorktreeSession>[0] = {
                         role: launch.role, issue: launch.issue, prompt: launch.prompt, model: launch.model,
                         pane: launch.pane, workers: launch.workers, windowName: launch.windowName,
                         session: launch.session, layout: launch.layout, follow: launch.follow,

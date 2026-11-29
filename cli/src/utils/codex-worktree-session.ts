@@ -77,6 +77,8 @@ export interface CodexWorktreeSessionOptions {
     newSession?: boolean;
     /** Split into an existing tmux window: session:window, window name, or pane id (CORE-2829). */
     pane?: string;
+    /** Place in window <name> of the resolved session, creating it when missing (CORE-2843, CORE-2847). */
+    windowName?: string;
     /** Do not switch the client to the placed pane (CORE-2851); default: an interactive targeted launch follows. */
     follow?: boolean;
     /** Place in the first workers* window with capacity, or create the next workers window (CORE-2829). */
@@ -345,6 +347,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         pane: opts.pane,
         workers: opts.workers,
         window,
+        windowName: opts.windowName,
         session: opts.session,
         layout: opts.layout,
         follow: opts.follow,

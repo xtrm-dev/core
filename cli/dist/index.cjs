@@ -70645,9 +70645,17 @@ function refuseModelAfterRollback(worktree, refusal) {
 }
 var ProvisioningRefusal = class extends Error {
 };
+function invalidLayoutMessage(layout) {
+  try {
+    validateLayout(layout);
+    return null;
+  } catch (error62) {
+    return error62 instanceof Error ? error62.message : String(error62);
+  }
+}
 function outcomePlacement(kind) {
   if (kind === "pane") return "pane";
-  if (kind === "window" || kind === "workers") return "window";
+  if (kind === "window" || kind === "named-window" || kind === "workers") return "window";
   return "session";
 }
 function rollbackLauncherWorktree(mainRepoRoot, worktreePath, branchName, deleteBranch) {
@@ -70907,7 +70915,14 @@ async function launchWorktreeSession(opts) {
     attach = subordinate.attach;
     child = subordinate.child;
   }
-  validateLayout(opts.layout);
+  const layoutError = invalidLayoutMessage(opts.layout);
+  if (layoutError) {
+    refuseStructuredLaunch("invalid_layout", layoutError);
+    console.error(kleur_default.red(`
+  \u2717 ${layoutError}
+`));
+    process.exit(1);
+  }
   const resolvedPlacement = resolvePlacement({
     role: roleName,
     pane: opts.pane,
@@ -71513,7 +71528,14 @@ async function launchTmuxSession(args) {
     hasInitialPrompt = false
   } = args;
   const insideTmux = Boolean(process.env.TMUX);
-  validateLayout(layout);
+  const layoutError = invalidLayoutMessage(layout);
+  if (layoutError) {
+    emitLaunchRefusal({ structured: structuredOutput, runtime, reasonCode: "invalid_layout", summary: layoutError });
+    console.error(kleur_default.red(`
+  \u2717 ${layoutError}
+`));
+    process.exit(1);
+  }
   const placement = args.placement ?? resolvePlacement({ role: args.mode === "role" ? args.requestedRole ?? args.role.name : void 0, pane, workers, window, windowName, session, layout, follow: follow2, newSession, insideTmux });
   const seatSocket = placement.socketArgs;
   const placementKind = placement.kind;
@@ -74833,7 +74855,8 @@ async function launchCodexWorktreeSession(opts) {
   });
   if (!optionCheck.ok) fail2(optionCheck.reasonCode, optionCheck.error);
   if (opts.role && opts.issue && opts.prompt) fail2("issue_prompt_conflict", "--issue and --prompt are mutually exclusive with --role");
-  validateLayout(opts.layout);
+  const layoutError = invalidLayoutMessage(opts.layout);
+  if (layoutError) fail2("invalid_layout", layoutError);
   const window = Boolean(opts.window);
   if (window && opts.newSession) fail2("window_new_session_conflict", "--window cannot combine with --new-session");
   const resolvedPlacement = resolvePlacement({
@@ -74841,8 +74864,10 @@ async function launchCodexWorktreeSession(opts) {
     pane: opts.pane,
     workers: opts.workers,
     window,
+    windowName: opts.windowName,
     session: opts.session,
     layout: opts.layout,
+    follow: opts.follow,
     newSession: opts.newSession,
     insideTmux: Boolean(process.env.TMUX)
   });
@@ -75199,9 +75224,9 @@ async function launchCodexWorktreeSession(opts) {
   if (effectiveWindow || placementTargeted) {
     removeSignalCleanup();
     const placedIdentity = callerSessionIdentity(paneId, seatSocket);
+    const followSession = placedIdentity.sessionName ?? windowIdentity?.sessionName ?? placement.session ?? "";
     if (structured) {
-      const placedSessionName = placedIdentity.sessionName ?? windowIdentity?.sessionName ?? placement.session ?? "";
-      if (!placedSessionName) cleanupAndFail("Could not resolve placed tmux session identity");
+      if (!followSession) cleanupAndFail("Could not resolve placed tmux session identity");
       const placementKind = placement.kind === "pane" ? "pane" : (placement.kind === "workers" || placement.kind === "named-window") && placement.existingWindow ? "pane" : "window";
       const version3 = (0, import_node_child_process19.spawnSync)(executable, ["--version"], {
         cwd: worktreePath,
@@ -75213,7 +75238,7 @@ async function launchCodexWorktreeSession(opts) {
         runtimeVersion: version3.status === 0 ? sanitizeRuntimeVersion((version3.stdout ?? "").trim()) : null,
         threadId: session?.threadId ?? null,
         sessionSlug: slug,
-        sessionName: placedSessionName,
+        sessionName: followSession,
         tmuxSessionId: placedIdentity.sessionId ?? null,
         paneId,
         worktreePath,
@@ -75230,6 +75255,17 @@ async function launchCodexWorktreeSession(opts) {
     } else {
       process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ""}:${paneId}
 `);
+    }
+    if (followSession && shouldFollowPlacedPane({
+      follow: placement.follow,
+      attach,
+      json: structured,
+      insideTmux: Boolean(process.env.TMUX),
+      stdoutIsTty: Boolean(process.stdout.isTTY)
+    })) {
+      (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", followSession], { stdio: "pipe" });
+      (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
+      (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId], { stdio: "pipe" });
     }
     process.exit(0);
   }
@@ -75275,7 +75311,7 @@ async function launchCodexWorktreeSession(opts) {
 
 // src/commands/codex.ts
 function createCodexCommand() {
-  return new Command("codex").description("EXPERIMENTAL: launch Codex in an xt-owned worktree with persisted hook trust").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch Codex with a Specialists role").option("--issue <id>", "Bind an issue to the session; with --role, render it as the initial task").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use text as the initial user prompt").option("--model <name>", "Forward --model to Codex").option("--skill <name-or-path>", "Invoke an additional $skill-name at startup (repeatable)", (value, previous) => [...previous, value], []).option("--no-attach", "Create the tmux session detached").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object").option("--yolo", "Disable sandboxing and approval prompts (default)", true).option("--no-yolo", "Use workspace-write sandboxing with on-request approval").option("--new-session", "Open the worker in a fresh detached tmux session (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
+  return new Command("codex").description("EXPERIMENTAL: launch Codex in an xt-owned worktree with persisted hook trust").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch Codex with a Specialists role").option("--issue <id>", "Bind an issue to the session; with --role, render it as the initial task").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use text as the initial user prompt").option("--model <name>", "Forward --model to Codex").option("--skill <name-or-path>", "Invoke an additional $skill-name at startup (repeatable)", (value, previous) => [...previous, value], []).option("--no-attach", "Create the tmux session detached").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object").option("--yolo", "Disable sandboxing and approval prompts (default)", true).option("--no-yolo", "Use workspace-write sandboxing with on-request approval").option("--new-session", "Open the worker in a fresh detached tmux session (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "Place in window <name> of the resolved session, creating it when missing").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--no-follow", "Do not switch the client to the placed pane (default: an interactive targeted launch follows)").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
 Safety:
   The default --yolo profile emits --dangerously-bypass-approvals-and-sandbox.
   --no-yolo emits --sandbox workspace-write --ask-for-approval on-request.
@@ -75300,8 +75336,10 @@ Status:
       window: opts.window,
       pane: opts.pane,
       workers: opts.workers,
+      windowName: opts.windowName,
       session: opts.session,
       layout: opts.layout,
+      follow: opts.follow === false ? false : void 0,
       dispatcherParticipant: opts.dispatcher,
       passthrough
     });
@@ -81462,8 +81500,10 @@ async function releasePane(opts) {
   const actor = opts.confirmedBy?.trim() || void 0;
   let socketArgs = [];
   const refuse = (detail, worktree) => {
-    notify(detail, opts.paneId, socketArgs);
-    logEvent({ action: "refused", pane: opts.paneId, actor, worktree, detail });
+    if (!opts.dryRun) {
+      notify(detail, opts.paneId, socketArgs);
+      logEvent({ action: "refused", pane: opts.paneId, actor, worktree, detail });
+    }
     return { action: "refused", paneId: opts.paneId, ...worktree ? { worktree } : {}, blockers: [], detail };
   };
   const paneError = validatePaneId(opts.paneId);
@@ -83814,7 +83854,7 @@ function cleanField(value) {
 
 // src/utils/launch-placement-options.ts
 function addPlacementOptions(command) {
-  return command.option("--window-name <name>", "With --fresh, name the detached window").option("--pane <target>", "With --fresh, split into an existing window").option("--workers", "With --fresh, place in a workers* window").option("--session <name>", "With --fresh, select the placement session").option("--layout <name>", "With --fresh, select the placement layout");
+  return command.option("--window-name <name>", "With --fresh: name the new window opened by --window; alone, place in window <name> of the resolved session, creating it if missing (overflow <name>-2)").option("--pane <target>", "With --fresh, split into an existing window").option("--workers", "With --fresh, place in a workers* window").option("--session <name>", "With --fresh, select the placement session").option("--layout <name>", "With --fresh, select the placement layout").option("--no-follow", "With --fresh: do not switch the client to the placed pane (default: an interactive targeted launch follows)");
 }
 
 // src/commands/attach.ts
@@ -83978,6 +84018,7 @@ function freshOnlyOptions(opts) {
   if (opts.windowName !== void 0) given.push("--window-name");
   if (opts.session !== void 0) given.push("--session");
   if (opts.layout !== void 0) given.push("--layout");
+  if (opts.follow === false) given.push("--no-follow");
   if (opts.parent !== void 0) given.push("--parent");
   if (opts.json) given.push("--json");
   if (opts.attach === false) given.push("--no-attach");
@@ -84037,6 +84078,7 @@ function buildFreshLaunchOptions(target, opts, deps = {}) {
     windowName: opts.windowName,
     session: opts.session,
     layout: opts.layout,
+    follow: opts.follow === false ? false : void 0,
     parent: opts.parent,
     json: Boolean(opts.json),
     passthrough: opts.passthrough,
@@ -84050,8 +84092,15 @@ function buildFreshLaunchOptions(target, opts, deps = {}) {
     }
   };
 }
+function emitAttachRefusal(structured, reasonCode, summary2, runtime) {
+  if (!structured) return;
+  const outcome = buildRefusedLaunchOutcome({ runtime: runtime ?? "pi", reasonCode, summary: refusalSummaryText(summary2) });
+  if (runtime === void 0) delete outcome.runtime;
+  process.stdout.write(`${JSON.stringify(outcome)}
+`);
+}
 function createAttachCommand() {
-  return addPlacementOptions(new Command("attach")).description("Re-attach to an existing xt worktree and resume its Claude, Pi, or Codex session").argument("[name]", 'Worktree slug, directory name, or branch to attach to (e.g. "7trm", "core-xt-pi-7trm", or "fix/my-branch")').option("--fresh", "Start a NEW session in the existing worktree (not --continue), through the same launcher as xt claude|pi: same env, runtime args and pane options; identity restores from the worktree binding").option("--role <name>", "Resume as this specialist role, or with --fresh launch as it (default: the role the launch ledger records; a role only the worktree record names is never restored)").option("--model <name>", "With --fresh: forward --model <name> to the runtime").option("--prompt <text|@file>", "With --fresh: the initial user prompt, or @<file> to read it from a file").option("--issue <id>", "With --fresh: the Issue to bind (default: the one the worktree was launched for); metadata only, the prompt is yours").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--window", "With --fresh, open a detached window in the current session; prints <session>:<pane_id>").option("--new-session", "With --fresh: force a new session").option("--no-attach", "With --fresh: create the session detached and print session:pane").option("--json", "With --fresh: emit one xtrm.command-outcome.v1 object on stdout (attach answers --no-attach itself and forwards the flag to the launcher); human text stays on stderr").option("--parent <target>", "With --fresh: @agent_parent_session of the pane (session name or id)").addHelpText("after", `
+  return addPlacementOptions(new Command("attach")).description("Re-attach to an existing xt worktree and resume its Claude, Pi, or Codex session").argument("[name]", 'Worktree slug, directory name, or branch to attach to (e.g. "7trm", "core-xt-pi-7trm", or "fix/my-branch")').option("--fresh", "Start a NEW session in the existing worktree (not --continue), through the same launcher as xt claude|pi: same env, runtime args and pane options; identity restores from the worktree binding").option("--role <name>", "Resume as this specialist role, or with --fresh launch as it (default: the role the launch ledger records; a role only the worktree record names is never restored)").option("--model <name>", "With --fresh: forward --model <name> to the runtime").option("--prompt <text|@file>", "With --fresh: the initial user prompt, or @<file> to read it from a file").option("--issue <id>", "With --fresh: the Issue to bind (default: the one the worktree was launched for); metadata only, the prompt is yours").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--window", "With --fresh, open a detached window in the current session; prints <session>:<pane_id>").option("--new-session", "With --fresh: force a new session").option("--no-attach", "With --fresh: create the session detached and print session:pane").option("--json", "Emit one xtrm.command-outcome.v1 object on stdout (refusals included; with --fresh attach answers --no-attach itself and forwards the flag to the launcher); human text stays on stderr").option("--parent <target>", "With --fresh: @agent_parent_session of the pane (session name or id)").addHelpText("after", `
 Without --fresh, xt attach resumes the worktree's previous conversation; with --fresh it
 starts a new one with the same launch settings. Example: xt attach worker-name --fresh --workers --no-attach
 `).option("--yolo", "With --fresh on a Codex worktree: disable sandboxing and approval prompts (default)").option("--no-yolo", "With --fresh on a Codex worktree: workspace-write sandbox with on-request approval").allowExcessArguments(true).action(async (name, opts, command) => {
@@ -84062,10 +84111,15 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
       console.error(kleur_default.red(`
   \u2717 ${what}
 `));
+      emitAttachRefusal(opts.json, "fresh_flags_require_fresh", what);
       process.exit(1);
     }
     if (opts.fresh && !name) {
-      console.error(kleur_default.red("\n  \u2717 --fresh needs the worktree name (no interactive picker for a restart)\n"));
+      const message = "--fresh needs the worktree name (no interactive picker for a restart)";
+      console.error(kleur_default.red(`
+  \u2717 ${message}
+`));
+      emitAttachRefusal(opts.json, "fresh_name_required", message);
       process.exit(1);
     }
     const repoRoot = getRepoRoot(process.cwd());
@@ -84078,10 +84132,15 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
     if (name) {
       const found = matchWorktree(worktrees, name);
       if (!found) {
+        const message = `No xt worktree found matching "${name}"`;
         console.error(kleur_default.red(`
-  \u2717 No xt worktree found matching "${name}"
+  \u2717 ${message}
 `));
-        console.log(kleur_default.dim("  Run: xt worktree list\n"));
+        if (opts.json) {
+          emitAttachRefusal(true, "worktree_not_found", message);
+        } else {
+          console.log(kleur_default.dim("  Run: xt worktree list\n"));
+        }
         process.exit(1);
       }
       target = found;
@@ -84123,9 +84182,11 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
       try {
         launch2 = buildFreshLaunchOptions(target, { ...opts, passthrough: extra });
       } catch (error62) {
+        const message = error62 instanceof Error ? error62.message : String(error62);
         console.error(kleur_default.red(`
-  \u2717 ${error62 instanceof Error ? error62.message : String(error62)}
+  \u2717 ${message}
 `));
+        emitAttachRefusal(opts.json, "fresh_launch_options_invalid", message, runtime);
         process.exit(1);
       }
       launch2.runtime = runtime === "pi" ? "pi" : "claude";
@@ -84134,11 +84195,17 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
           console.error(kleur_default.red("\n  \u2717 --parent is not supported for a Codex session\n"));
           process.exit(1);
         }
-        await launchCodexWorktreeSession({
+        const codexLaunch = {
           role: launch2.role,
           issue: launch2.issue,
           prompt: launch2.prompt,
           model: launch2.model,
+          pane: launch2.pane,
+          workers: launch2.workers,
+          windowName: launch2.windowName,
+          session: launch2.session,
+          layout: launch2.layout,
+          follow: launch2.follow,
           attach: launch2.attach,
           window: launch2.window,
           yolo: opts.yolo !== false,
@@ -84146,7 +84213,8 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
           passthrough: extra,
           existingWorktree: launch2.existingWorktree,
           identityEnv: launch2.identityEnv
-        });
+        };
+        await launchCodexWorktreeSession(codexLaunch);
       } else {
         await launchWorktreeSession(launch2);
       }
