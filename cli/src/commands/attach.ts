@@ -23,7 +23,8 @@ import {
 import { buildGitIdentityEnv, resolveGitEmail } from '../core/git-identity.js';
 import { isValidRoleName, resolveLaunchIdentity } from '../core/launch-identity.js';
 import { loadRoleMap, resolveAgentRole } from '../core/identity-roles.js';
-import { readLaunchLedger, taskWithRole } from '../core/session-launch.js';
+import { readPreLossPaneIdentity } from '../core/pre-loss-pin.js';
+import { readLaunchLedger, taskWithRole, writeLaunchLedger } from '../core/session-launch.js';
 import { buildSessionIdentityEnv, resolveCurrentTmuxSessionIdentity } from '../core/session-identity.js';
 import { addPlacementOptions } from '../utils/launch-placement-options.js';
 import type { WorktreeInfo } from './worktree.js';
@@ -689,11 +690,15 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
             if (trusted.ignoredRecordRole) {
                 console.error(kleur.yellow(`  ⚠ the worktree record names role '${trusted.ignoredRecordRole}' but the launch ledger names none or disagrees; ignoring the record's role (pass --role ${trusted.ignoredRecordRole} to restore it)`));
             }
+            // CORE-2812: the pre-loss pin is the last resort for identity the
+            // ledger does not hold — a worktree launched before the ledger existed,
+            // or whose role was set on the pane at runtime. The ledger still wins.
+            const pinIdentity = readPreLossPaneIdentity(holderFromWorktreePath(target.path) ?? '');
             // Review item 1: a role the durable ledger does not name is never
             // restored from the worker's own file. The operator can still ask for
             // it explicitly, and that flag is validated like a launch's --role.
             const requestedRole = parseAttachRole(opts.role) ?? '';
-            const effectiveRole = requestedRole || launch?.role || null;
+            const effectiveRole = requestedRole || launch?.role || pinIdentity?.role || null;
             const launchForRestore: SessionLaunchMeta | null = effectiveRole && effectiveRole !== launch?.role
                 ? { ...(launch ?? {}), role: effectiveRole, task: taskWithRole(launch?.task, effectiveRole) }
                 : launch;
@@ -791,6 +796,21 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                 }
             }
 
+            // CORE-2812: an explicit --role is durable, so the next attach (and the
+            // next server loss) does not depend on this pane surviving. Written
+            // after every identity refusal, so a resume that will not run cannot
+            // leave a role behind for the next one. The ledger is merged, never
+            // replaced: it is the only file attach trusts for identity.
+            if (requestedRole) {
+                const ledger = readLaunchLedger(homedir(), target.path) ?? {};
+                writeLaunchLedger(homedir(), target.path, runtime, {
+                    ...ledger,
+                    role: requestedRole,
+                    requestedRole,
+                    task: taskWithRole(ledger.task ?? launch?.task, requestedRole),
+                });
+            }
+
             console.log(t.bold(`\n  Attaching to ${branch}`));
             console.log(kleur.dim(`  runtime: ${runtime}  (resuming session)`));
             console.log(kleur.dim(`  path:    ${target.path}\n`));
@@ -826,7 +846,7 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                 launch: launchForRestore,
                 worktreePath: target.path,
                 branch,
-                issue: issue?.ref ?? (record?.issue ?? (record as { bead?: string } | null)?.bead) ?? null,
+                issue: issue?.ref ?? (record?.issue ?? (record as { bead?: string } | null)?.bead) ?? pinIdentity?.issue ?? null,
                 holder: holderFromWorktreePath(target.path),
                 dispatcher: restoredDispatcher.XTRM_DISPATCHER_PARTICIPANT ?? null,
                 // XTRM-1069: a resumed pane's parent session is the session it now
