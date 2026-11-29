@@ -219,7 +219,7 @@ function mutationKind(placement: 'session' | 'window' | 'pane'): string {
 }
 
 export function buildRefusedLaunchOutcome(input: {
-    runtime: 'pi' | 'claude';
+    runtime: 'pi' | 'claude' | 'codex';
     reasonCode: string;
     summary: string;
     placement?: 'session' | 'window' | 'pane';

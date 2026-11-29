@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DISPATCHER_ENV_KEYS, attachDispatcherEnv } from '../core/dispatcher-identity.js';
 import { resolveWorkerIssueRef } from '../commands/attach.js';
+import type { CodexWorktreeSessionOptions } from '../utils/codex-worktree-session.js';
 
 const mocked = vi.hoisted(() => ({ spawnSync: vi.fn() }));
 
@@ -348,7 +349,19 @@ describe('Codex worktree launcher', () => {
     // placement rule resolves the dispatcher's session from an identity the caller carries,
     // so `--window` no longer needs `$TMUX`; the window, the exported identity and the
     // printed `<session>:<pane>` all name the RESOLVED session, never the dead client one.
-    function codexWindowHarness(sessionAnswers: { pane?: string; name?: string }) {
+    function setPaneOption(calls: string[][], key: string): string | undefined {
+        return calls.find((call) => call[0] === 'tmux' && call.includes('set-option') && call.includes(key))?.at(-1);
+    }
+
+    function codexWindowHarness(
+        sessionAnswers: { pane?: string; name?: string },
+        options: {
+            launch?: Partial<CodexWorktreeSessionOptions>;
+            listWindows?: string;
+            listSessions?: string;
+            placedPane?: string;
+        } = {},
+    ) {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xtrm-codex-place-'));
         roots.push(repoRoot);
         const codexHome = path.join(repoRoot, 'codex-home');
@@ -360,6 +373,7 @@ describe('Codex worktree launcher', () => {
         process.chdir(repoRoot);
         const calls: string[][] = [];
         const printed: string[] = [];
+        const placedPane = options.placedPane ?? '%21';
         mocked.spawnSync.mockImplementation((command: string, args: string[] = []) => {
             // Record the RAW argv: the `-S` binding is part of what this test proves.
             calls.push([command, ...args]);
@@ -373,8 +387,24 @@ describe('Codex worktree launcher', () => {
             if (command === 'git' && joined.startsWith('show-ref --verify')) return { status: 1, stdout: '', stderr: '' };
             if (command === 'git' && args[0] === 'config' && args[1] === '--get') return { status: 0, stdout: 'op@example.com\n', stderr: '' };
             if (command === 'git' && args[0] === 'worktree') { fs.ensureDirSync(worktreePath); return { status: 0, stdout: '', stderr: '' }; }
-            if (command === 'tmux' && args[0] === 'new-window') return { status: 0, stdout: '%21\n', stderr: '' };
+            if (command === 'tmux' && args[0] === 'has-session') return { status: 1, stdout: '', stderr: '' };
+            if (command === 'tmux' && args[0] === 'new-window') return { status: 0, stdout: `${placedPane}\n`, stderr: '' };
+            if (command === 'tmux' && args[0] === 'split-window') return { status: 0, stdout: `${placedPane}\n`, stderr: '' };
+            if (command === 'tmux' && args[0] === 'new-session') return { status: 0, stdout: '', stderr: '' };
+            if (command === 'tmux' && args[0] === 'list-windows') return { status: 0, stdout: `${options.listWindows ?? ''}\n`, stderr: '' };
+            if (command === 'tmux' && args[0] === 'list-sessions') return { status: 0, stdout: `${options.listSessions ?? 'coord-sess|$42'}\n`, stderr: '' };
+            if (command === 'tmux' && args[0] === 'list-panes') return { status: 0, stdout: `${placedPane}\n`, stderr: '' };
+            if (command === 'tmux' && args[0] === 'wait-for' && args[1] === '-S') {
+                const sessions = path.join(codexHome, 'sessions', '2026', '11', '29');
+                fs.ensureDirSync(sessions);
+                fs.writeFileSync(path.join(sessions, 'rollout.jsonl'), `${JSON.stringify({
+                    type: 'session_meta',
+                    payload: { id: '019fc3bc-fb7a-7ae0-9536-125624bf7270', timestamp: new Date().toISOString(), cwd: worktreePath },
+                })}\n`);
+                return { status: 0, stdout: '', stderr: '' };
+            }
             if (command === 'tmux' && args[0] === 'display-message') {
+                if (joined.includes('window_id')) return { status: 0, stdout: '@7\n', stderr: '' };
                 return { status: 0, stdout: `${joined.includes('session_name') ? sessionAnswers.name ?? 'coord-sess' : sessionAnswers.pane ?? '$42'}\n`, stderr: '' };
             }
             return { status: 0, stdout: '', stderr: '' };
@@ -391,6 +421,7 @@ describe('Codex worktree launcher', () => {
                 await expect(launchCodexWorktreeSession({
                     name: 'place', attach: false, yolo: true, window: true,
                     dispatcherDeps: { readEnviron: () => null },
+                    ...options.launch,
                 })).rejects.toThrow('exit:0');
             },
         };
@@ -476,6 +507,117 @@ describe('Codex worktree launcher', () => {
             }
         }
         expect(errors.join(' ')).toContain('--window requires a tmux session');
+    });
+
+    it('--pane splits the requested target and emits the placed-pane outcome (CORE-2829)', async () => {
+        const h = codexWindowHarness(
+            { pane: '$42', name: 'operator' },
+            { launch: { window: false, pane: 'operator:0', layout: 'main-vertical', json: true }, placedPane: '%31' },
+        );
+        await h.launch();
+
+        const splitCall = h.calls.find((call) => call.includes('split-window'));
+        const splitAt = splitCall?.indexOf('split-window') ?? -1;
+        expect(splitCall?.slice(splitAt, splitAt + 8)).toEqual([
+            'split-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'operator:0', '-c',
+        ]);
+        expect(splitCall?.[splitAt + 8]).toContain('-xt-codex-place');
+        expect(h.calls.some((call) => call[0] === 'tmux' && call.includes('select-layout') && call.includes('%31') && call.includes('main-vertical'))).toBe(true);
+        expect(setPaneOption(h.calls, '@agent_parent_session')).toBe('$42');
+        expect(setPaneOption(h.calls, '@agent_worktree')).toContain('-xt-codex-place');
+        expect(setPaneOption(h.calls, '@agent_branch')).toBe('xt/place');
+
+        const outcome = JSON.parse(h.printed.join(''));
+        expect(outcome.identity).toMatchObject({ session_name: 'operator', tmux_session_id: '$42', pane_id: '%31' });
+        expect(outcome.authoritative_mutation).toEqual({ completed: true, kind: 'interactive-session.pane-placed' });
+        expect(outcome.side_effects).toEqual(expect.arrayContaining([
+            { kind: 'tmux.pane.created', status: 'ok', id: '%31' },
+        ]));
+    });
+
+    it('--window --session opens the window in the named session (CORE-2829)', async () => {
+        const h = codexWindowHarness(
+            { pane: '$42', name: 'operator' },
+            { launch: { window: true, session: 'operator', layout: 'even-horizontal', json: true }, placedPane: '%41' },
+        );
+        await h.launch();
+
+        const windowCall = h.calls.find((call) => call.includes('new-window'));
+        const windowAt = windowCall?.indexOf('new-window') ?? -1;
+        expect(windowCall?.slice(windowAt, windowAt + 7)).toEqual(['new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'operator:']);
+        expect(h.calls.some((call) => call[0] === 'tmux' && call.includes('select-layout') && call.includes('%41') && call.includes('even-horizontal'))).toBe(true);
+        expect(setPaneOption(h.calls, '@agent_parent_session')).toBe('$42');
+        expect(setPaneOption(h.calls, '@agent_worktree')).toContain('-xt-codex-place');
+        expect(setPaneOption(h.calls, '@agent_branch')).toBe('xt/place');
+
+        const outcome = JSON.parse(h.printed.join(''));
+        expect(outcome.identity).toMatchObject({ session_name: 'operator', tmux_session_id: '$42', pane_id: '%41' });
+        expect(outcome.authoritative_mutation).toEqual({ completed: true, kind: 'interactive-session.window-created' });
+        expect(outcome.side_effects).toEqual(expect.arrayContaining([
+            { kind: 'tmux.window.created', status: 'ok', id: '@7' },
+        ]));
+    });
+
+    it('--workers fills an existing workers window (CORE-2829)', async () => {
+        const h = codexWindowHarness(
+            { pane: '$42', name: 'operator' },
+            { launch: { window: false, workers: true, session: 'operator', json: true }, listWindows: '@3|workers|1', placedPane: '%51' },
+        );
+        await h.launch();
+
+        const splitCall = h.calls.find((call) => call.includes('split-window'));
+        const splitAt = splitCall?.indexOf('split-window') ?? -1;
+        expect(splitCall?.slice(splitAt, splitAt + 7)).toEqual(['split-window', '-d', '-P', '-F', '#{pane_id}', '-t', '@3']);
+        expect(setPaneOption(h.calls, '@agent_parent_session')).toBe('$42');
+        expect(setPaneOption(h.calls, '@agent_worktree')).toContain('-xt-codex-place');
+        expect(setPaneOption(h.calls, '@agent_branch')).toBe('xt/place');
+
+        const outcome = JSON.parse(h.printed.join(''));
+        expect(outcome.identity).toMatchObject({ session_name: 'operator', tmux_session_id: '$42', pane_id: '%51' });
+        expect(outcome.authoritative_mutation).toEqual({ completed: true, kind: 'interactive-session.pane-placed' });
+        expect(outcome.side_effects).toEqual(expect.arrayContaining([
+            { kind: 'tmux.pane.created', status: 'ok', id: '%51' },
+        ]));
+    });
+
+    it('--workers opens a fresh workers window when none has room (CORE-2829)', async () => {
+        const h = codexWindowHarness(
+            { pane: '$42', name: 'operator' },
+            { launch: { window: false, workers: true, session: 'operator', json: true }, listWindows: '@3|main|1', placedPane: '%52' },
+        );
+        await h.launch();
+
+        const windowCall = h.calls.find((call) => call.includes('new-window'));
+        const windowAt = windowCall?.indexOf('new-window') ?? -1;
+        expect(windowCall?.slice(windowAt, windowAt + 9)).toEqual([
+            'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'operator:', '-n', 'workers',
+        ]);
+
+        const outcome = JSON.parse(h.printed.join(''));
+        expect(outcome.identity).toMatchObject({ session_name: 'operator', tmux_session_id: '$42', pane_id: '%52' });
+        expect(outcome.authoritative_mutation).toEqual({ completed: true, kind: 'interactive-session.window-created' });
+        expect(outcome.side_effects).toEqual(expect.arrayContaining([
+            { kind: 'tmux.window.created', status: 'ok', id: '@7' },
+        ]));
+    });
+
+    it('--new-session creates the named detached session and emits the session outcome (CORE-2829)', async () => {
+        const h = codexWindowHarness(
+            { pane: '$42', name: 'codex-place' },
+            { launch: { window: false, newSession: true, json: true }, listSessions: 'codex-place|$42' },
+        );
+        await h.launch();
+
+        const newSessionCall = h.calls.find((call) => call.includes('new-session'));
+        const sessionAt = newSessionCall?.indexOf('new-session') ?? -1;
+        expect(newSessionCall?.slice(sessionAt, sessionAt + 5)).toEqual(['new-session', '-d', '-s', 'codex-place', '-c']);
+
+        const outcome = JSON.parse(h.printed.join(''));
+        expect(outcome.identity).toMatchObject({ session_name: 'codex-place', tmux_session_id: '$42', pane_id: '%21' });
+        expect(outcome.authoritative_mutation).toEqual({ completed: true, kind: 'interactive-session.created' });
+        expect(outcome.side_effects).toEqual(expect.arrayContaining([
+            { kind: 'tmux.session.created', status: 'ok', id: '$42' },
+        ]));
     });
 
     it('refuses an invalid role name before creating a worktree (CORE-2528)', async () => {
