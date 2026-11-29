@@ -208,6 +208,11 @@ export function buildCorpus(paths) {
   add('home-assignment-child', `HOME=${repo} bash -c 'rm -rf ~/.xtrm/worktrees/${name}'`, 'BLOCK', 'the child shell inherits the assigned HOME (F-3)');
   add('home-export', `export HOME=${repo}; rm -rf ~/.xtrm/worktrees/${name}`, 'BLOCK', 'export HOME changes the following command (R7)');
   add('home-assignment-scratch', `HOME=/tmp/xtrm-corpus-home rm -rf ~/nothing-here`, 'ALLOW', 'the assignment bounds the child, not this command (F-3)');
+  add('home-assignment-shell', `HOME=${repo}; rm -rf ~/.xtrm/worktrees/${name}`, 'BLOCK', 'an assignment-only segment changes the shell HOME (F-3 follow-up)');
+  add('home-assignment-shell-scratch', `HOME=/tmp/xtrm-corpus-home; rm -rf ~/nothing-here`, 'ALLOW', 'the new HOME bounds a following ~ (F-3 follow-up)');
+
+  // --- follow-up review: the caller's own tree still has other holders ------
+  add('own-tree-bound', `rm -rf ./dist/$CONFIG`, 'BLOCK', 'a bound inside the caller\'s own worktree still sees the other holder there', live);
 
   // --- final round F-1: a target under the live holder's own directory ------
   add('f1-star-at-live-root', 'rm -rf ./*', 'BLOCK', 'a holder works in this directory and a match is a directory (F-1)', plainRepo);
@@ -229,4 +234,4 @@ export function buildCorpus(paths) {
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 155;
+export const CORPUS_CASE_COUNT = 158;

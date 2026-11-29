@@ -1074,13 +1074,24 @@ function operationsFromSegment(raw: string[], depth: number, state: ParseState):
   }
 
   // `HOME=/x rm -rf ~` sets the environment of the child only: `~` in this
-// command still expands with the shell's own HOME, while a nested
-// `bash -c 'rm -rf ~'` inherits the new one (F-3).
-    for (const token of unfiltered) {
-        const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(token);
-        if (!assignment) break;
-        if (assignment[1] === 'HOME') state.childEnv = { ...state.childEnv, HOME: assignment[2] };
+  // command still expands with the shell's own HOME, while a nested
+  // `bash -c 'rm -rf ~'` inherits the new one (F-3). A segment that is only
+  // assignments changes the shell itself, so `HOME=/x; rm -rf ~/live` removes
+  // `/x/live` (F-3 follow-up).
+  let assignmentsOnly = unfiltered.length > 0;
+  let assignedHome: string | null = null;
+  for (const token of unfiltered) {
+    const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(token);
+    if (!assignment) {
+      assignmentsOnly = false;
+      break;
     }
+    if (assignment[1] === 'HOME') {
+      state.childEnv = { ...state.childEnv, HOME: assignment[2] };
+      assignedHome = assignment[2];
+    }
+  }
+  if (assignmentsOnly && assignedHome !== null) state.env = { ...state.env, HOME: assignedHome };
 
   // `env -S "<command>"` runs the string as a command, so the string is the
   // command word and the flags before it are env's own (R5).

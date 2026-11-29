@@ -594,12 +594,23 @@ function operationsFromSegment(raw, depth, state) {
 
   // `HOME=/x rm -rf ~` sets the environment of the child only: `~` in this
   // command still expands with the shell's own HOME, while a nested
-  // `bash -c 'rm -rf ~'` inherits the new one (F-3).
+  // `bash -c 'rm -rf ~'` inherits the new one (F-3). A segment that is only
+  // assignments changes the shell itself, so `HOME=/x; rm -rf ~/live` removes
+  // `/x/live` (F-3 follow-up).
+  let assignmentsOnly = unfiltered.length > 0;
+  let assignedHome = null;
   for (const token of unfiltered) {
     const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(token);
-    if (!assignment) break;
-    if (assignment[1] === 'HOME') state.childEnv = { ...state.childEnv, HOME: assignment[2] };
+    if (!assignment) {
+      assignmentsOnly = false;
+      break;
+    }
+    if (assignment[1] === 'HOME') {
+      state.childEnv = { ...state.childEnv, HOME: assignment[2] };
+      assignedHome = assignment[2];
+    }
   }
+  if (assignmentsOnly && assignedHome !== null) state.env = { ...state.env, HOME: assignedHome };
 
   // `env -S "<command>"` runs the string as a command, so the string is the
   // command word and the flags before it are env's own (R5).
@@ -1036,35 +1047,14 @@ export function worktreeGuardDecision(input = {}, options = {}) {
   };
   const managed = path => isLinked(path) || derived.some(worktree => canonicalPath(worktree) === path);
   const registeredCache = new Map();
-  const ownRootCache = new Map();
   const registeredFor = dir => registeredWorktrees(dir, registeredCache);
-  const ownRootFor = dir => {
-    if (!ownRootCache.has(dir)) ownRootCache.set(dir, ownWorktree(dir));
-    return ownRootCache.get(dir);
-  };
   const candidates = [...new Set([...registeredFor(cwd), ...[...worktreePaths], ...derived])].map(canonicalPath);
-  // The caller's own worktrees are never another session's work: a process there
-  // is the caller's own tooling (a pipeline, a watcher), and removing one is
-  // governed by the literal rule. The cwd of the command and the cwd of the guard
-  // both count, because a hook process runs in the session's directory.
-  const selfRoots = [...new Set([ownRootFor(cwd), ownRootFor(process.cwd())].filter(Boolean))].map(canonicalPath);
-  // Identity, not containment: a worktree nested inside the caller's repository
-  // is another session's tree, so only the caller's own roots are excluded.
-  const isSelfTree = path => selfRoots.includes(path);
+  // Only the caller's own process chain is exempt (the holders list already
+  // excludes ownPids). Another session's holder inside the caller's own worktree
+  // still makes that tree live: `rm -rf ./dist/$CONFIG` must see it (review
+  // follow-up).
   const livePaths = candidates.filter(path => managed(path)
-    && !isSelfTree(path)
     && holders.some(holder => isInside(holder.path, path)));
-  // A target with no bound is checked against the worktrees the command itself
-  // reaches: the list of the repo it runs in (`git -C other`, `env -C`) and the
-  // panes. Outside a repo there is no list, so any live managed worktree is
-  // reachable (R1, F-2).
-  const localLiveFor = dir => {
-    const registered = registeredFor(dir).map(canonicalPath);
-    return registered.length > 0 || ownRootFor(dir) !== null
-      ? livePaths.filter(path => registered.includes(path) || worktreePaths.has(path))
-      : livePaths;
-  };
-  const liveTreeHoldersFor = dir => [...new Set(localLiveFor(dir).flatMap(path => holdersInside(path)))];
   const globalLiveHolders = [...new Set(livePaths.flatMap(path => holdersInside(path)))];
   // A bound is at risk when a holder works under it, or when it is, contains, or
   // is contained by a live worktree (R1). A tree that only contains a nested live
