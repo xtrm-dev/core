@@ -10,6 +10,7 @@ import {
     renderOutcomeArgv,
     sanitizeRuntimeVersion,
 } from '../core/launch-outcome.js';
+import { WORKERS_REQUIRES_SESSION } from '../utils/tmux-placement.js';
 
 describe('detached launch command outcome', () => {
     it.each(['pi', 'claude'] as const)('builds a valid %s outcome with exact next actions', (runtime) => {
@@ -307,7 +308,7 @@ describe('detached launch command outcome', () => {
         const outcome = buildRefusedLaunchOutcome({
             runtime: 'claude',
             reasonCode: 'workers_requires_session',
-            summary: '--workers requires a tmux session: pass --session <name>, or set "session" in the launch config',
+            summary: WORKERS_REQUIRES_SESSION,
             placement: 'window',
         });
         expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
