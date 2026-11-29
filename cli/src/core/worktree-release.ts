@@ -13,7 +13,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { readProcessCwds } from './worktree-reap.js';
@@ -379,10 +380,16 @@ function readStartTimes(procRoot: string): Map<number, number> {
  */
 export function snapshotAgentTree(rootPid: number, procRoot = '/proc'): Map<number, number> {
     if (!Number.isFinite(rootPid) || rootPid <= 0) return new Map();
-    const tree = processTree(rootPid, readPpidMap(procRoot));
+    const ppids = readPpidMap(procRoot);
+    const tree = processTree(rootPid, ppids);
     const starts = readStartTimes(procRoot);
+    // A release started from inside the pane is itself a descendant of the pane, and so is
+    // whatever launched it (the shell, the tmux server's client tree). None of them may ever
+    // be signalled: the caller would kill itself or its operator's session (CORE-2842).
+    const own = selfAncestry(ppids);
     const snapshot = new Map<number, number>();
     for (const pid of tree) {
+        if (own.has(pid)) continue;
         const start = starts.get(pid);
         if (start !== undefined) snapshot.set(pid, start);
     }
@@ -423,7 +430,8 @@ export function stopAgentTree(snapshot: Map<number, number>, opts: StopAgentTree
         }
     });
     const live = (): number[] => [...snapshot]
-        .filter(([pid, start]) => startTimeOf(pid, procRoot) === start)
+        // pid 0 is the kernel's scheduler and pid 1 is init: neither is ever an agent.
+        .filter(([pid, start]) => pid > 1 && startTimeOf(pid, procRoot) === start)
         .map(([pid]) => pid);
     const waitUntil = (gone: Set<number>, budget: number): void => {
         const deadline = Date.now() + budget;
@@ -457,7 +465,10 @@ export interface XtStateStash {
 }
 
 export function stashXtState(worktree: string, repoRoot: string, paths: string[]): XtStateStash {
-    const dir = join(repoRoot, '.xtrm', 'state', 'release-stash', basename(worktree));
+    // Never keyed by the tree alone: two releases of the same tree would share one directory,
+    // and whichever finished last would delete the other's state (CORE-2842).
+    const unique = `${process.pid}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+    const dir = join(repoRoot, '.xtrm', 'state', 'release-stash', `${basename(worktree)}-${unique}`);
     const stash: XtStateStash = { dir, moved: [] };
     if (paths.length === 0) return stash;
     mkdirSync(dir, { recursive: true });
@@ -497,6 +508,79 @@ export function dropXtStateStash(stash: XtStateStash): void {
     } catch {
         // Best effort: a leftover stash directory never blocks a later release.
     }
+}
+
+/**
+ * One release at a time per tree.
+ *
+ * The stash is the tree's own state moved aside, so two concurrent releases must not run
+ * against one tree: the second would see the first's stash and put back the wrong files
+ * (CORE-2842). The lock is a file created with O_EXCL under the main checkout's state.
+ */
+export interface ReleaseLock {
+    lockPath: string;
+}
+
+const RELEASE_LOCK_STALE_MS = 10 * 60_000;
+
+export function acquireReleaseLock(repoRoot: string, worktree: string): { ok: true; lock: ReleaseLock } | { ok: false; detail: string } {
+    const dir = join(repoRoot, '.xtrm', 'state', 'release-locks');
+    const lockPath = join(dir, `${basename(worktree)}.lock`);
+    const inProgress = `another release is in progress for ${worktree} (lock ${lockPath})`;
+    try {
+        mkdirSync(dir, { recursive: true });
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            let fd: number | undefined;
+            try {
+                fd = openSync(lockPath, 'wx');
+            } catch (error) {
+                if ((error as { code?: string }).code !== 'EEXIST') throw error;
+            }
+            if (fd !== undefined) return { ok: true, lock: { lockPath } };
+            // A lock left behind by a killed release must not block the tree forever; one that
+            // is younger than the staleness bound is a live release.
+            const age = lockAge(lockPath);
+            if (age === undefined || age > RELEASE_LOCK_STALE_MS) {
+                try {
+                    rmSync(lockPath, { force: true });
+                } catch {
+                    // Racing another release: the next attempt sees its lock.
+                }
+                continue;
+            }
+            return { ok: false, detail: inProgress };
+        }
+        return { ok: false, detail: inProgress };
+    } catch (error) {
+        return { ok: false, detail: `cannot take the release lock ${lockPath} (${error instanceof Error ? error.message : String(error)})` };
+    }
+}
+
+function lockAge(lockPath: string): number | undefined {
+    try {
+        return Date.now() - statSync(lockPath).mtimeMs;
+    } catch {
+        return undefined;
+    }
+}
+
+export function dropReleaseLock(lock: ReleaseLock): void {
+    try {
+        rmSync(lock.lockPath, { force: true });
+    } catch {
+        // Best effort: a stale lock is reclaimed by the next release.
+    }
+}
+
+/**
+ * Whether a caller may treat a release as done.
+ *
+ * Only `released` and a dry-run `checked` are success. `stopped-not-removed` means the agent
+ * was stopped and its tree kept, so a UI reading the exit status must not see success
+ * (CORE-2842).
+ */
+export function releaseExitCode(action: string): number {
+    return action === 'released' || action === 'checked' ? 0 : 1;
 }
 
 interface WorktreeListEntry {

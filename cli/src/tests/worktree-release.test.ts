@@ -5,8 +5,10 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+    acquireReleaseLock,
     checkRelease,
     classifyIgnored,
+    dropReleaseLock,
     isXtRuntimeState,
     configSourcesSnippet,
     isScaffoldPath,
@@ -19,6 +21,7 @@ import {
     validateClientName,
     validatePaneId,
     logEvent,
+    releaseExitCode,
     releaseLogPath,
     snapshotAgentTree,
     sourceLine,
@@ -26,7 +29,7 @@ import {
     restoreXtState,
     stopAgentTree,
 } from '../core/worktree-release.js';
-import { confirmWith, escapePromptText, releasePane, releaseWorktree, resolveReleaseServer, restoreLauncherLinks } from '../core/worktree-release-pane.js';
+import { clearPanePointers, confirmWith, escapePromptText, releasePane, releaseWorktree, removePreparedTree, resolveReleaseServer, restoreLauncherLinks } from '../core/worktree-release-pane.js';
 import type { ClassifyContext, ReleaseCheckOptions } from '../core/worktree-release.js';
 
 const created: string[] = [];
@@ -943,5 +946,126 @@ describe('release by path — the retry path for a kept tree (CORE-2841)', () =>
         expect(outcome.action).toBe('refused');
         expect(outcome.detail).toContain('actor name');
         expect(outcome.paneId).toBe('');
+    });
+});
+
+describe('self-signal safety, the release lock and the shared removal (CORE-2842)', () => {
+    function fakeProcRoot(entries: Array<{ pid: number; ppid: number; start: number }>): string {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-proc-'));
+        created.push(root);
+        for (const { pid, ppid, start } of entries) {
+            const fields = ['S', String(ppid), ...Array.from({ length: 17 }, () => '0'), String(start)];
+            write(path.join(root, String(pid), 'stat'), `${pid} (pi) ${fields.join(' ')} 0 0 0 0\n`);
+        }
+        return root;
+    }
+
+    it('never records the caller or its ancestors, even when they are descendants of the pane', () => {
+        const procRoot = fakeProcRoot([
+            { pid: 100, ppid: 1, start: 11 },
+            { pid: 101, ppid: 100, start: 12 },
+            // The release itself, launched from inside the pane: an ordinary descendant.
+            { pid: process.pid, ppid: 101, start: 13 },
+            // A sibling branch of the agent's tree: still the agent's, so it must stay.
+            { pid: 110, ppid: 101, start: 14 },
+        ]);
+
+        const snapshot = snapshotAgentTree(100, procRoot);
+        // 100 is the ancestor of the caller, 101 its parent, and process.pid is the caller.
+        expect([...snapshot.keys()].sort((a, b) => a - b)).toEqual([110]);
+        expect(snapshot.has(process.pid)).toBe(false);
+    });
+
+    it('does not record itself when it is asked to snapshot its own tree', () => {
+        expect(snapshotAgentTree(process.pid).has(process.pid)).toBe(false);
+    });
+
+    it('treats only a removal as exit code 0', () => {
+        expect(releaseExitCode('released')).toBe(0);
+        expect(releaseExitCode('checked')).toBe(0);
+        for (const action of ['refused', 'stopped-not-removed', 'not-a-worktree', 'nudged']) {
+            expect(releaseExitCode(action)).toBe(1);
+        }
+    });
+
+    it('takes one release per tree, and reclaims only a lock too old to be held', () => {
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const first = acquireReleaseLock(repoRoot, worktree);
+        expect(first.ok).toBe(true);
+        const second = acquireReleaseLock(repoRoot, worktree);
+        expect(second.ok).toBe(false);
+        if (!second.ok) expect(second.detail).toContain('another release is in progress');
+        if (!first.ok) throw new Error('first lock was refused');
+
+        dropReleaseLock(first.lock);
+        const third = acquireReleaseLock(repoRoot, worktree);
+        if (!third.ok) throw new Error(`lock not reacquired: ${third.detail}`);
+
+        // A lock older than any release could be is reclaimed, so a killed release does not
+        // block the tree forever.
+        const old = new Date(Date.now() - 60 * 60_000);
+        fs.utimesSync(third.lock.lockPath, old, old);
+        const fourth = acquireReleaseLock(repoRoot, worktree);
+        expect(fourth.ok).toBe(true);
+        if (fourth.ok) dropReleaseLock(fourth.lock);
+    });
+
+    it('puts the tree back and releases the lock when the removal throws or refuses', () => {
+        for (const failure of ['throw', 'refuse']) {
+            const { repoRoot, worktree } = makeRepoWithWorktree();
+            write(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"x"}\n');
+            const runRemove = failure === 'throw'
+                ? (): { status: number | null; stderr: string } => { throw new Error('spawn failed'); }
+                : (): { status: number | null; stderr: string } => ({ status: 1, stderr: 'contains modified or untracked files' });
+
+            const result = removePreparedTree({
+                worktree,
+                repoRoot,
+                paneId: '',
+                actor: 'app:threads',
+                branch: 'xt/test',
+                head: '0123456789ab',
+                xtState: ['.xtrm/session-meta.json'],
+                retryHint: 'xt worktree release --worktree <path> --confirmed-by <actor>',
+                runRemove,
+                handleSignals: false,
+            });
+
+            expect(result.removed).toBe(false);
+            expect(result.detail).toContain('retry with xt worktree release --worktree');
+            // The kept tree still has its state, and the lock does not survive the attempt.
+            expect(fs.existsSync(path.join(worktree, '.xtrm', 'session-meta.json'))).toBe(true);
+            expect(fs.readFileSync(path.join(worktree, '.xtrm', 'session-meta.json'), 'utf8')).toContain('session');
+            expect(fs.existsSync(path.join(repoRoot, '.xtrm', 'state', 'release-locks', 'xt-test.lock'))).toBe(false);
+            expect(fs.existsSync(worktree)).toBe(true);
+        }
+    });
+
+    it('reports stopped-not-removed, with a retry, when another release holds the tree', async () => {
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const held = acquireReleaseLock(repoRoot, worktree);
+        if (!held.ok) throw new Error(`could not hold the lock: ${held.detail}`);
+        try {
+            const outcome = await releaseWorktree({ worktree, confirmedBy: 'app:threads', panePointers: false });
+            expect(outcome.action).toBe('stopped-not-removed');
+            expect(outcome.detail).toContain('another release is in progress');
+            expect(outcome.detail).toContain('retry with xt worktree release --worktree');
+            expect(fs.existsSync(worktree)).toBe(true);
+        } finally {
+            dropReleaseLock(held.lock);
+        }
+    });
+
+    it('leaves tmux alone when no server is named', () => {
+        const tmux = process.env.TMUX;
+        const recorded = process.env.XTRM_SESSION_SOCKET;
+        delete process.env.TMUX;
+        delete process.env.XTRM_SESSION_SOCKET;
+        try {
+            expect(clearPanePointers('/tmp/not-a-worktree')).toBe(0);
+        } finally {
+            if (tmux !== undefined) process.env.TMUX = tmux;
+            if (recorded !== undefined) process.env.XTRM_SESSION_SOCKET = recorded;
+        }
     });
 });

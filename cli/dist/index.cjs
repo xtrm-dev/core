@@ -4951,8 +4951,8 @@ var require_copy_sync = __commonJS({
       return getStats(destStat, src, dest, opts);
     }
     function getStats(destStat, src, dest, opts) {
-      const statSync12 = opts.dereference ? fs69.statSync : fs69.lstatSync;
-      const srcStat = statSync12(src);
+      const statSync14 = opts.dereference ? fs69.statSync : fs69.lstatSync;
+      const srcStat = statSync14(src);
       if (srcStat.isDirectory()) return onDir(srcStat, destStat, src, dest, opts);
       else if (srcStat.isFile() || srcStat.isCharacterDevice() || srcStat.isBlockDevice()) return onFile(srcStat, destStat, src, dest, opts);
       else if (srcStat.isSymbolicLink()) return onLink(destStat, src, dest, opts);
@@ -80188,6 +80188,7 @@ var import_node_path49 = require("path");
 
 // src/core/worktree-release.ts
 var import_node_child_process25 = require("child_process");
+var import_node_crypto18 = require("crypto");
 var import_node_fs24 = require("fs");
 var import_node_os26 = require("os");
 var import_node_path48 = require("path");
@@ -80395,10 +80396,13 @@ function readStartTimes(procRoot) {
 }
 function snapshotAgentTree(rootPid, procRoot = "/proc") {
   if (!Number.isFinite(rootPid) || rootPid <= 0) return /* @__PURE__ */ new Map();
-  const tree = processTree(rootPid, readPpidMap(procRoot));
+  const ppids = readPpidMap(procRoot);
+  const tree = processTree(rootPid, ppids);
   const starts = readStartTimes(procRoot);
+  const own2 = selfAncestry(ppids);
   const snapshot = /* @__PURE__ */ new Map();
   for (const pid of tree) {
+    if (own2.has(pid)) continue;
     const start = starts.get(pid);
     if (start !== void 0) snapshot.set(pid, start);
   }
@@ -80415,7 +80419,7 @@ function stopAgentTree(snapshot, opts = {}) {
     } catch {
     }
   });
-  const live = () => [...snapshot].filter(([pid, start]) => startTimeOf(pid, procRoot) === start).map(([pid]) => pid);
+  const live = () => [...snapshot].filter(([pid, start]) => pid > 1 && startTimeOf(pid, procRoot) === start).map(([pid]) => pid);
   const waitUntil = (gone, budget) => {
     const deadline = Date.now() + budget;
     while (live().some((pid) => !gone.has(pid)) && Date.now() < deadline) sleep4(Math.min(200, Math.max(1, deadline - Date.now())));
@@ -80433,7 +80437,8 @@ function stopAgentTree(snapshot, opts = {}) {
   return { terminated, killed, survived };
 }
 function stashXtState(worktree, repoRoot, paths) {
-  const dir = (0, import_node_path48.join)(repoRoot, ".xtrm", "state", "release-stash", (0, import_node_path48.basename)(worktree));
+  const unique = `${process.pid}-${Date.now().toString(36)}-${(0, import_node_crypto18.randomBytes)(3).toString("hex")}`;
+  const dir = (0, import_node_path48.join)(repoRoot, ".xtrm", "state", "release-stash", `${(0, import_node_path48.basename)(worktree)}-${unique}`);
   const stash = { dir, moved: [] };
   if (paths.length === 0) return stash;
   (0, import_node_fs24.mkdirSync)(dir, { recursive: true });
@@ -80466,6 +80471,52 @@ function dropXtStateStash(stash) {
     (0, import_node_fs24.rmSync)(stash.dir, { recursive: true, force: true });
   } catch {
   }
+}
+var RELEASE_LOCK_STALE_MS = 10 * 6e4;
+function acquireReleaseLock(repoRoot, worktree) {
+  const dir = (0, import_node_path48.join)(repoRoot, ".xtrm", "state", "release-locks");
+  const lockPath = (0, import_node_path48.join)(dir, `${(0, import_node_path48.basename)(worktree)}.lock`);
+  const inProgress = `another release is in progress for ${worktree} (lock ${lockPath})`;
+  try {
+    (0, import_node_fs24.mkdirSync)(dir, { recursive: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let fd;
+      try {
+        fd = (0, import_node_fs24.openSync)(lockPath, "wx");
+      } catch (error62) {
+        if (error62.code !== "EEXIST") throw error62;
+      }
+      if (fd !== void 0) return { ok: true, lock: { lockPath } };
+      const age = lockAge(lockPath);
+      if (age === void 0 || age > RELEASE_LOCK_STALE_MS) {
+        try {
+          (0, import_node_fs24.rmSync)(lockPath, { force: true });
+        } catch {
+        }
+        continue;
+      }
+      return { ok: false, detail: inProgress };
+    }
+    return { ok: false, detail: inProgress };
+  } catch (error62) {
+    return { ok: false, detail: `cannot take the release lock ${lockPath} (${error62 instanceof Error ? error62.message : String(error62)})` };
+  }
+}
+function lockAge(lockPath) {
+  try {
+    return Date.now() - (0, import_node_fs24.statSync)(lockPath).mtimeMs;
+  } catch {
+    return void 0;
+  }
+}
+function dropReleaseLock(lock) {
+  try {
+    (0, import_node_fs24.rmSync)(lock.lockPath, { force: true });
+  } catch {
+  }
+}
+function releaseExitCode(action2) {
+  return action2 === "released" || action2 === "checked" ? 0 : 1;
 }
 function parseWorktreeList(stdout) {
   const entries = [];
@@ -81003,6 +81054,13 @@ function confirmWith(spawn4, { client, prompt }) {
   return (result.stdout ?? "").includes(CONFIRM_MARKER) ? "confirmed" : "declined";
 }
 var confirmRelease = (input2) => confirmWith(import_node_child_process26.spawnSync, input2);
+function runGitRemove(repoRoot, worktree) {
+  return (0, import_node_child_process26.spawnSync)("git", ["worktree", "remove", worktree], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    stdio: "pipe"
+  });
+}
 async function releasePane(opts) {
   const actor = opts.confirmedBy?.trim() || void 0;
   let socketArgs = [];
@@ -81258,52 +81316,22 @@ async function releasePane(opts) {
     });
     return { ...base, blockers: verify.blockers, action: "stopped-not-removed", detail };
   }
-  const links = launcherLinks(pane.worktree, repoRoot);
-  const unlinked = [];
-  for (const name of links) {
-    const linkPath = (0, import_node_path49.join)(pane.worktree, ".specialists", name);
-    try {
-      const target = (0, import_node_fs25.readlinkSync)(linkPath);
-      (0, import_node_fs25.unlinkSync)(linkPath);
-      unlinked.push({ linkPath, target });
-      logEvent({ action: "released", pane: opts.paneId, actor, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
-    } catch (error62) {
-      logEvent({
-        action: "failed",
-        pane: opts.paneId,
-        actor,
-        worktree: pane.worktree,
-        head,
-        detail: `could not unlink ${linkPath}: ${error62 instanceof Error ? error62.message : String(error62)}`
-      });
-    }
-  }
-  const stash = stashXtState(pane.worktree, repoRoot, verify.facts.xtState);
-  const remove = (0, import_node_child_process26.spawnSync)("git", ["worktree", "remove", pane.worktree], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    stdio: "pipe"
+  const removal = removePreparedTree({
+    worktree: pane.worktree,
+    repoRoot,
+    paneId: opts.paneId,
+    actor,
+    branch: check2.facts.branch,
+    head,
+    xtState: verify.facts.xtState,
+    prefix: "agent stopped, tree kept: ",
+    retryHint: `xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`
   });
-  if (remove.status !== 0) {
-    const reason = (remove.stderr ?? "").trim() || "unknown error";
-    const restored = restoreLauncherLinks(unlinked);
-    const stateBack = restoreXtState(pane.worktree, stash);
-    const linksNote = unlinked.length > 0 ? `; ${restored}/${unlinked.length} launch links restored` : "";
-    const stateNote = stash.moved.length > 0 ? `; ${stateBack}/${stash.moved.length} xt state file(s) restored` : "";
-    const detail = `agent stopped, tree kept: git worktree remove refused (${reason.replace(/\n/g, " ")})${linksNote}${stateNote} \u2014 retry with xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`;
-    notify(`release stopped, tree kept: ${reason.split("\n")[0]} \u2014 nothing was forced${linksNote}`, opts.paneId, socketArgs);
-    logEvent({
-      action: "stopped-not-removed",
-      pane: opts.paneId,
-      actor,
-      worktree: pane.worktree,
-      branch: check2.facts.branch,
-      head,
-      detail
-    });
-    return { ...base, action: "stopped-not-removed", detail };
+  if (!removal.removed) {
+    const reason = removal.detail.replace(/^agent stopped, tree kept: /, "").split(" \u2014 retry")[0];
+    notify(`release stopped, tree kept: ${reason}`, opts.paneId, socketArgs);
+    return { ...base, action: "stopped-not-removed", detail: removal.detail };
   }
-  dropXtStateStash(stash);
   for (const option of ["@agent_worktree", "@agent_branch", "@agent_bead"]) {
     tmux(["set-option", "-p", "-u", "-t", opts.paneId, option], socketArgs);
   }
@@ -81322,13 +81350,21 @@ async function releasePane(opts) {
 }
 async function releaseWorktree(opts) {
   const actor = opts.confirmedBy.trim();
-  const worktree = (0, import_node_path49.resolve)(opts.worktree);
+  const requested = (0, import_node_path49.resolve)(opts.worktree);
+  let worktree = requested;
+  try {
+    worktree = (0, import_node_fs25.realpathSync)(requested);
+  } catch {
+  }
   const refuse = (detail, blockers = [], branch) => {
     logEvent({ action: "refused", actor, worktree, branch, detail });
     return { action: "refused", paneId: "", worktree, ...branch ? { branch } : {}, blockers, detail };
   };
   const actorError = validateActorName(actor);
   if (actorError) return refuse(`release refused: ${actorError}`);
+  if (!(0, import_node_fs25.existsSync)(worktree) || !(0, import_node_fs25.statSync)(worktree).isDirectory()) {
+    return refuse(`no such directory: ${requested}`);
+  }
   const repoRoot = mainRootFor(worktree);
   if (!repoRoot) return refuse(`cannot resolve the main checkout for ${worktree}`);
   const check2 = checkRelease({ worktree, repoRoot, procRoot: opts.procRoot });
@@ -81366,42 +81402,20 @@ async function releaseWorktree(opts) {
     logEvent({ action: "refused", actor, worktree, branch: check2.facts.branch, head, detail });
     return { ...outcomeBase, blockers: reconfirm.blockers, action: "refused", detail };
   }
-  const links = launcherLinks(worktree, repoRoot);
-  const unlinked = [];
-  for (const name of links) {
-    const linkPath = (0, import_node_path49.join)(worktree, ".specialists", name);
-    try {
-      const target = (0, import_node_fs25.readlinkSync)(linkPath);
-      (0, import_node_fs25.unlinkSync)(linkPath);
-      unlinked.push({ linkPath, target });
-      logEvent({ action: "released", actor, worktree, head, detail: `unlinked ${linkPath}` });
-    } catch (error62) {
-      logEvent({
-        action: "failed",
-        actor,
-        worktree,
-        head,
-        detail: `could not unlink ${linkPath}: ${error62 instanceof Error ? error62.message : String(error62)}`
-      });
-    }
-  }
-  const stash = stashXtState(worktree, repoRoot, reconfirm.facts.xtState);
-  const remove = (0, import_node_child_process26.spawnSync)("git", ["worktree", "remove", worktree], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    stdio: "pipe"
+  const removal = removePreparedTree({
+    worktree,
+    repoRoot,
+    paneId: "",
+    actor,
+    branch: check2.facts.branch,
+    head,
+    xtState: reconfirm.facts.xtState,
+    retryHint: `xt worktree release --worktree ${worktree} --confirmed-by <actor>`
   });
-  if (remove.status !== 0) {
-    const reason = (remove.stderr ?? "").trim() || "unknown error";
-    const restored = restoreLauncherLinks(unlinked);
-    const stateBack = restoreXtState(worktree, stash);
-    const linksNote = unlinked.length > 0 ? `; ${restored}/${unlinked.length} launch links restored` : "";
-    const stateNote = stash.moved.length > 0 ? `; ${stateBack}/${stash.moved.length} xt state file(s) restored` : "";
-    const detail = `git worktree remove refused (${reason.replace(/\n/g, " ")})${linksNote}${stateNote}`;
-    logEvent({ action: "stopped-not-removed", actor, worktree, branch: check2.facts.branch, head, detail });
-    return { ...outcomeBase, action: "stopped-not-removed", detail };
+  if (!removal.removed) {
+    return { ...outcomeBase, action: "stopped-not-removed", detail: removal.detail };
   }
-  dropXtStateStash(stash);
+  if (opts.panePointers !== false) clearPanePointers(worktree);
   logEvent({
     action: "released",
     actor,
@@ -81415,6 +81429,122 @@ async function releaseWorktree(opts) {
     action: "released",
     detail: `removed ${worktree}; branch ${check2.facts.branch ?? "(detached)"} kept; confirmed by ${actor}`
   };
+}
+function messageOf(error62) {
+  return error62 instanceof Error ? error62.message : String(error62);
+}
+function removePreparedTree(opts) {
+  const prefix = opts.prefix ?? "";
+  const log = (action2, detail) => {
+    logEvent({
+      action: action2,
+      pane: opts.paneId,
+      actor: opts.actor,
+      worktree: opts.worktree,
+      branch: opts.branch,
+      head: opts.head,
+      detail
+    });
+  };
+  const lock = acquireReleaseLock(opts.repoRoot, opts.worktree);
+  if (!lock.ok) {
+    const detail = `${prefix}${lock.detail} \u2014 retry with ${opts.retryHint}`;
+    log("stopped-not-removed", detail);
+    return { removed: false, detail, unlinked: 0, restored: 0, stateBack: 0 };
+  }
+  let stash;
+  let unlinked = [];
+  const putBack = () => {
+    const restored = restoreLauncherLinks(unlinked);
+    const stateBack = stash ? restoreXtState(opts.worktree, stash) : 0;
+    stash = void 0;
+    unlinked = [];
+    return { restored, stateBack };
+  };
+  const kept = (reason) => {
+    const links = unlinked.length;
+    const moved = stash?.moved.length ?? 0;
+    const { restored, stateBack } = putBack();
+    const linksNote = links > 0 ? `; ${restored}/${links} launch links restored` : "";
+    const stateNote = moved > 0 ? `; ${stateBack}/${moved} xt state file(s) restored` : "";
+    const detail = `${prefix}${reason}${linksNote}${stateNote} \u2014 retry with ${opts.retryHint}`;
+    log("stopped-not-removed", detail);
+    return { removed: false, detail, unlinked: links, restored, stateBack };
+  };
+  const handlers = /* @__PURE__ */ new Map();
+  if (opts.handleSignals !== false) {
+    for (const signal of ["SIGINT", "SIGTERM"]) {
+      const handler = () => {
+        putBack();
+        dropReleaseLock(lock.lock);
+        process.removeListener(signal, handler);
+        process.kill(process.pid, signal);
+      };
+      handlers.set(signal, handler);
+      process.on(signal, handler);
+    }
+  }
+  try {
+    try {
+      stash = stashXtState(opts.worktree, opts.repoRoot, opts.xtState);
+    } catch (error62) {
+      return kept(`xt state could not be stashed (${messageOf(error62)}); nothing was removed`);
+    }
+    for (const name of launcherLinks(opts.worktree, opts.repoRoot)) {
+      const linkPath = (0, import_node_path49.join)(opts.worktree, ".specialists", name);
+      try {
+        const target = (0, import_node_fs25.readlinkSync)(linkPath);
+        (0, import_node_fs25.unlinkSync)(linkPath);
+        unlinked.push({ linkPath, target });
+        log("released", `unlinked ${linkPath}`);
+      } catch (error62) {
+        log("failed", `could not unlink ${linkPath}: ${messageOf(error62)}`);
+      }
+    }
+    let remove;
+    try {
+      remove = (opts.runRemove ?? runGitRemove)(opts.repoRoot, opts.worktree);
+    } catch (error62) {
+      return kept(`git worktree remove did not run (${messageOf(error62).replace(/\n/g, " ")})`);
+    }
+    if (remove.status !== 0) {
+      const reason = String(remove.stderr ?? "").trim() || "unknown error";
+      return kept(`git worktree remove refused (${reason.replace(/\n/g, " ")})`);
+    }
+    const links = unlinked.length;
+    if (stash) dropXtStateStash(stash);
+    stash = void 0;
+    unlinked = [];
+    return { removed: true, detail: "removed; branch kept", unlinked: links, restored: 0, stateBack: 0 };
+  } finally {
+    for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+    dropReleaseLock(lock.lock);
+  }
+}
+function clearPanePointers(worktree) {
+  const recorded = (process.env[XTRM_SESSION_SOCKET_VAR] ?? "").trim();
+  const socketArgs = tmuxClientSocket(process.env) ? [] : recorded ? ["-S", recorded] : void 0;
+  if (!socketArgs) return 0;
+  const listed = tmux(["list-panes", "-a", "-F", `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
+  if (!listed.ok) return 0;
+  let cleared = 0;
+  for (const line of listed.out.split("\n")) {
+    if (line.trim() === "") continue;
+    const { fields, ok: ok2 } = splitTmuxFields(line);
+    const [paneId, target] = fields;
+    if (!ok2 || !paneId || (target ?? "").trim() !== worktree) continue;
+    for (const option of ["@agent_worktree", "@agent_branch", "@agent_bead"]) {
+      tmux(["set-option", "-p", "-u", "-t", paneId, option], socketArgs);
+    }
+    cleared += 1;
+    logEvent({
+      action: "released",
+      pane: paneId,
+      worktree,
+      detail: "unset the pane options that pointed at the removed tree"
+    });
+  }
+  return cleared;
 }
 function restoreLauncherLinks(unlinked) {
   let restored = 0;
@@ -82964,7 +83094,7 @@ function createWorktreeCommand() {
         branch: outcome2.branch ?? null,
         blockers: outcome2.blockers
       }, null, 2));
-      if (outcome2.action === "refused" || outcome2.action === "stopped-not-removed") process.exitCode = 1;
+      process.exitCode = releaseExitCode(outcome2.action);
       return;
     }
     const outcome = await releasePane({
@@ -82982,7 +83112,7 @@ function createWorktreeCommand() {
         blockers: outcome.blockers
       }, null, 2));
     }
-    if (outcome.action === "refused") process.exitCode = 1;
+    process.exitCode = releaseExitCode(outcome.action);
   });
   cmd.command("install-keybinding").description("Install the tmux prefix+X binding that releases the agent pane worktree").option("--dry-run", "Print the snippet without writing anything", false).option("-y, --yes", "Skip confirmation", false).action(async (opts) => {
     let result;
@@ -84171,7 +84301,7 @@ var import_node_path55 = __toESM(require("path"), 1);
 var import_node_child_process31 = require("child_process");
 
 // src/core/agent-run-id.ts
-var import_node_crypto18 = require("crypto");
+var import_node_crypto19 = require("crypto");
 var import_node_fs28 = require("fs");
 function clockTicks(pid, read) {
   try {
@@ -84195,7 +84325,7 @@ function resolveAgentRunId(deps = {}) {
   const sid = deps.sid ?? 0;
   const pid = deps.pid ?? process.pid;
   const start = deps.startTime !== void 0 ? deps.startTime ?? "" : clockTicks(pid, read);
-  return (0, import_node_crypto18.createHash)("sha1").update(`${boot}:${sid}:${start}`).digest("hex").slice(0, 6);
+  return (0, import_node_crypto19.createHash)("sha1").update(`${boot}:${sid}:${start}`).digest("hex").slice(0, 6);
 }
 
 // src/core/merge-guard.ts
@@ -91676,7 +91806,7 @@ function createSpecCommand() {
 init_kleur();
 var import_fs_extra64 = __toESM(require_lib(), 1);
 var import_node_path80 = __toESM(require("path"), 1);
-var import_node_crypto19 = __toESM(require("crypto"), 1);
+var import_node_crypto20 = __toESM(require("crypto"), 1);
 var import_node_os40 = __toESM(require("os"), 1);
 var import_child_process8 = require("child_process");
 init_skills_layout();
@@ -91770,7 +91900,7 @@ async function appendMigrationLog(event) {
 }
 function hashFile4(filePath) {
   const content = import_fs_extra64.default.readFileSync(filePath);
-  return import_node_crypto19.default.createHash("sha256").update(content).digest("hex");
+  return import_node_crypto20.default.createHash("sha256").update(content).digest("hex");
 }
 async function createTarballBackup(sourceDir, backupName) {
   const backupRoot = import_node_path80.default.join(import_node_os40.default.homedir(), ".xtrm", "migration-backups");
@@ -91930,7 +92060,7 @@ async function readRegistryManagedSkillNames() {
   return names;
 }
 async function buildConvertedRuntimeDir(runtimeDir, targetDir, managedNames) {
-  const tempDir = `${runtimeDir}.migrate-${import_node_crypto19.default.randomUUID()}`;
+  const tempDir = `${runtimeDir}.migrate-${import_node_crypto20.default.randomUUID()}`;
   await import_fs_extra64.default.ensureDir(tempDir);
   const preserved = [];
   const omitted = [];
@@ -91967,7 +92097,7 @@ async function swapRuntimeRoot(runtimeDir, tempDir, targetDir) {
   if (!stat3?.isSymbolicLink() || import_node_path80.default.resolve(import_node_path80.default.dirname(runtimeDir), await import_fs_extra64.default.readlink(runtimeDir)) !== targetDir) {
     throw new Error(`Runtime directory ${runtimeDir} changed during migration; aborting.`);
   }
-  const oldDir = `${runtimeDir}.migrate-old-${import_node_crypto19.default.randomUUID()}`;
+  const oldDir = `${runtimeDir}.migrate-old-${import_node_crypto20.default.randomUUID()}`;
   await import_fs_extra64.default.rename(runtimeDir, oldDir);
   try {
     await import_fs_extra64.default.rename(tempDir, runtimeDir);
@@ -93495,7 +93625,7 @@ var import_node_http3 = __toESM(require("http"), 1);
 init_kleur();
 
 // src/core/agent-host-auth.ts
-var import_node_crypto20 = require("crypto");
+var import_node_crypto21 = require("crypto");
 var import_node_fs40 = require("fs");
 var import_node_net = __toESM(require("net"), 1);
 var import_node_os42 = __toESM(require("os"), 1);
@@ -95917,10 +96047,10 @@ function bearerToken(headers) {
   return match ? match[1] : null;
 }
 function hashToken(token) {
-  return (0, import_node_crypto20.createHash)("sha256").update(token, "utf8").digest();
+  return (0, import_node_crypto21.createHash)("sha256").update(token, "utf8").digest();
 }
 function newToken(prefix, bytes) {
-  return `${prefix}${(0, import_node_crypto20.randomBytes)(bytes).toString("base64url")}`;
+  return `${prefix}${(0, import_node_crypto21.randomBytes)(bytes).toString("base64url")}`;
 }
 function sanitizeDeviceName(value) {
   const name = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
@@ -95960,14 +96090,14 @@ var DeviceAuthority = class {
     const hash2 = hashToken(pairingToken);
     let match = -1;
     this.pending.forEach((entry2, i) => {
-      if ((0, import_node_crypto20.timingSafeEqual)(entry2.hash, hash2)) match = i;
+      if ((0, import_node_crypto21.timingSafeEqual)(entry2.hash, hash2)) match = i;
     });
     if (match === -1) return null;
     const [entry] = this.pending.splice(match, 1);
     if (entry.expiresAt <= this.now()) return null;
     const token = newToken(DEVICE_TOKEN_PREFIX, DEVICE_TOKEN_BYTES);
     const device = {
-      deviceId: (0, import_node_crypto20.randomUUID)(),
+      deviceId: (0, import_node_crypto21.randomUUID)(),
       name: sanitizeDeviceName(deviceName),
       createdAt: this.now(),
       tokenHash: hashToken(token).toString("hex")
@@ -95983,7 +96113,7 @@ var DeviceAuthority = class {
     let found = null;
     for (const device of this.devices) {
       const stored = Buffer.from(device.tokenHash, "hex");
-      if (stored.length === hash2.length && (0, import_node_crypto20.timingSafeEqual)(stored, hash2)) found = device;
+      if (stored.length === hash2.length && (0, import_node_crypto21.timingSafeEqual)(stored, hash2)) found = device;
     }
     return found ? summary(found) : null;
   }
@@ -96150,7 +96280,7 @@ function activeBranch(entries) {
 }
 
 // src/core/agent-host-launch.ts
-var import_node_crypto21 = require("crypto");
+var import_node_crypto22 = require("crypto");
 var import_node_child_process51 = require("child_process");
 var import_node_fs42 = require("fs");
 var import_node_path84 = __toESM(require("path"), 1);
@@ -96304,7 +96434,7 @@ var AgentHostLauncher = class {
     return launchResult(outcome);
   }
   async launchPi(cwd, options, parent) {
-    const sessionName = options.name ?? `pi-${(0, import_node_crypto21.randomBytes)(3).toString("hex")}`;
+    const sessionName = options.name ?? `pi-${(0, import_node_crypto22.randomBytes)(3).toString("hex")}`;
     const paneEnv = {
       [LAUNCH_ENV]: "gui",
       // CORE-2454: a --prompt option is the initial prompt (XTRM_INITIAL_PROMPT=1);
@@ -96389,7 +96519,7 @@ function firstLine2(text) {
 
 // src/core/agent-host-references.ts
 var import_node_child_process52 = require("child_process");
-var import_node_crypto22 = require("crypto");
+var import_node_crypto23 = require("crypto");
 var import_node_fs43 = require("fs");
 var import_promises = require("fs/promises");
 var import_node_path85 = __toESM(require("path"), 1);
@@ -96521,7 +96651,7 @@ async function resolveFile(ref, cwd) {
     await handle.close();
   }
   const relative2 = import_node_path85.default.relative(root, real) || import_node_path85.default.basename(real);
-  const revision = `sha256:${(0, import_node_crypto22.createHash)("sha256").update(buffer).digest("hex")}`;
+  const revision = `sha256:${(0, import_node_crypto23.createHash)("sha256").update(buffer).digest("hex")}`;
   const base = {
     kind: "file",
     raw: ref.raw,
@@ -98461,7 +98591,7 @@ function bounded2(value, max) {
 
 // src/core/topology-feed.ts
 var import_node_child_process54 = require("child_process");
-var import_node_crypto23 = require("crypto");
+var import_node_crypto24 = require("crypto");
 var import_node_readline2 = require("readline");
 var TOPOLOGY_UPDATE_MAX_BYTES = 64 * 1024;
 var TOPOLOGY_SNAPSHOT_MAX_BYTES = 4 * 1024 * 1024;
@@ -98477,7 +98607,7 @@ function topologyRevision(projection) {
     generated_at_ms: 0,
     sources: projection.sources.map((source) => ({ ...source, duration_ms: 0 }))
   };
-  return (0, import_node_crypto23.createHash)("sha256").update(JSON.stringify(stable)).digest("hex").slice(0, 16);
+  return (0, import_node_crypto24.createHash)("sha256").update(JSON.stringify(stable)).digest("hex").slice(0, 16);
 }
 function buildSnapshot(projection, seq, revision) {
   let message = {
@@ -99339,7 +99469,7 @@ function safeUnlink(file2) {
 
 // src/core/agent-host-ensure.ts
 var import_node_child_process55 = require("child_process");
-var import_node_crypto24 = require("crypto");
+var import_node_crypto25 = require("crypto");
 var import_node_fs47 = require("fs");
 var import_node_http2 = __toESM(require("http"), 1);
 var import_node_path89 = __toESM(require("path"), 1);
@@ -99519,7 +99649,7 @@ function logTail(logPath, from) {
   }
 }
 async function acquireLock(lockPath, deadline) {
-  const token = `${process.pid} ${(0, import_node_crypto24.randomUUID)()}`;
+  const token = `${process.pid} ${(0, import_node_crypto25.randomUUID)()}`;
   for (; ; ) {
     try {
       (0, import_node_fs47.writeFileSync)(lockPath, token, { flag: "wx", mode: 384 });
@@ -99549,7 +99679,7 @@ function breakStaleLock(lockPath) {
       return;
     }
   }
-  const aside = `${lockPath}.${process.pid}.${(0, import_node_crypto24.randomUUID)()}.stale`;
+  const aside = `${lockPath}.${process.pid}.${(0, import_node_crypto25.randomUUID)()}.stale`;
   try {
     (0, import_node_fs47.renameSync)(lockPath, aside);
   } catch {

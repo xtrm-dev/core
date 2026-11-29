@@ -20,6 +20,7 @@ import {
     summarize,
 } from '../core/worktree-reap.js';
 import { gatherKeybindingProbes, installKeybinding, releasePane, releaseWorktree } from '../core/worktree-release-pane.js';
+import { releaseExitCode } from '../core/worktree-release.js';
 import {
     callerProcessIds,
     callerWorktreeRoot,
@@ -2216,7 +2217,7 @@ export function createWorktreeCommand(): Command {
                     branch: outcome.branch ?? null,
                     blockers: outcome.blockers,
                 }, null, 2));
-                if (outcome.action === 'refused' || outcome.action === 'stopped-not-removed') process.exitCode = 1;
+                process.exitCode = releaseExitCode(outcome.action);
                 return;
             }
 
@@ -2239,7 +2240,7 @@ export function createWorktreeCommand(): Command {
                 }, null, 2));
             }
 
-            if (outcome.action === 'refused') process.exitCode = 1;
+            process.exitCode = releaseExitCode(outcome.action);
         });
 
     cmd.command('install-keybinding')

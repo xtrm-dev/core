@@ -13,12 +13,14 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
+    acquireReleaseLock,
     AGENT_PANE_COMMANDS,
     checkRelease,
+    dropReleaseLock,
     dropXtStateStash,
     keybindingPaths,
     keybindingProbes,
@@ -42,7 +44,7 @@ import {
     validatePaneId,
     configSourcesSnippet,
 } from './worktree-release.js';
-import type { KeybindingProbe, ReleaseBlocker } from './worktree-release.js';
+import type { KeybindingProbe, ReleaseBlocker, ReleaseLogFields, XtStateStash } from './worktree-release.js';
 import { TMUX_FIELD_SEP, splitTmuxFields } from './tmux-format.js';
 import { XTRM_SESSION_SOCKET_VAR } from './session-identity.js';
 import { SOCKET_PROBE_TIMEOUT_MS, probeSocket, tmuxClientSocket, type SocketProbe } from '../utils/tmux-placement.js';
@@ -384,6 +386,16 @@ export function confirmWith(
 
 export const confirmRelease: ConfirmFn = input => confirmWith(spawnSync, input);
 
+/**
+ * The one removal call, never forced. A helper so the caller's `let` keeps the `utf8`
+ * overload and its stderr stays a string.
+ */
+function runGitRemove(repoRoot: string, worktree: string) {
+    return spawnSync('git', ['worktree', 'remove', worktree], {
+        cwd: repoRoot, encoding: 'utf8', stdio: 'pipe',
+    });
+}
+
 export interface ReleaseOptions {
     paneId: string;
     client?: string;
@@ -683,61 +695,26 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         return { ...base, blockers: verify.blockers, action: 'stopped-not-removed', detail };
     }
 
-    // Unlink only the launcher's own links, re-verified now, and say so: an operator who
-    // looks after a failed removal must know the tree is no longer wired to the main
-    // checkout's skills.
-    const links = launcherLinks(pane.worktree, repoRoot);
-    const unlinked: Array<{ linkPath: string; target: string }> = [];
-    for (const name of links) {
-        const linkPath = join(pane.worktree, '.specialists', name);
-        try {
-            // Remembered so a failed removal can put the tree back the way it was.
-            const target = readlinkSync(linkPath);
-            unlinkSync(linkPath);
-            unlinked.push({ linkPath, target });
-            logEvent({ action: 'released', pane: opts.paneId, actor, worktree: pane.worktree, head, detail: `unlinked ${linkPath}` });
-        } catch (error) {
-            logEvent({
-                action: 'failed', pane: opts.paneId, actor, worktree: pane.worktree, head,
-                detail: `could not unlink ${linkPath}: ${error instanceof Error ? error.message : String(error)}`,
-            });
-        }
-    }
-
-    // xt's own untracked runtime state would make git refuse the removal in a repo that does
-    // not ignore it, although the predicate rightly treats it as xt's, not the agent's. The
-    // tree is going away with it, so move it aside — and put it back when removal still
-    // refuses, because a kept tree must keep its agent's session state (CORE-2841).
-    const stash = stashXtState(pane.worktree, repoRoot, verify.facts.xtState);
-
-    // Never forced: if git still sees something, the tree stays and the operator keeps the work.
-    const remove = spawnSync('git', ['worktree', 'remove', pane.worktree], {
-        cwd: repoRoot, encoding: 'utf8', stdio: 'pipe',
+    // Everything that can take something out of the tree goes through one helper, so the two
+    // paths cannot drift: the lock, the stash, the links, the removal, and the restore of
+    // whatever a kept tree still needs (CORE-2842). It also restores on a throw and on an
+    // interrupt, which a bare respawn-then-remove sequence did not.
+    const removal = removePreparedTree({
+        worktree: pane.worktree,
+        repoRoot,
+        paneId: opts.paneId,
+        actor,
+        branch: check.facts.branch,
+        head,
+        xtState: verify.facts.xtState,
+        prefix: 'agent stopped, tree kept: ',
+        retryHint: `xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`,
     });
-
-    if (remove.status !== 0) {
-        const reason = (remove.stderr ?? '').trim() || 'unknown error';
-        // Put the launch links and xt's own state back: the tree stays, so it must stay
-        // wired to the main checkout's skills and to its agent's session exactly as it was.
-        const restored = restoreLauncherLinks(unlinked);
-        const stateBack = restoreXtState(pane.worktree, stash);
-        const linksNote = unlinked.length > 0
-            ? `; ${restored}/${unlinked.length} launch links restored`
-            : '';
-        const stateNote = stash.moved.length > 0
-            ? `; ${stateBack}/${stash.moved.length} xt state file(s) restored`
-            : '';
-        const detail = `agent stopped, tree kept: git worktree remove refused (${reason.replace(/\n/g, ' ')})${linksNote}${stateNote} — retry with xt worktree release --worktree ${pane.worktree} --confirmed-by <actor>`;
-        notify(`release stopped, tree kept: ${reason.split('\n')[0]} — nothing was forced${linksNote}`, opts.paneId, socketArgs);
-        logEvent({
-            action: 'stopped-not-removed', pane: opts.paneId, actor, worktree: pane.worktree, branch: check.facts.branch, head,
-            detail,
-        });
-        return { ...base, action: 'stopped-not-removed', detail };
+    if (!removal.removed) {
+        const reason = removal.detail.replace(/^agent stopped, tree kept: /, '').split(' — retry')[0];
+        notify(`release stopped, tree kept: ${reason}`, opts.paneId, socketArgs);
+        return { ...base, action: 'stopped-not-removed', detail: removal.detail };
     }
-
-    // The tree is gone with the state it owned.
-    dropXtStateStash(stash);
 
     for (const option of ['@agent_worktree', '@agent_branch', '@agent_bead']) {
         tmux(['set-option', '-p', '-u', '-t', opts.paneId, option], socketArgs);
@@ -759,6 +736,8 @@ export interface ReleaseWorktreeOptions {
     confirmedBy: string;
     dryRun?: boolean;
     procRoot?: string;
+    /** Test seam: a path release need not touch tmux. Production clears stale pane options. */
+    panePointers?: boolean;
 }
 
 /**
@@ -773,7 +752,15 @@ export interface ReleaseWorktreeOptions {
  */
 export async function releaseWorktree(opts: ReleaseWorktreeOptions): Promise<ReleaseOutcome> {
     const actor = opts.confirmedBy.trim();
-    const worktree = resolve(opts.worktree);
+    // git reports a worktree by its real path, so a caller that names a symlinked or relative
+    // path must be read the same way; otherwise a valid tree looks unregistered.
+    const requested = resolve(opts.worktree);
+    let worktree = requested;
+    try {
+        worktree = realpathSync(requested);
+    } catch {
+        // Missing path: reported as its own refusal below.
+    }
     const refuse = (detail: string, blockers: ReleaseBlocker[] = [], branch?: string): ReleaseOutcome => {
         logEvent({ action: 'refused', actor, worktree, branch, detail });
         return { action: 'refused', paneId: '', worktree, ...(branch ? { branch } : {}), blockers, detail };
@@ -781,6 +768,10 @@ export async function releaseWorktree(opts: ReleaseWorktreeOptions): Promise<Rel
 
     const actorError = validateActorName(actor);
     if (actorError) return refuse(`release refused: ${actorError}`);
+
+    if (!existsSync(worktree) || !statSync(worktree).isDirectory()) {
+        return refuse(`no such directory: ${requested}`);
+    }
 
     const repoRoot = mainRootFor(worktree);
     if (!repoRoot) return refuse(`cannot resolve the main checkout for ${worktree}`);
@@ -821,40 +812,24 @@ export async function releaseWorktree(opts: ReleaseWorktreeOptions): Promise<Rel
         return { ...outcomeBase, blockers: reconfirm.blockers, action: 'refused', detail };
     }
 
-    const links = launcherLinks(worktree, repoRoot);
-    const unlinked: UnlinkedLauncherLink[] = [];
-    for (const name of links) {
-        const linkPath = join(worktree, '.specialists', name);
-        try {
-            const target = readlinkSync(linkPath);
-            unlinkSync(linkPath);
-            unlinked.push({ linkPath, target });
-            logEvent({ action: 'released', actor, worktree, head, detail: `unlinked ${linkPath}` });
-        } catch (error) {
-            logEvent({
-                action: 'failed', actor, worktree, head,
-                detail: `could not unlink ${linkPath}: ${error instanceof Error ? error.message : String(error)}`,
-            });
-        }
-    }
-
-    const stash = stashXtState(worktree, repoRoot, reconfirm.facts.xtState);
-    const remove = spawnSync('git', ['worktree', 'remove', worktree], {
-        cwd: repoRoot, encoding: 'utf8', stdio: 'pipe',
+    // Same helper as the pane path, so the two releases cannot drift (CORE-2842).
+    const removal = removePreparedTree({
+        worktree,
+        repoRoot,
+        paneId: '',
+        actor,
+        branch: check.facts.branch,
+        head,
+        xtState: reconfirm.facts.xtState,
+        retryHint: `xt worktree release --worktree ${worktree} --confirmed-by <actor>`,
     });
-
-    if (remove.status !== 0) {
-        const reason = (remove.stderr ?? '').trim() || 'unknown error';
-        const restored = restoreLauncherLinks(unlinked);
-        const stateBack = restoreXtState(worktree, stash);
-        const linksNote = unlinked.length > 0 ? `; ${restored}/${unlinked.length} launch links restored` : '';
-        const stateNote = stash.moved.length > 0 ? `; ${stateBack}/${stash.moved.length} xt state file(s) restored` : '';
-        const detail = `git worktree remove refused (${reason.replace(/\n/g, ' ')})${linksNote}${stateNote}`;
-        logEvent({ action: 'stopped-not-removed', actor, worktree, branch: check.facts.branch, head, detail });
-        return { ...outcomeBase, action: 'stopped-not-removed', detail };
+    if (!removal.removed) {
+        return { ...outcomeBase, action: 'stopped-not-removed', detail: removal.detail };
     }
 
-    dropXtStateStash(stash);
+    // A pane still carrying the identity of a tree that is gone would point a later release at
+    // nothing, so clear it now when this process can name the server (CORE-2842).
+    if (opts.panePointers !== false) clearPanePointers(worktree);
     logEvent({
         action: 'released', actor, worktree, branch: check.facts.branch, head,
         detail: 'removed by path; branch kept',
@@ -864,6 +839,181 @@ export async function releaseWorktree(opts: ReleaseWorktreeOptions): Promise<Rel
         action: 'released',
         detail: `removed ${worktree}; branch ${check.facts.branch ?? '(detached)'} kept; confirmed by ${actor}`,
     };
+}
+
+export interface RemovePreparedTreeOptions {
+    worktree: string;
+    repoRoot: string;
+    /** The pane the release came from; '' for a release by path. */
+    paneId: string;
+    actor?: string;
+    branch: string | null;
+    head: string;
+    /** Paths the caller's predicate classified as xt's own runtime state. */
+    xtState: string[];
+    /** Prefix for a refusal detail, e.g. `agent stopped, tree kept: ` on the pane path. */
+    prefix?: string;
+    /** What the caller does next when the tree is kept. */
+    retryHint: string;
+    /** Test seams: the removal call and the interrupt handlers. */
+    /** Only the fields the failure path reads: a test can return a bare refusal. */
+    runRemove?(repoRoot: string, worktree: string): { status: number | null; stderr?: string | Buffer | null };
+    handleSignals?: boolean;
+}
+
+export interface RemovePreparedTreeResult {
+    removed: boolean;
+    detail: string;
+    unlinked: number;
+    restored: number;
+    stateBack: number;
+}
+
+function messageOf(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Take a confirmed tree out of the world, or leave it whole.
+ *
+ * Both release paths end here. The order matters: the stash goes aside before the launch
+ * links are cut, so a stash that fails leaves the tree untouched; the tree goes with
+ * `git worktree remove` and never `--force`; and every exit that is not a removal puts the
+ * links and xt's state back, including a throw and an interrupt. A kept tree must keep its
+ * agent's session state and its wiring to the main checkout's skills (CORE-2841, CORE-2842).
+ *
+ * Only one release runs per tree: the lock is taken first, so a concurrent release is
+ * refused rather than allowed to share one stash directory.
+ */
+export function removePreparedTree(opts: RemovePreparedTreeOptions): RemovePreparedTreeResult {
+    const prefix = opts.prefix ?? '';
+    const log = (action: ReleaseLogFields['action'], detail: string): void => {
+        logEvent({
+            action, pane: opts.paneId, actor: opts.actor, worktree: opts.worktree,
+            branch: opts.branch, head: opts.head, detail,
+        });
+    };
+
+    const lock = acquireReleaseLock(opts.repoRoot, opts.worktree);
+    if (!lock.ok) {
+        const detail = `${prefix}${lock.detail} — retry with ${opts.retryHint}`;
+        log('stopped-not-removed', detail);
+        return { removed: false, detail, unlinked: 0, restored: 0, stateBack: 0 };
+    }
+
+    let stash: XtStateStash | undefined;
+    let unlinked: UnlinkedLauncherLink[] = [];
+
+    /** Put back everything this attempt took out of the tree. */
+    const putBack = (): { restored: number; stateBack: number } => {
+        const restored = restoreLauncherLinks(unlinked);
+        const stateBack = stash ? restoreXtState(opts.worktree, stash) : 0;
+        stash = undefined;
+        unlinked = [];
+        return { restored, stateBack };
+    };
+
+    const kept = (reason: string): RemovePreparedTreeResult => {
+        const links = unlinked.length;
+        const moved = stash?.moved.length ?? 0;
+        const { restored, stateBack } = putBack();
+        const linksNote = links > 0 ? `; ${restored}/${links} launch links restored` : '';
+        const stateNote = moved > 0 ? `; ${stateBack}/${moved} xt state file(s) restored` : '';
+        const detail = `${prefix}${reason}${linksNote}${stateNote} — retry with ${opts.retryHint}`;
+        log('stopped-not-removed', detail);
+        return { removed: false, detail, unlinked: links, restored, stateBack };
+    };
+
+    // An interrupt must not strand the stash: put the tree back, release the lock, then let
+    // the signal take its normal course (CORE-2842).
+    const handlers = new Map<NodeJS.Signals, () => void>();
+    if (opts.handleSignals !== false) {
+        for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+            const handler = (): void => {
+                putBack();
+                dropReleaseLock(lock.lock);
+                process.removeListener(signal, handler);
+                process.kill(process.pid, signal);
+            };
+            handlers.set(signal, handler);
+            process.on(signal, handler);
+        }
+    }
+
+    try {
+        try {
+            stash = stashXtState(opts.worktree, opts.repoRoot, opts.xtState);
+        } catch (error) {
+            return kept(`xt state could not be stashed (${messageOf(error)}); nothing was removed`);
+        }
+
+        // Unlink only the launcher's own links, re-verified now, and say so: an operator who
+        // looks after a failed removal must know the tree is no longer wired to the main
+        // checkout's skills.
+        for (const name of launcherLinks(opts.worktree, opts.repoRoot)) {
+            const linkPath = join(opts.worktree, '.specialists', name);
+            try {
+                // Remembered so a failed removal can put the tree back the way it was.
+                const target = readlinkSync(linkPath);
+                unlinkSync(linkPath);
+                unlinked.push({ linkPath, target });
+                log('released', `unlinked ${linkPath}`);
+            } catch (error) {
+                log('failed', `could not unlink ${linkPath}: ${messageOf(error)}`);
+            }
+        }
+
+        // Never forced: if git still sees something, the tree stays and the operator keeps the
+        // work. A throw from the call is treated like a refusal.
+        let remove: { status: number | null; stderr?: string | Buffer | null };
+        try {
+            remove = (opts.runRemove ?? runGitRemove)(opts.repoRoot, opts.worktree);
+        } catch (error) {
+            return kept(`git worktree remove did not run (${messageOf(error).replace(/\n/g, ' ')})`);
+        }
+        if (remove.status !== 0) {
+            const reason = String(remove.stderr ?? '').trim() || 'unknown error';
+            return kept(`git worktree remove refused (${reason.replace(/\n/g, ' ')})`);
+        }
+
+        const links = unlinked.length;
+        if (stash) dropXtStateStash(stash);
+        stash = undefined;
+        unlinked = [];
+        return { removed: true, detail: 'removed; branch kept', unlinked: links, restored: 0, stateBack: 0 };
+    } finally {
+        for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+        dropReleaseLock(lock.lock);
+    }
+}
+
+/**
+ * Clear the agent options of any pane that still points at a tree this process removed by
+ * path. Read-only when no server is named, so a path release from a plain shell stays tmux
+ * free (CORE-2842).
+ */
+export function clearPanePointers(worktree: string): number {
+    const recorded = (process.env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
+    const socketArgs = tmuxClientSocket(process.env) ? [] : recorded ? ['-S', recorded] : undefined;
+    if (!socketArgs) return 0;
+    const listed = tmux(['list-panes', '-a', '-F', `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
+    if (!listed.ok) return 0;
+    let cleared = 0;
+    for (const line of listed.out.split('\n')) {
+        if (line.trim() === '') continue;
+        const { fields, ok } = splitTmuxFields(line);
+        const [paneId, target] = fields;
+        if (!ok || !paneId || (target ?? '').trim() !== worktree) continue;
+        for (const option of ['@agent_worktree', '@agent_branch', '@agent_bead']) {
+            tmux(['set-option', '-p', '-u', '-t', paneId, option], socketArgs);
+        }
+        cleared += 1;
+        logEvent({
+            action: 'released', pane: paneId, worktree,
+            detail: 'unset the pane options that pointed at the removed tree',
+        });
+    }
+    return cleared;
 }
 
 export interface UnlinkedLauncherLink {
