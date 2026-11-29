@@ -83470,6 +83470,7 @@ function freshOnlyOptions(opts) {
   if (opts.session !== void 0) given.push("--session");
   if (opts.layout !== void 0) given.push("--layout");
   if (opts.parent !== void 0) given.push("--parent");
+  if (opts.json) given.push("--json");
   if (opts.attach === false) given.push("--no-attach");
   if (opts.yolo !== void 0) given.push(opts.yolo ? "--yolo" : "--no-yolo");
   return given;
@@ -83528,6 +83529,7 @@ function buildFreshLaunchOptions(target, opts, deps = {}) {
     session: opts.session,
     layout: opts.layout,
     parent: opts.parent,
+    json: opts.json,
     passthrough: opts.passthrough,
     // The attacher's own identity must not travel into the new session.
     identityEnv: attachLaunchEnv(process.env),
@@ -83540,7 +83542,7 @@ function buildFreshLaunchOptions(target, opts, deps = {}) {
   };
 }
 function createAttachCommand() {
-  return addPlacementOptions(new Command("attach")).description("Re-attach to an existing xt worktree and resume its Claude, Pi, or Codex session").argument("[name]", 'Worktree slug, directory name, or branch to attach to (e.g. "7trm", "core-xt-pi-7trm", or "fix/my-branch")').option("--fresh", "Start a NEW session in the existing worktree (not --continue), through the same launcher as xt claude|pi: same env, runtime args and pane options; identity restores from the worktree binding").option("--role <name>", "Resume as this specialist role, or with --fresh launch as it (default: the role the launch ledger records; a role only the worktree record names is never restored)").option("--model <name>", "With --fresh: forward --model <name> to the runtime").option("--prompt <text|@file>", "With --fresh: the initial user prompt, or @<file> to read it from a file").option("--issue <id>", "With --fresh: the Issue to bind (default: the one the worktree was launched for); metadata only, the prompt is yours").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--window", "With --fresh, open a detached window in the current session; prints <session>:<pane_id>").option("--new-session", "With --fresh: force a new session").option("--no-attach", "With --fresh: create the session detached and print session:pane").option("--parent <target>", "With --fresh: @agent_parent_session of the pane (session name or id)").addHelpText("after", `
+  return addPlacementOptions(new Command("attach")).description("Re-attach to an existing xt worktree and resume its Claude, Pi, or Codex session").argument("[name]", 'Worktree slug, directory name, or branch to attach to (e.g. "7trm", "core-xt-pi-7trm", or "fix/my-branch")').option("--fresh", "Start a NEW session in the existing worktree (not --continue), through the same launcher as xt claude|pi: same env, runtime args and pane options; identity restores from the worktree binding").option("--role <name>", "Resume as this specialist role, or with --fresh launch as it (default: the role the launch ledger records; a role only the worktree record names is never restored)").option("--model <name>", "With --fresh: forward --model <name> to the runtime").option("--prompt <text|@file>", "With --fresh: the initial user prompt, or @<file> to read it from a file").option("--issue <id>", "With --fresh: the Issue to bind (default: the one the worktree was launched for); metadata only, the prompt is yours").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--window", "With --fresh, open a detached window in the current session; prints <session>:<pane_id>").option("--new-session", "With --fresh: force a new session").option("--no-attach", "With --fresh: create the session detached and print session:pane").option("--json", "With --fresh --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--parent <target>", "With --fresh: @agent_parent_session of the pane (session name or id)").addHelpText("after", `
 Without --fresh, xt attach resumes the worktree's previous conversation; with --fresh it
 starts a new one with the same launch settings. Example: xt attach worker-name --fresh --workers --no-attach
 `).option("--yolo", "With --fresh on a Codex worktree: disable sandboxing and approval prompts (default)").option("--no-yolo", "With --fresh on a Codex worktree: workspace-write sandbox with on-request approval").allowExcessArguments(true).action(async (name, opts, command) => {
@@ -83631,6 +83633,7 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
           attach: launch2.attach,
           window: launch2.window,
           yolo: opts.yolo !== false,
+          json: launch2.json,
           passthrough: extra,
           existingWorktree: launch2.existingWorktree,
           identityEnv: launch2.identityEnv

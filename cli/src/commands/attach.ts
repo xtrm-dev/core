@@ -427,6 +427,8 @@ export interface FreshAttachOptions {
     session?: string;
     layout?: string;
     parent?: string;
+    /** With `--no-attach`: emit one xtrm.command-outcome.v1 object instead of human output. */
+    json?: boolean;
     /** Argv after `--`, forwarded verbatim to the runtime (guarded by the launcher). */
     passthrough?: string[];
 }
@@ -445,6 +447,7 @@ export function freshOnlyOptions(opts: FreshAttachOptions & { yolo?: boolean }):
     if (opts.session !== undefined) given.push('--session');
     if (opts.layout !== undefined) given.push('--layout');
     if (opts.parent !== undefined) given.push('--parent');
+    if (opts.json) given.push('--json');
     if (opts.attach === false) given.push('--no-attach');
     if (opts.yolo !== undefined) given.push(opts.yolo ? '--yolo' : '--no-yolo');
     return given;
@@ -537,6 +540,7 @@ export function buildFreshLaunchOptions(
         session: opts.session,
         layout: opts.layout,
         parent: opts.parent,
+        json: opts.json,
         passthrough: opts.passthrough,
         // The attacher's own identity must not travel into the new session.
         identityEnv: attachLaunchEnv(process.env),
@@ -563,6 +567,7 @@ export function createAttachCommand(): Command {
 
         .option('--new-session', 'With --fresh: force a new session')
         .option('--no-attach', 'With --fresh: create the session detached and print session:pane')
+        .option('--json', 'With --fresh --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output')
         .option('--parent <target>', 'With --fresh: @agent_parent_session of the pane (session name or id)')
         .addHelpText('after', `
 Without --fresh, xt attach resumes the worktree's previous conversation; with --fresh it
@@ -663,7 +668,7 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                     await launchCodexWorktreeSession({
                         role: launch.role, issue: launch.issue, prompt: launch.prompt, model: launch.model,
                         attach: launch.attach, window: launch.window, yolo: opts.yolo !== false,
-                        passthrough: extra, existingWorktree: launch.existingWorktree,
+                        json: launch.json, passthrough: extra, existingWorktree: launch.existingWorktree,
                         identityEnv: launch.identityEnv,
                     });
                 } else {
