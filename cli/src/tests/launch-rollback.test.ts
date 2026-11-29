@@ -185,6 +185,34 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(tmuxCalls.map((call) => call.argv[0])).toEqual(['list-panes']);
     });
 
+    it('a pre-existing worktree path under --json emits one outcome with its reason code', async () => {
+        installMock({});
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+        const stalePath = path.join(repoRoot, '.xtrm', 'worktrees', `${path.basename(repoRoot)}-xt-pi-roll`);
+        await fs.ensureDir(stalePath);
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            newSession: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(stdoutChunks).toHaveLength(1);
+        const outcome = JSON.parse(stdoutChunks[0] ?? '');
+        expect(outcome.schema_version).toBe('xtrm.command-outcome.v1');
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.reason_code).toBe('worktree_path_exists');
+        expect(outcome.summary).toContain('Worktree path already exists');
+        expect(outcome.runtime).toEqual({ name: 'pi', version: null });
+        expect(outcome.authoritative_mutation.completed).toBe(false);
+        expect(stderrChunks.join('')).toContain('Worktree path already exists');
+        expect(gitVerbPairs()).not.toContain('worktree add');
+        expect(gitVerbPairs()).not.toContain('worktree remove');
+    });
+
     it('a failed window create removes the worktree and the branch this launch made', async () => {
         installMock({ createFails: 'no current client', sessionExists: true });
         const { launchWorktreeSession } = await import('../utils/worktree-session.js');

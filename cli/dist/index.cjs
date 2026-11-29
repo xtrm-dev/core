@@ -67303,16 +67303,16 @@ function stateDbPresent(dbPath = defaultStateDbPath()) {
 function getSbDoctorJson(cwd, run5 = defaultSbRunner2) {
   const result = run5(["doctor", "--json"], { cwd, timeout: 15e3 });
   const raw = String(result.stdout ?? "");
-  const fail3 = (error62) => ({ ok: false, payload: null, data: null, raw, error: error62 });
+  const fail2 = (error62) => ({ ok: false, payload: null, data: null, raw, error: error62 });
   if (result.status !== 0) {
     const payload2 = parseSbEnvelope(raw);
     if (payload2 && payload2.data && typeof payload2.data === "object") {
       return { ok: false, payload: payload2, data: payload2.data, raw, error: (result.stderr || payload2.error || `sb doctor exited ${result.status}`).trim() };
     }
-    return fail3((result.stderr || result.error || `sb doctor exited ${result.status}`).trim());
+    return fail2((result.stderr || result.error || `sb doctor exited ${result.status}`).trim());
   }
   const payload = parseSbEnvelope(raw);
-  if (!payload) return fail3("sb doctor --json emitted unparseable JSON");
+  if (!payload) return fail2("sb doctor --json emitted unparseable JSON");
   const data = payload.data && typeof payload.data === "object" ? payload.data : null;
   if (payload.ok !== true || !data || data.schemaHealthy !== true) {
     return { ok: false, payload, data, raw, error: payload.error ?? data?.schemaError ?? "sb doctor reported unhealthy state" };
@@ -67333,15 +67333,15 @@ function getSbProjectLink(cwd, run5 = defaultSbRunner2) {
 function runSbInit(cwd, run5 = defaultSbRunner2) {
   const result = run5(["init", "--json"], { cwd, timeout: 6e4 });
   const raw = String(result.stdout ?? "");
-  const fail3 = (error62) => ({ ok: false, payload: null, data: null, raw, error: error62 });
+  const fail2 = (error62) => ({ ok: false, payload: null, data: null, raw, error: error62 });
   const payload = parseSbEnvelope(raw);
   if (result.status !== 0) {
     if (payload) {
       return { ok: false, payload, data: null, raw, error: (payload.error || result.stderr || `sb init exited ${result.status}`).trim() };
     }
-    return fail3((result.stderr || result.error || `sb init exited ${result.status}`).trim());
+    return fail2((result.stderr || result.error || `sb init exited ${result.status}`).trim());
   }
-  if (!payload) return fail3("sb init --json emitted unparseable JSON");
+  if (!payload) return fail2("sb init --json emitted unparseable JSON");
   if (payload.ok !== true) {
     return { ok: false, payload, data: null, raw, error: payload.error ?? "sb init reported failure" };
   }
@@ -68302,10 +68302,10 @@ function splitTmuxFields(row, sep7 = TMUX_FIELD_SEP) {
 // src/core/launch-outcome.ts
 function checkStructuredLaunchOptions(input2) {
   if (!input2.json) return { ok: true };
-  if (input2.attach) return { ok: false, error: "--json requires --no-attach" };
-  if (input2.reuse) return { ok: false, error: "--json cannot be combined with --reuse" };
+  if (input2.attach) return { ok: false, reasonCode: "json_requires_no_attach", error: "--json requires --no-attach" };
+  if (input2.reuse) return { ok: false, reasonCode: "json_reuse_conflict", error: "--json cannot be combined with --reuse" };
   if (input2.role && input2.insideTmux && !input2.newSession && !input2.targeted) {
-    return { ok: false, error: "--no-attach requires --new-session for role launches inside tmux" };
+    return { ok: false, reasonCode: "role_requires_new_session", error: "--no-attach requires --new-session for role launches inside tmux" };
   }
   if (input2.sessionSlug !== void 0) {
     try {
@@ -68313,6 +68313,7 @@ function checkStructuredLaunchOptions(input2) {
     } catch (error62) {
       return {
         ok: false,
+        reasonCode: "invalid_session_slug",
         error: error62 instanceof Error ? error62.message : "xtrm.command-outcome.v1: invalid sessionSlug"
       };
     }
@@ -68430,6 +68431,21 @@ function buildRefusedLaunchOutcome(input2) {
     side_effects: [],
     next_actions: []
   };
+}
+function refusalSummaryText(text) {
+  const oneLine3 = text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
+  return (oneLine3 || "launch refused").slice(0, 240);
+}
+function emitLaunchRefusal(input2) {
+  if (!input2.structured) return;
+  const outcome = buildRefusedLaunchOutcome({
+    runtime: input2.runtime,
+    reasonCode: input2.reasonCode,
+    summary: refusalSummaryText(input2.summary),
+    ...input2.placement ? { placement: input2.placement } : {}
+  });
+  process.stdout.write(`${JSON.stringify(outcome)}
+`);
 }
 function buildDetachedLaunchOutcome(input2) {
   assertDetachedLaunchInput(input2);
@@ -70450,9 +70466,6 @@ function readRuntimeVersion(runtimeExecutable, cwd) {
   const line = result.status === 0 ? (result.stdout ?? "").trim().split(/\r?\n/, 1)[0]?.slice(0, 128) ?? "" : "";
   return sanitizeRuntimeVersion(line);
 }
-function outcomeSummaryText(text) {
-  return text.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim();
-}
 function createdPaneId(stdout) {
   const lines = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const last = lines.at(-1) ?? "";
@@ -70509,15 +70522,29 @@ function gitMainRepoRoot(cwd) {
   const commonDir = import_node_path26.default.isAbsolute(raw) ? raw : import_node_path26.default.resolve(cwd, raw);
   return commonDir.endsWith("/.git") || commonDir.endsWith("\\.git") ? import_node_path26.default.dirname(commonDir) : commonDir;
 }
-function refuseModelAfterRollback(worktree) {
+function refuseModelAfterRollback(worktree, refusal) {
   return (message) => {
     rollbackLauncherWorktree(worktree.mainRepoRoot, worktree.worktreePath, worktree.branchName, worktree.branchCreatedByLauncher);
+    if (refusal) {
+      emitLaunchRefusal({
+        structured: refusal.structured,
+        runtime: refusal.runtime,
+        reasonCode: "model_unresolved",
+        summary: message,
+        placement: refusal.placement
+      });
+    }
     process.stderr.write(message);
     process.exit(1);
   };
 }
 var ProvisioningRefusal = class extends Error {
 };
+function outcomePlacement(kind) {
+  if (kind === "pane") return "pane";
+  if (kind === "window" || kind === "workers") return "window";
+  return "session";
+}
 function rollbackLauncherWorktree(mainRepoRoot, worktreePath, branchName, deleteBranch) {
   const liveness = worktreeInUse(worktreePath, { exemptPids: callerProcessIds() });
   if (liveness.live) {
@@ -70735,8 +70762,13 @@ function currentPaneRole() {
 async function launchWorktreeSession(opts) {
   const { runtime, name, role: roleName, issue: issue2, prompt, model, thinking } = opts;
   const cwd = process.cwd();
+  const structuredOutput = Boolean(opts.json);
+  const refuseStructuredLaunch = (reasonCode, summary2, placement) => {
+    emitLaunchRefusal({ structured: structuredOutput, runtime, reasonCode, summary: summary2, ...placement ? { placement } : {} });
+  };
   const compatError = runtimeCompatibilityError();
   if (compatError) {
+    refuseStructuredLaunch("runtime_incompatible", compatError);
     console.error(kleur_default.red(`
   \u2717 ${compatError}
 `));
@@ -70760,6 +70792,7 @@ async function launchWorktreeSession(opts) {
       insideTmux: Boolean(process.env.TMUX)
     });
     if (!subordinate.ok) {
+      refuseStructuredLaunch("subordinate_invalid", subordinate.error);
       console.error(kleur_default.red(`
   \u2717 ${subordinate.error}
 `));
@@ -70781,19 +70814,12 @@ async function launchWorktreeSession(opts) {
     newSession,
     insideTmux: Boolean(process.env.TMUX)
   });
-  const structuredOutput = Boolean(opts.json);
   if (resolvedPlacement.refusal) {
-    if (structuredOutput) {
-      process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
-        runtime,
-        reasonCode: resolvedPlacement.refusal.reasonCode,
-        summary: resolvedPlacement.refusal.message,
-        // The placement the caller asked for, so a --workers refusal does not report
-        // itself as a pane placement (CORE-2826 review).
-        placement: resolvedPlacement.refusal.placement
-      }))}
-`);
-    }
+    refuseStructuredLaunch(
+      resolvedPlacement.refusal.reasonCode,
+      resolvedPlacement.refusal.message,
+      resolvedPlacement.refusal.placement
+    );
     console.error(kleur_default.red(`
   \u2717 ${resolvedPlacement.refusal.message}
 `));
@@ -70802,6 +70828,7 @@ async function launchWorktreeSession(opts) {
   if (opts.window) {
     const conflict = newSession ? "--window cannot combine with --new-session or --subordinate" : null;
     if (conflict) {
+      refuseStructuredLaunch("window_transport_conflict", conflict);
       console.error(kleur_default.red(`
   \u2717 ${conflict}
 `));
@@ -70821,29 +70848,34 @@ async function launchWorktreeSession(opts) {
     targeted: resolvedPlacement.kind === "pane" || resolvedPlacement.kind === "window" || resolvedPlacement.kind === "workers"
   });
   if (!structuredCheck.ok) {
+    refuseStructuredLaunch(structuredCheck.reasonCode, structuredCheck.error);
     console.error(kleur_default.red(`
   \u2717 ${structuredCheck.error}
 `));
     process.exit(1);
   }
   if (roleName && !attach && Boolean(process.env.TMUX) && !opts.newSession && resolvedPlacement.kind === "current") {
+    refuseStructuredLaunch("role_requires_new_session", "--no-attach requires --new-session for role launches inside tmux");
     console.error(kleur_default.red("\n  \u2717 --no-attach requires --new-session for role launches inside tmux\n"));
     process.exit(1);
   }
   const placementRefusal = placementTargetRefusal(resolvedPlacement);
   if (placementRefusal) {
+    refuseStructuredLaunch("placement_target_unavailable", placementRefusal);
     console.error(kleur_default.red(`
   \u2717 ${placementRefusal}
 `));
     process.exit(1);
   }
   if (roleName && issue2 && prompt && !opts.existingWorktree) {
+    refuseStructuredLaunch("issue_prompt_conflict", "--issue and --prompt are mutually exclusive; pick one");
     console.error(kleur_default.red("\n  \u2717 --issue and --prompt are mutually exclusive; pick one\n"));
     process.exit(1);
   }
   const selectedModel = effectiveModel(model, opts.passthrough ?? []);
   const foreignModel = runtime === "claude" && selectedModel && isForeignProviderModel(selectedModel) ? selectedModel : void 0;
   if (foreignModel) {
+    refuseStructuredLaunch("foreign_model_unsupported", `--model '${foreignModel}' is a non-Anthropic provider model; claude would start and then die at turn 1`);
     console.error(kleur_default.red(`
   \u2717 --model '${foreignModel}' is a non-Anthropic provider model; claude would start and then die at turn 1
 `));
@@ -70854,6 +70886,7 @@ async function launchWorktreeSession(opts) {
   if (opts.passthrough && opts.passthrough.length > 0) {
     const guard = guardRolePassthrough(opts.passthrough);
     if (guard.guardedError) {
+      refuseStructuredLaunch("passthrough_refused", guard.guardedError);
       console.error(kleur_default.red(`
   \u2717 ${guard.guardedError}
 `));
@@ -70868,10 +70901,12 @@ async function launchWorktreeSession(opts) {
   const currentRepoRoot = gitRepoRoot(cwd);
   const mainRepoRoot = gitMainRepoRoot(cwd);
   if (!currentRepoRoot || !mainRepoRoot) {
+    refuseStructuredLaunch("not_a_git_repository", "Not inside a git repository");
     console.error(kleur_default.red("\n  \u2717 Not inside a git repository\n"));
     process.exit(1);
   }
   if (currentRepoRoot !== mainRepoRoot && !opts.existingWorktree) {
+    refuseStructuredLaunch("nested_worktree", "Refusing to create nested worktree from inside an existing worktree.");
     console.error(kleur_default.red("\n  \u2717 Refusing to create nested worktree from inside an existing worktree.\n"));
     console.error(kleur_default.dim(`  current worktree: ${currentRepoRoot}`));
     console.error(kleur_default.dim(`  main repo root:  ${mainRepoRoot}`));
@@ -70981,6 +71016,7 @@ async function launchWorktreeSession(opts) {
       if (!byteCheck.ok) throw new Error(byteCheck.error);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      refuseStructuredLaunch("launch_composition_failed", msg);
       console.error(kleur_default.red(`
   \u2717 ${msg}
 `));
@@ -71009,6 +71045,7 @@ async function launchWorktreeSession(opts) {
       if (!byteCheck.ok) throw new Error(byteCheck.error);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      refuseStructuredLaunch("launch_composition_failed", msg);
       console.error(kleur_default.red(`
   \u2717 ${msg}
 `));
@@ -71043,6 +71080,7 @@ async function launchWorktreeSession(opts) {
   }
   const identityPreflight = preflightLaunchIdentity({ roleName, cwd: mainRepoRoot });
   if (identityPreflight.refused) {
+    refuseStructuredLaunch("identity_refused", identityPreflight.refused);
     console.error(kleur_default.red(`
   \u2717 ${identityPreflight.refused}
 `));
@@ -71059,6 +71097,7 @@ async function launchWorktreeSession(opts) {
     branchName
   });
   if (!structuredPathCheck.ok) {
+    refuseStructuredLaunch("invalid_launch_path", structuredPathCheck.error);
     console.error(kleur_default.red(`
   \u2717 ${structuredPathCheck.error}
 `));
@@ -71066,6 +71105,7 @@ async function launchWorktreeSession(opts) {
   }
   const runtimeExecutable = structuredOutput ? resolveRuntimeExecutable(runtime) : runtime;
   if (!runtimeExecutable) {
+    refuseStructuredLaunch("runtime_not_found", `Could not resolve an absolute ${runtime} executable for structured launch`);
     console.error(kleur_default.red(`
   \u2717 Could not resolve an absolute ${runtime} executable for structured launch
 `));
@@ -71082,6 +71122,7 @@ async function launchWorktreeSession(opts) {
   let metadataPersisted;
   if (existing) {
     if (!(0, import_node_fs12.existsSync)(worktreePath)) {
+      refuseStructuredLaunch("worktree_not_found", `Worktree ${worktreePath} does not exist; nothing to start a fresh session in.`);
       console.error(kleur_default.red(`
   \u2717 Worktree ${worktreePath} does not exist; nothing to start a fresh session in.
 `));
@@ -71095,6 +71136,7 @@ async function launchWorktreeSession(opts) {
     }
   } else {
     if ((0, import_node_fs12.existsSync)(worktreePath)) {
+      refuseStructuredLaunch("worktree_path_exists", "Worktree path already exists. Refusing to reuse stale directory.");
       console.error(kleur_default.red("\n  \u2717 Worktree path already exists. Refusing to reuse stale directory.\n"));
       console.error(kleur_default.dim(`  path: ${worktreePath}`));
       console.error(kleur_default.dim("\n  Remediation:"));
@@ -71105,6 +71147,7 @@ async function launchWorktreeSession(opts) {
     if (opts.parent) {
       const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
       if (!resolved) {
+        refuseStructuredLaunch("parent_session_not_found", `--parent '${opts.parent}': tmux session not found`);
         console.error(kleur_default.red(`
   \u2717 --parent '${opts.parent}': tmux session not found
 `));
@@ -71119,6 +71162,7 @@ async function launchWorktreeSession(opts) {
     branchCreatedByLauncher = !branchExistedBefore;
     const base = fetchWorktreeBase(mainRepoRoot, opts.base);
     if (!base.ok) {
+      refuseStructuredLaunch("worktree_base_unresolved", `Could not resolve worktree base: ${base.error}`);
       console.error(kleur_default.red(`
   \u2717 Could not resolve worktree base: ${base.error}
 `));
@@ -71143,6 +71187,7 @@ async function launchWorktreeSession(opts) {
           stdio: "pipe"
         });
         if (branchAtBase.error || branchAtBase.status !== 0) {
+          refuseStructuredLaunch("branch_create_failed", `Could not start branch ${branchName} at ${base.ref}`);
           console.error(kleur_default.red(`
   \u2717 Could not start branch ${branchName} at ${base.ref}
 `));
@@ -71154,6 +71199,7 @@ async function launchWorktreeSession(opts) {
         stdio: structuredOutput ? "pipe" : "inherit"
       });
       if (bdResult.error || bdResult.status !== 0) {
+        refuseStructuredLaunch("worktree_create_failed", `Failed to create worktree at ${worktreePath}`);
         console.error(kleur_default.red(`
   \u2717 Failed to create worktree at ${worktreePath}
 `));
@@ -71455,7 +71501,7 @@ async function launchTmuxSession(args) {
         worktreePath,
         branchName,
         branchCreatedByLauncher: args.branchCreatedByLauncher ?? false
-      })
+      }, { structured: structuredOutput, runtime, placement: outcomePlacement(placementKind) })
     });
     const launchEnv = stripInheritedLaunchEnv(args.identityEnv ?? process.env);
     const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, { ...args.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: import_node_path26.default.basename(worktreePath) });
@@ -71826,16 +71872,13 @@ async function launchTmuxSession(args) {
     process.stderr.write(kleur_default.red(`
   \u2717 ${error62.message}
 `));
-    if (structuredOutput) {
-      const outcome = buildRefusedLaunchOutcome({
-        runtime,
-        reasonCode: "launch_failed_after_provisioning",
-        summary: outcomeSummaryText(`${error62.message}; ${rolledBack.length ? `rolled back ${rolledBack.join("; ")}` : "nothing to roll back"}`).slice(0, 240),
-        placement: placementKind === "pane" ? "pane" : placementKind === "window" || placementKind === "workers" ? "window" : "session"
-      });
-      process.stdout.write(`${JSON.stringify(outcome)}
-`);
-    }
+    emitLaunchRefusal({
+      structured: structuredOutput,
+      runtime,
+      reasonCode: "launch_failed_after_provisioning",
+      summary: `${error62.message}; ${rolledBack.length ? `rolled back ${rolledBack.join("; ")}` : "nothing to roll back"}`,
+      placement: outcomePlacement(placementKind)
+    });
     process.exit(1);
   }
 }
@@ -74589,12 +74632,6 @@ function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, s
   if (deleteBranch) (0, import_node_child_process19.spawnSync)("git", ["branch", "-D", branchName], { cwd: mainRoot, stdio: "pipe" });
   if (profile) removeCodexTrustProfile(profile, worktreePath);
 }
-function fail(message) {
-  console.error(kleur_default.red(`
-  \u2717 ${message}
-`));
-  process.exit(1);
-}
 async function waitForCodexSession(sessionsRoot, cwd, launchedAfterMs) {
   const deadline = Date.now() + SESSION_DISCOVERY_TIMEOUT_MS;
   while (Date.now() <= deadline) {
@@ -74633,17 +74670,24 @@ async function launchCodexWorktreeSession(opts) {
     createdPaneForCleanup
   );
   const structured = Boolean(opts.json);
+  const fail2 = (reasonCode, message) => {
+    emitLaunchRefusal({ structured, runtime: "codex", reasonCode, summary: message });
+    console.error(kleur_default.red(`
+  \u2717 ${message}
+`));
+    process.exit(1);
+  };
   const optionCheck = checkStructuredLaunchOptions({
     json: structured,
     attach,
     reuse: false,
     sessionSlug: opts.name
   });
-  if (!optionCheck.ok) fail(optionCheck.error);
-  if (opts.role && opts.issue && opts.prompt) fail("--issue and --prompt are mutually exclusive with --role");
+  if (!optionCheck.ok) fail2(optionCheck.reasonCode, optionCheck.error);
+  if (opts.role && opts.issue && opts.prompt) fail2("issue_prompt_conflict", "--issue and --prompt are mutually exclusive with --role");
   validateLayout(opts.layout);
   const window = Boolean(opts.window);
-  if (window && opts.newSession) fail("--window cannot combine with --new-session");
+  if (window && opts.newSession) fail2("--window cannot combine with --new-session");
   const resolvedPlacement = resolvePlacement({
     role: opts.role,
     pane: opts.pane,
@@ -74670,7 +74714,7 @@ async function launchCodexWorktreeSession(opts) {
     process.exit(1);
   }
   const placementRefusal = placementTargetRefusal(resolvedPlacement);
-  if (placementRefusal) fail(placementRefusal);
+  if (placementRefusal) fail2(placementRefusal);
   const placement = resolvedPlacement.kind === "current" ? { ...resolvedPlacement, kind: "session" } : resolvedPlacement;
   const placementWindow = placement.kind === "window" || placement.kind === "workers";
   const placementTargeted = placement.kind === "pane" || placement.kind === "workers";
@@ -74680,36 +74724,36 @@ async function launchCodexWorktreeSession(opts) {
   const seatSocket = placement.socketArgs;
   const callerSession = placement.session;
   const passthrough = checkCodexPassthrough(opts.passthrough ?? []);
-  if (!passthrough.ok) fail(passthrough.error);
+  if (!passthrough.ok) fail2("passthrough_refused", passthrough.error);
   const executable = resolveCodexExecutable();
-  if (!executable) fail("Could not resolve an absolute Codex executable");
+  if (!executable) fail2("runtime_not_found", "Could not resolve an absolute Codex executable");
   const cwd = process.cwd();
   const currentRoot = gitRoot(cwd);
   const mainRoot = mainGitRoot(cwd);
-  if (!currentRoot || !mainRoot) fail("Not inside a git repository");
-  if (currentRoot !== mainRoot && !existing) fail("Refusing to create a nested worktree from an existing worktree");
+  if (!currentRoot || !mainRoot) fail2("not_a_git_repository", "Not inside a git repository");
+  if (currentRoot !== mainRoot && !existing) fail2("nested_worktree", "Refusing to create a nested worktree from an existing worktree");
   const slug = existing?.slug ?? opts.name ?? (0, import_node_crypto15.randomBytes)(2).toString("hex");
   const branchName = existing ? existing.branch : `xt/${slug}`;
   const worktreePath = existing ? existing.path : import_node_path34.default.join(mainRoot, ".xtrm", "worktrees", `${import_node_path34.default.basename(mainRoot)}-xt-codex-${slugify2(slug)}`);
   const codexHome = process.env.CODEX_HOME || import_node_path34.default.join(import_node_os19.default.homedir(), ".codex");
   const trustProfile = codexTrustProfile(codexHome, worktreePath);
   const pathCheck = existing ? { ok: true } : checkStructuredLaunchPaths({ json: structured, worktreePath, branchName });
-  if (!pathCheck.ok) fail(pathCheck.error);
+  if (!pathCheck.ok) fail2("invalid_launch_path", pathCheck.error);
   const refCheck = (0, import_node_child_process19.spawnSync)("git", ["check-ref-format", "--branch", branchName], { cwd: mainRoot, stdio: "pipe" });
-  if (refCheck.status !== 0) fail(`invalid worktree branch '${branchName}'`);
+  if (refCheck.status !== 0) fail2("invalid_branch_name", `invalid worktree branch '${branchName}'`);
   const existingBranch = (0, import_node_child_process19.spawnSync)("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
     cwd: mainRoot,
     stdio: "pipe"
   });
   if (existing) {
-    if (!(0, import_node_fs15.existsSync)(worktreePath)) fail(`Worktree ${worktreePath} does not exist; nothing to start a fresh session in`);
+    if (!(0, import_node_fs15.existsSync)(worktreePath)) fail2("worktree_not_found", `Worktree ${worktreePath} does not exist; nothing to start a fresh session in`);
   } else {
-    if (existingBranch.status === 0) fail(`Worktree branch already exists: ${branchName}`);
-    if (existingBranch.status !== 1) fail(`Could not verify worktree branch ownership: ${branchName}`);
-    if ((0, import_node_fs15.existsSync)(worktreePath)) fail(`Worktree path already exists: ${worktreePath}`);
+    if (existingBranch.status === 0) fail2("branch_exists", `Worktree branch already exists: ${branchName}`);
+    if (existingBranch.status !== 1) fail2("branch_probe_failed", `Could not verify worktree branch ownership: ${branchName}`);
+    if ((0, import_node_fs15.existsSync)(worktreePath)) fail2("worktree_path_exists", `Worktree path already exists: ${worktreePath}`);
   }
   const identityPreflight = preflightLaunchIdentity({ roleName: opts.role, cwd: mainRoot });
-  if (identityPreflight.refused) fail(identityPreflight.refused);
+  if (identityPreflight.refused) fail2("identity_refused", identityPreflight.refused);
   if (identityPreflight.warning) process.stderr.write(`xt: ${identityPreflight.warning}
 `);
   let roleName;
@@ -74744,12 +74788,13 @@ async function launchCodexWorktreeSession(opts) {
     const unsupported = validationSet.find((p) => isProjectPackSkillPath(mainRoot, p));
     if (unsupported) {
       const name = projectPackSkillName(mainRoot, unsupported) ?? import_node_path34.default.basename(unsupported);
-      fail(
+      fail2(
+        "project_pack_skill_unsupported",
         `skill '${name}' resolves to a project pack under .xtrm/skills, which codex launches do not support. Enable it as a global skill or pass a global skill path.`
       );
     }
   } catch (error62) {
-    fail(error62 instanceof Error ? error62.message : String(error62));
+    fail2("launch_composition_failed", error62 instanceof Error ? error62.message : String(error62));
   }
   const runtimePlan = buildCodexRuntimeArgs({
     yolo: opts.yolo,
@@ -74762,7 +74807,7 @@ async function launchCodexWorktreeSession(opts) {
   });
   const sessionName = roleName ? `role-codex-${slugify2(roleName)}${opts.issue ? `-${slugify2(opts.issue)}` : ""}` : `codex-${slugify2(slug)}`;
   if (createsSession && (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${sessionName}`], { stdio: "pipe" }).status === 0) {
-    fail(`tmux session already exists: ${sessionName}`);
+    fail2("session_exists", `tmux session already exists: ${sessionName}`);
   }
   if (!structured) {
     console.log(kleur_default.bold("\n  Launching experimental Codex session"));
@@ -74774,7 +74819,7 @@ async function launchCodexWorktreeSession(opts) {
   let created = false;
   if (!existing) {
     const base = fetchWorktreeBase(mainRoot, opts.base);
-    if (!base.ok) fail(`Could not resolve worktree base: ${base.error}`);
+    if (!base.ok) fail2("worktree_base_unresolved", `Could not resolve worktree base: ${base.error}`);
     const codexGit = (0, import_node_child_process19.spawnSync)("git", ["worktree", "add", "-b", branchName, worktreePath, base.ref], {
       cwd: mainRoot,
       stdio: structured ? "pipe" : "inherit"
@@ -74789,7 +74834,7 @@ async function launchCodexWorktreeSession(opts) {
       ).status === 0;
       if ((0, import_node_fs15.existsSync)(worktreePath) || partialBranch) {
         cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
-        fail(`git worktree creation left partial state at ${worktreePath}`);
+        fail2("launch_failed_after_provisioning", `git worktree creation left partial state at ${worktreePath}`);
       }
       const branchAtBase = (0, import_node_child_process19.spawnSync)("git", ["branch", branchName, base.ref], {
         cwd: mainRoot,
@@ -74797,7 +74842,7 @@ async function launchCodexWorktreeSession(opts) {
       });
       if (branchAtBase.error || branchAtBase.status !== 0) {
         cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
-        fail(`Could not start branch ${branchName} at ${base.ref}`);
+        fail2("launch_failed_after_provisioning", `Could not start branch ${branchName} at ${base.ref}`);
       }
       const bdFallback = (0, import_node_child_process19.spawnSync)("bd", ["worktree", "create", worktreePath, "--branch", branchName], {
         cwd: mainRoot,
@@ -74808,12 +74853,12 @@ async function launchCodexWorktreeSession(opts) {
         cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
       }
     }
-    if (!created) fail(`Failed to create worktree at ${worktreePath}`);
+    if (!created) fail2("launch_failed_after_provisioning", `Failed to create worktree at ${worktreePath}`);
     try {
       ensureCodexTrustProfile(codexHome, worktreePath);
     } catch (error62) {
       cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer, trustProfile);
-      fail(error62 instanceof Error ? error62.message : String(error62));
+      fail2("launch_failed_after_provisioning", error62 instanceof Error ? error62.message : String(error62));
     }
     try {
       (0, import_node_fs15.rmSync)(import_node_path34.default.join(worktreePath, ".beads"), { recursive: true, force: true });
@@ -74907,7 +74952,7 @@ async function launchCodexWorktreeSession(opts) {
     removeSignalCleanup();
     killWindow();
     cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer, trustProfile);
-    return fail(message);
+    return fail2("launch_failed_after_provisioning", message);
   };
   process.once("SIGINT", cleanupOnSignal);
   process.once("SIGTERM", cleanupOnSignal);
@@ -78501,7 +78546,7 @@ async function runProjectInit(opts = {}) {
 }
 async function enrollSubstrateIntegrations(projectRoot, opts = {}) {
   console.log(kleur_default.bold("Enrolling Substrate integrations..."));
-  const fail3 = (message) => {
+  const fail2 = (message) => {
     console.log(kleur_default.red(`  \u2717 ${message}`));
     return { ok: false };
   };
@@ -78514,29 +78559,29 @@ async function enrollSubstrateIntegrations(projectRoot, opts = {}) {
   };
   const source = resolveSubstrateSource({ substrateDir: opts.substrateDir, cwd: projectRoot });
   if (!source.setupTs) {
-    return fail3(`${source.error ?? "no substrate source"}; re-run with --substrate-dir <checkout> or set XTRM_SUBSTRATE_DIR`);
+    return fail2(`${source.error ?? "no substrate source"}; re-run with --substrate-dir <checkout> or set XTRM_SUBSTRATE_DIR`);
   }
   if (!source.dir) {
     const check3 = runSetupCheck({ setupTs: source.setupTs, cwd: projectRoot });
     if (!check3.ok) {
-      return fail3(`Substrate integrations not enrolled (${check3.error ?? "setup check failed"}); re-run with --substrate-dir <checkout> or set XTRM_SUBSTRATE_DIR`);
+      return fail2(`Substrate integrations not enrolled (${check3.error ?? "setup check failed"}); re-run with --substrate-dir <checkout> or set XTRM_SUBSTRATE_DIR`);
     }
     reportEnrollmentHealth(check3.report);
     return { ok: true, setupTs: canonicalSource(source.setupTs), dir: source.dir ?? void 0 };
   }
   const plan = runSetupPlan({ setupTs: source.setupTs, cwd: projectRoot, dir: source.dir });
   if (!plan.ok) {
-    return fail3(`substrate source rejected (${plan.error ?? "plan failed"}); check XTRM_SUBSTRATE_DIR/--substrate-dir points at a reviewed @jaggerxtrm/substrate checkout`);
+    return fail2(`substrate source rejected (${plan.error ?? "plan failed"}); check XTRM_SUBSTRATE_DIR/--substrate-dir points at a reviewed @jaggerxtrm/substrate checkout`);
   }
   console.log(kleur_default.dim(`  \u2713 install plan validated (${plan.commands.length} native commands)`));
   try {
     const answered = import_fs_extra35.default.realpathSync(plan.dir);
     const validated = import_fs_extra35.default.realpathSync(source.dir);
     if (answered !== validated) {
-      return fail3(`substrate source mismatch: plan answers for ${plan.dir}, validated ${source.dir}`);
+      return fail2(`substrate source mismatch: plan answers for ${plan.dir}, validated ${source.dir}`);
     }
   } catch (error62) {
-    return fail3(`substrate source unreadable (${error62 instanceof Error ? error62.message : String(error62)})`);
+    return fail2(`substrate source unreadable (${error62 instanceof Error ? error62.message : String(error62)})`);
   }
   const executed = executePlanCommands(plan.commands, { cwd: projectRoot });
   for (const result of executed.results) {
@@ -78544,11 +78589,11 @@ async function enrollSubstrateIntegrations(projectRoot, opts = {}) {
     else console.log(kleur_default.red(`  \u2717 ${result.label} failed: ${result.error ?? "unknown error"}`));
   }
   if (!executed.ok) {
-    return fail3(`enrollment aborted at '${executed.failedLabel ?? "unknown step"}'; fix the failure and re-run xtrm init`);
+    return fail2(`enrollment aborted at '${executed.failedLabel ?? "unknown step"}'; fix the failure and re-run xtrm init`);
   }
   const check2 = runSetupCheck({ setupTs: source.setupTs, cwd: projectRoot, dir: plan.dir ?? source.dir });
   if (!check2.ok) {
-    return fail3(`enrollment incomplete (${check2.error ?? "setup check failed"}); fix the failure and re-run xtrm init`);
+    return fail2(`enrollment incomplete (${check2.error ?? "setup check failed"}); fix the failure and re-run xtrm init`);
   }
   reportEnrollmentHealth(check2.report);
   return { ok: true, setupTs: canonicalSource(source.setupTs), dir: plan.dir ?? source.dir ?? void 0 };
@@ -78569,13 +78614,13 @@ function reportEnrollmentHealth(report) {
 }
 async function runSubstrateInitForProject(projectRoot) {
   console.log(kleur_default.bold("Running Substrate initialization (sb project)..."));
-  const fail3 = (message) => {
+  const fail2 = (message) => {
     console.log(kleur_default.red(`  \u2717 ${message}`));
     return { linked: false };
   };
   const version3 = getSbVersion();
   if (!version3.available) {
-    return fail3("sb CLI not found; cannot initialize the Substrate project. Install it with `npm install -g @jaggerxtrm/substrate`, or set XTRM_SB_BIN to a local `sb` entry (or put `sb` on PATH), then re-run xtrm init");
+    return fail2("sb CLI not found; cannot initialize the Substrate project. Install it with `npm install -g @jaggerxtrm/substrate`, or set XTRM_SB_BIN to a local `sb` entry (or put `sb` on PATH), then re-run xtrm init");
   }
   console.log(kleur_default.dim(`  \u2713 sb available${version3.version ? ` (${version3.version})` : ""}`));
   const stateDb = defaultStateDbPath();
@@ -78590,7 +78635,7 @@ async function runSubstrateInitForProject(projectRoot) {
     console.log(kleur_default.dim(`  \u2713 checkout linked to Substrate project ${current.projectId} (via ${current.source ?? "unknown"})`));
     return { linked: true, projectId: current.projectId };
   }
-  return fail3("checkout is not linked to a Substrate project (link state changed since Phase 3.5); re-run xtrm init");
+  return fail2("checkout is not linked to a Substrate project (link state changed since Phase 3.5); re-run xtrm init");
 }
 async function runGitNexusInitForProject(projectRoot) {
   const gitnexusCheck = (0, import_child_process6.spawnSync)("gitnexus", ["--version"], {
@@ -83757,7 +83802,7 @@ function buildFreshLaunchOptions(target, opts, deps = {}) {
     session: opts.session,
     layout: opts.layout,
     parent: opts.parent,
-    json: opts.json,
+    json: Boolean(opts.json),
     passthrough: opts.passthrough,
     // The attacher's own identity must not travel into the new session.
     identityEnv: attachLaunchEnv(process.env),
@@ -83770,7 +83815,7 @@ function buildFreshLaunchOptions(target, opts, deps = {}) {
   };
 }
 function createAttachCommand() {
-  return addPlacementOptions(new Command("attach")).description("Re-attach to an existing xt worktree and resume its Claude, Pi, or Codex session").argument("[name]", 'Worktree slug, directory name, or branch to attach to (e.g. "7trm", "core-xt-pi-7trm", or "fix/my-branch")').option("--fresh", "Start a NEW session in the existing worktree (not --continue), through the same launcher as xt claude|pi: same env, runtime args and pane options; identity restores from the worktree binding").option("--role <name>", "Resume as this specialist role, or with --fresh launch as it (default: the role the launch ledger records; a role only the worktree record names is never restored)").option("--model <name>", "With --fresh: forward --model <name> to the runtime").option("--prompt <text|@file>", "With --fresh: the initial user prompt, or @<file> to read it from a file").option("--issue <id>", "With --fresh: the Issue to bind (default: the one the worktree was launched for); metadata only, the prompt is yours").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--window", "With --fresh, open a detached window in the current session; prints <session>:<pane_id>").option("--new-session", "With --fresh: force a new session").option("--no-attach", "With --fresh: create the session detached and print session:pane").option("--json", "With --fresh --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--parent <target>", "With --fresh: @agent_parent_session of the pane (session name or id)").addHelpText("after", `
+  return addPlacementOptions(new Command("attach")).description("Re-attach to an existing xt worktree and resume its Claude, Pi, or Codex session").argument("[name]", 'Worktree slug, directory name, or branch to attach to (e.g. "7trm", "core-xt-pi-7trm", or "fix/my-branch")').option("--fresh", "Start a NEW session in the existing worktree (not --continue), through the same launcher as xt claude|pi: same env, runtime args and pane options; identity restores from the worktree binding").option("--role <name>", "Resume as this specialist role, or with --fresh launch as it (default: the role the launch ledger records; a role only the worktree record names is never restored)").option("--model <name>", "With --fresh: forward --model <name> to the runtime").option("--prompt <text|@file>", "With --fresh: the initial user prompt, or @<file> to read it from a file").option("--issue <id>", "With --fresh: the Issue to bind (default: the one the worktree was launched for); metadata only, the prompt is yours").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--window", "With --fresh, open a detached window in the current session; prints <session>:<pane_id>").option("--new-session", "With --fresh: force a new session").option("--no-attach", "With --fresh: create the session detached and print session:pane").option("--json", "With --fresh --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--parent <target>", "With --fresh: @agent_parent_session of the pane (session name or id)").option("--json", "With --fresh: emit one xtrm.command-outcome.v1 object on stdout and human text on stderr").addHelpText("after", `
 Without --fresh, xt attach resumes the worktree's previous conversation; with --fresh it
 starts a new one with the same launch settings. Example: xt attach worker-name --fresh --workers --no-attach
 `).option("--yolo", "With --fresh on a Codex worktree: disable sandboxing and approval prompts (default)").option("--no-yolo", "With --fresh on a Codex worktree: workspace-write sandbox with on-request approval").allowExcessArguments(true).action(async (name, opts, command) => {
@@ -85286,7 +85331,7 @@ function readIdentityEnv2(env3 = process.env, cwd = process.cwd(), appDeps2 = {}
     }
   };
 }
-function fail2(message) {
+function fail(message) {
   process.stderr.write(`xt identity: ${message}
 `);
   process.exit(1);
@@ -85299,7 +85344,7 @@ function effectiveRole(env3 = process.env) {
   return { role: processAgentRole(env3, map2), map: map2 };
 }
 async function unreachableRefusal(repo, pr, detail) {
-  if (!repoOwner(repo)) fail2(`'${repo}' is not an owner/name repository slug`);
+  if (!repoOwner(repo)) fail(`'${repo}' is not an owner/name repository slug`);
   return {
     allow: false,
     reason: `cannot mint the reviewer token: ${detail}; the guard fails closed`,
@@ -85311,7 +85356,7 @@ async function unreachableRefusal(repo, pr, detail) {
 }
 async function reviewerTokenFor(repo, map2) {
   const account = repoOwner(repo);
-  if (!account) fail2(`'${repo}' is not an owner/name repository slug`);
+  if (!account) fail(`'${repo}' is not an owner/name repository slug`);
   const slug = appSlugForRole("reviewer", map2);
   const minted = await mintInstallationToken({ slug, account }, appDeps());
   return { token: minted.token, slug, account };
@@ -85409,11 +85454,11 @@ function createIdentityCommand() {
     let pid = null;
     if (opts.pid !== void 0) {
       pid = Number(opts.pid);
-      if (!Number.isInteger(pid) || pid <= 0) fail2(`--pid ${opts.pid} is not a positive process id`);
+      if (!Number.isInteger(pid) || pid <= 0) fail(`--pid ${opts.pid} is not a positive process id`);
     }
     const address = (opts.address ?? "").trim();
     if (address && !isDispatcherAddress(address)) {
-      fail2(`--address ${address} is neither uds:<socket> nor activation:<id>`);
+      fail(`--address ${address} is neither uds:<socket> nor activation:<id>`);
     }
     const resolution = resolveDispatcherReport({
       pid,
@@ -85476,7 +85521,7 @@ function createIdentityCommand() {
   });
   identity.command("role").description("Print the role this process resolves to, and why (used by the gh shim)").option("--json", "Emit JSON", false).action((opts) => {
     const map2 = loadRoleMap();
-    if (!map2) fail2("the role map is invalid; every role is unresolved");
+    if (!map2) fail("the role map is invalid; every role is unresolved");
     const { role, source } = explainAgentRole(process.env, map2);
     const holder = (process.env[SUBSTRATE_HOLDER_VAR] ?? "").trim() || null;
     if (opts.json) {
@@ -85487,7 +85532,7 @@ function createIdentityCommand() {
   });
   identity.command("token").description("Mint (or reuse) a one-hour installation token for a role App on one repository").requiredOption("--repo <owner/name>", "Repository whose owner installation is used").option("--role <role>", "Role to act as (default: this process's resolved role)").option("--json", "Emit JSON", false).action(async (opts) => {
     const { map: map2 } = effectiveRole();
-    if (!map2) fail2("the role map is invalid; refusing to mint any token");
+    if (!map2) fail("the role map is invalid; refusing to mint any token");
     const env3 = process.env;
     const inAgentTree = Boolean((env3[SUBSTRATE_HOLDER_VAR] ?? "").trim() || (env3[ROLE_ENV_VAR] ?? "").trim());
     const own2 = processAgentRole(env3, map2);
@@ -85496,21 +85541,21 @@ function createIdentityCommand() {
     if (requested) {
       const resolved = resolveAgentRole(requested, map2);
       if (!resolved) {
-        fail2(`--role ${requested} is neither an agent role nor a mapped specialist; refusing to mint any token`);
+        fail(`--role ${requested} is neither an agent role nor a mapped specialist; refusing to mint any token`);
       }
       if (inAgentTree && resolved !== own2) {
-        fail2(`this ${own2 ?? "unresolved"} session may not mint a ${resolved} token; --role only widens an operator shell`);
+        fail(`this ${own2 ?? "unresolved"} session may not mint a ${resolved} token; --role only widens an operator shell`);
       }
       role = resolved;
     } else {
       role = own2;
     }
-    if (!role) fail2("no role for this process (operator session, or a role the map does not name)");
+    if (!role) fail("no role for this process (operator session, or a role the map does not name)");
     if (role === "reviewer") {
-      fail2("the reviewer token is minted only by the review-post path (gh pr review -> xt identity review-post), never by hand");
+      fail("the reviewer token is minted only by the review-post path (gh pr review -> xt identity review-post), never by hand");
     }
     const account = repoOwner(opts.repo);
-    if (!account) fail2(`'${opts.repo}' is not an owner/name repository slug`);
+    if (!account) fail(`'${opts.repo}' is not an owner/name repository slug`);
     try {
       const minted = await mintInstallationToken({ slug: appSlugForRole(role, map2), account }, appDeps());
       if (opts.json) {
@@ -85519,7 +85564,7 @@ function createIdentityCommand() {
         console.log(minted.token);
       }
     } catch (error62) {
-      fail2(error62 instanceof GitHubAppError ? error62.message : error62.message);
+      fail(error62 instanceof GitHubAppError ? error62.message : error62.message);
     }
   });
   identity.command("credential").description("git credential helper: answer only for this role's App (used via GIT_CONFIG_*)").argument("<operation>", "get | store | erase").action(async (operation) => {
@@ -85554,36 +85599,36 @@ function createIdentityCommand() {
   });
   identity.command("review-post").description("Post one formal review: head, model and verdict come from the body (called by the gh shim)").requiredOption("--repo <owner/name>", "Repository (the shim passes it; cwd is only a fallback)").requiredOption("--pr <number>", "Pull request number").option("-b, --body <text>", "The review body: line 1 header, findings, one verdict line").option("--body-file <file>", "Read the review body from a file").option("--head <sha>", "Cross-check only: must agree with line 1 (default: $XTRM_REVIEW_HEAD)").option("--verdict <outcome>", "Cross-check only: must agree with the body's verdict line").option("--approve", "Cross-check: must agree with a PASS body", false).option("--request-changes", "Cross-check: must agree with a FAIL body", false).option("--comment", "Cross-check: must agree with a PARTIAL body", false).option("--model <model>", "Cross-check only: must agree with line 1 (default: $XTRM_REVIEW_MODEL, else the session's $PI_MODEL)").option("--json", "Emit JSON", false).action(async (opts) => {
     const holder = (process.env[SUBSTRATE_HOLDER_VAR] ?? "").trim();
-    if (!holder) fail2("no agent identity: SUBSTRATE_HOLDER is unset, so a review cannot be attributed");
+    if (!holder) fail("no agent identity: SUBSTRATE_HOLDER is unset, so a review cannot be attributed");
     const { role, map: map2 } = effectiveRole();
-    if (!map2) fail2("the role map is invalid; refusing to post any review");
-    if (role !== "reviewer") fail2(`the ${role ?? "operator"} role may not post formal reviews; use the reviewer subagent or xt claude --role pr-reviewer`);
+    if (!map2) fail("the role map is invalid; refusing to post any review");
+    if (role !== "reviewer") fail(`the ${role ?? "operator"} role may not post formal reviews; use the reviewer subagent or xt claude --role pr-reviewer`);
     const pr = Number(opts.pr);
-    if (!Number.isInteger(pr) || pr <= 0) fail2(`--pr ${opts.pr} is not a pull request number`);
+    if (!Number.isInteger(pr) || pr <= 0) fail(`--pr ${opts.pr} is not a pull request number`);
     let body = opts.body ?? "";
     if (opts.bodyFile) {
       try {
         body = (0, import_node_fs31.readFileSync)(opts.bodyFile, "utf8");
       } catch (error62) {
-        fail2(`cannot read --body-file: ${error62.message}`);
+        fail(`cannot read --body-file: ${error62.message}`);
       }
     }
     if (!body.trim()) {
-      fail2('an empty review body is refused: line 1 must be "Review by <role> (<model>) at head <sha12>" and the body needs exactly one "- Verdict:" line');
+      fail('an empty review body is refused: line 1 must be "Review by <role> (<model>) at head <sha12>" and the body needs exactly one "- Verdict:" line');
     }
     const flagVerdict = opts.verdict ? eventForOutcome(opts.verdict) : eventForFlags({ approve: opts.approve, requestChanges: opts.requestChanges, comment: opts.comment });
-    if (opts.verdict && !flagVerdict) fail2(`--verdict ${opts.verdict} is not PASS, PARTIAL or FAIL`);
+    if (opts.verdict && !flagVerdict) fail(`--verdict ${opts.verdict} is not PASS, PARTIAL or FAIL`);
     let expectedModel;
     try {
       expectedModel = expectedModelForReview(opts, process.env);
     } catch (error62) {
-      fail2(error62.message);
+      fail(error62.message);
     }
     let token;
     try {
       token = (await reviewerTokenFor(opts.repo, map2)).token;
     } catch (error62) {
-      fail2(error62 instanceof GitHubAppError ? error62.message : error62.message);
+      fail(error62 instanceof GitHubAppError ? error62.message : error62.message);
     }
     try {
       const posted = await postReview({
@@ -85623,8 +85668,8 @@ function createIdentityCommand() {
         if (journaled && !journaled.ok) console.log(kleur_default.yellow(`warning: Journal receipt failed: ${journaled.error}`));
       }
     } catch (error62) {
-      if (error62 instanceof ReviewRefused) fail2(error62.message);
-      fail2(error62.message);
+      if (error62 instanceof ReviewRefused) fail(error62.message);
+      fail(error62.message);
     }
   });
   identity.command("resolve-gh").description("Resolve a gh argv to the repository, PR and head it acts on (used by the gh shim and the gate hook)").requiredOption("--argv <json>", 'The gh argv as a JSON array, e.g. ["pr","merge","5"]').option("--cwd <dir>", "Directory for the cwd-PR fallback", process.cwd()).option("--json", "Emit JSON (always, kept for symmetry)", false).action((opts) => {
@@ -85676,15 +85721,15 @@ function createIdentityCommand() {
     let pr = Number(opts.pr ?? 0);
     if (opts.ghArgs) {
       const resolved = resolveGhTarget(opts.ghArgs, opts.cwd);
-      if (resolved.error) fail2(resolved.error);
+      if (resolved.error) fail(resolved.error);
       repo = resolved.repo;
       pr = resolved.pr;
     }
     if (!repo || !Number.isInteger(pr) || pr <= 0) {
-      fail2(`pass --repo and --pr, or --gh-args '["pr","merge","5"]'`);
+      fail(`pass --repo and --pr, or --gh-args '["pr","merge","5"]'`);
     }
     const { map: map2 } = effectiveRole();
-    if (!map2) fail2("the role map is invalid; the guard fails closed");
+    if (!map2) fail("the role map is invalid; the guard fails closed");
     const guardOn = mergeGuardEnabled();
     let token = "";
     let unreachable = null;
@@ -85735,24 +85780,24 @@ function createIdentityCommand() {
   });
   identity.command("merge-record").description("Append the github-merge Journal ref after a merge (called by the gh shim)").requiredOption("--repo <owner/name>", "Repository").requiredOption("--pr <number>", "Pull request number").requiredOption("--head <sha>", "Merged head").option("--issue <ref>", "Issue ref (default: the PR body marker)").action(async (opts) => {
     const pr = Number(opts.pr);
-    if (!Number.isInteger(pr) || pr <= 0) fail2(`--pr ${opts.pr} is not a pull request number`);
+    if (!Number.isInteger(pr) || pr <= 0) fail(`--pr ${opts.pr} is not a pull request number`);
     const { map: map2 } = effectiveRole();
-    if (!map2) fail2("the role map is invalid");
+    if (!map2) fail("the role map is invalid");
     let issueRef = (opts.issue ?? "").trim();
     if (!issueRef) {
       let token = "";
       try {
         token = (await reviewerTokenFor(opts.repo, map2)).token;
       } catch (error62) {
-        fail2(`cannot mint the reviewer token: ${error62.message}`);
+        fail(`cannot mint the reviewer token: ${error62.message}`);
       }
       const pull = await fetchPullBody(opts.repo, pr, token);
       issueRef = pull.issueRef ?? "";
     }
-    if (!issueRef) fail2("no Substrate Issue for this PR; cannot record the merge");
-    if (!isSafeIssueRef(issueRef)) fail2(`'${issueRef}' is not a Substrate ref; refusing to journal the merge`);
+    if (!issueRef) fail("no Substrate Issue for this PR; cannot record the merge");
+    if (!isSafeIssueRef(issueRef)) fail(`'${issueRef}' is not a Substrate ref; refusing to journal the merge`);
     const result = recordMerge({ repo: opts.repo, pr, head: opts.head, issueRef }, { token: "", apiBase: DEFAULT_API_BASE });
-    if (!result.ok) fail2(`Journal receipt failed: ${result.error}`);
+    if (!result.ok) fail(`Journal receipt failed: ${result.error}`);
     console.log(`recorded merge of ${opts.repo}#${pr} on ${issueRef}`);
   });
   identity.command("setup").description("Install the gh shim and the role map (creates no App; the operator creates those)").option("--bin-dir <dir>", "Directory for the gh shim (default ~/.local/bin)").option("--json", "Emit JSON", false).action((opts) => {
@@ -98554,10 +98599,10 @@ var SessionIndex = class {
     const deadline = setTimeout(() => {
       if (!current()) return;
       this.repoGeneration.set(cwd, generation + 1);
-      fail3(new Error(`lookup unsettled after ${this.repoLookupDeadlineMs} ms; abandoned`));
+      fail2(new Error(`lookup unsettled after ${this.repoLookupDeadlineMs} ms; abandoned`));
     }, this.repoLookupDeadlineMs);
     deadline.unref();
-    const fail3 = (error62) => {
+    const fail2 = (error62) => {
       this.repoPending.delete(cwd);
       if (this.closed) return;
       this.repoFailedAt.set(cwd, Date.now());
@@ -98587,7 +98632,7 @@ var SessionIndex = class {
       (error62) => {
         clearTimeout(deadline);
         if (!current()) return;
-        fail3(error62);
+        fail2(error62);
       }
     );
   }

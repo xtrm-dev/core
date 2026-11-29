@@ -27,6 +27,7 @@ import {
     buildRefusedLaunchOutcome,
     checkStructuredLaunchOptions,
     checkStructuredLaunchPaths,
+    emitLaunchRefusal,
     LIVE_SESSION_LISTING_FORMAT,
     parseLiveTmuxSessionListing,
     sanitizeRuntimeVersion,
@@ -261,11 +262,6 @@ export function cleanupCreatedLaunch(
     if (profile) removeCodexTrustProfile(profile, worktreePath);
 }
 
-function fail(message: string): never {
-    console.error(kleur.red(`\n  ✗ ${message}\n`));
-    process.exit(1);
-}
-
 async function waitForCodexSession(sessionsRoot: string, cwd: string, launchedAfterMs: number) {
     const deadline = Date.now() + SESSION_DISCOVERY_TIMEOUT_MS;
     while (Date.now() <= deadline) {
@@ -314,14 +310,19 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             createdPaneForCleanup,
         );
     const structured = Boolean(opts.json);
+    const fail: (reasonCode: string, message: string) => never = (reasonCode, message) => {
+        emitLaunchRefusal({ structured, runtime: 'codex', reasonCode, summary: message });
+        console.error(kleur.red(`\n  ✗ ${message}\n`));
+        process.exit(1);
+    };
     const optionCheck = checkStructuredLaunchOptions({
         json: structured,
         attach,
         reuse: false,
         sessionSlug: opts.name,
     });
-    if (!optionCheck.ok) fail(optionCheck.error);
-    if (opts.role && opts.issue && opts.prompt) fail('--issue and --prompt are mutually exclusive with --role');
+    if (!optionCheck.ok) fail(optionCheck.reasonCode, optionCheck.error);
+    if (opts.role && opts.issue && opts.prompt) fail('issue_prompt_conflict', '--issue and --prompt are mutually exclusive with --role');
     validateLayout(opts.layout);
     const window = Boolean(opts.window);
     if (window && opts.newSession) fail('--window cannot combine with --new-session');
@@ -370,17 +371,19 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     createdPaneForCleanup = createsSession ? null : '';
     const seatSocket = placement.socketArgs;
     const callerSession = placement.session;
+    // CORE-2826: the missing-session refusal (window_requires_session) and the placed-pane
+    // outcome both live in the placement resolver, so neither is re-decided here.
 
     const passthrough = checkCodexPassthrough(opts.passthrough ?? []);
-    if (!passthrough.ok) fail(passthrough.error);
+    if (!passthrough.ok) fail('passthrough_refused', passthrough.error);
     const executable = resolveCodexExecutable();
-    if (!executable) fail('Could not resolve an absolute Codex executable');
+    if (!executable) fail('runtime_not_found', 'Could not resolve an absolute Codex executable');
 
     const cwd = process.cwd();
     const currentRoot = gitRoot(cwd);
     const mainRoot = mainGitRoot(cwd);
-    if (!currentRoot || !mainRoot) fail('Not inside a git repository');
-    if (currentRoot !== mainRoot && !existing) fail('Refusing to create a nested worktree from an existing worktree');
+    if (!currentRoot || !mainRoot) fail('not_a_git_repository', 'Not inside a git repository');
+    if (currentRoot !== mainRoot && !existing) fail('nested_worktree', 'Refusing to create a nested worktree from an existing worktree');
 
     const slug = existing?.slug ?? opts.name ?? randomBytes(2).toString('hex');
     const branchName = existing ? existing.branch : `xt/${slug}`;
@@ -390,26 +393,26 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
     const trustProfile = codexTrustProfile(codexHome, worktreePath);
     const pathCheck = existing ? { ok: true as const } : checkStructuredLaunchPaths({ json: structured, worktreePath, branchName });
-    if (!pathCheck.ok) fail(pathCheck.error);
+    if (!pathCheck.ok) fail('invalid_launch_path', pathCheck.error);
     const refCheck = spawnSync('git', ['check-ref-format', '--branch', branchName], { cwd: mainRoot, stdio: 'pipe' });
-    if (refCheck.status !== 0) fail(`invalid worktree branch '${branchName}'`);
+    if (refCheck.status !== 0) fail('invalid_branch_name', `invalid worktree branch '${branchName}'`);
     const existingBranch = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], {
         cwd: mainRoot,
         stdio: 'pipe',
     });
     if (existing) {
-        if (!existsSync(worktreePath)) fail(`Worktree ${worktreePath} does not exist; nothing to start a fresh session in`);
+        if (!existsSync(worktreePath)) fail('worktree_not_found', `Worktree ${worktreePath} does not exist; nothing to start a fresh session in`);
     } else {
-        if (existingBranch.status === 0) fail(`Worktree branch already exists: ${branchName}`);
-        if (existingBranch.status !== 1) fail(`Could not verify worktree branch ownership: ${branchName}`);
-        if (existsSync(worktreePath)) fail(`Worktree path already exists: ${worktreePath}`);
+        if (existingBranch.status === 0) fail('branch_exists', `Worktree branch already exists: ${branchName}`);
+        if (existingBranch.status !== 1) fail('branch_probe_failed', `Could not verify worktree branch ownership: ${branchName}`);
+        if (existsSync(worktreePath)) fail('worktree_path_exists', `Worktree path already exists: ${worktreePath}`);
     }
 
     // CORE-2528: decide BEFORE the worktree and branch are created, and before
     // `sp view` runs: an invalid role name, an unmapped supervisor activation or
     // an explicit reviewer without its App must not leave state behind.
     const identityPreflight = preflightLaunchIdentity({ roleName: opts.role, cwd: mainRoot });
-    if (identityPreflight.refused) fail(identityPreflight.refused);
+    if (identityPreflight.refused) fail('identity_refused', identityPreflight.refused);
     if (identityPreflight.warning) process.stderr.write(`xt: ${identityPreflight.warning}\n`);
 
     let roleName: string | undefined;
@@ -454,12 +457,13 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         if (unsupported) {
             const name = projectPackSkillName(mainRoot, unsupported) ?? path.basename(unsupported);
             fail(
+                'project_pack_skill_unsupported',
                 `skill '${name}' resolves to a project pack under .xtrm/skills, which codex launches do not support. `
                 + 'Enable it as a global skill or pass a global skill path.',
             );
         }
     } catch (error) {
-        fail(error instanceof Error ? error.message : String(error));
+        fail('launch_composition_failed', error instanceof Error ? error.message : String(error));
     }
 
     const runtimePlan = buildCodexRuntimeArgs({
@@ -475,7 +479,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         ? `role-codex-${slugify(roleName)}${opts.issue ? `-${slugify(opts.issue)}` : ''}`
         : `codex-${slugify(slug)}`;
     if (createsSession && spawnSync('tmux', [...seatSocket, 'has-session', '-t', `=${sessionName}`], { stdio: 'pipe' }).status === 0) {
-        fail(`tmux session already exists: ${sessionName}`);
+        fail('session_exists', `tmux session already exists: ${sessionName}`);
     }
 
     if (!structured) {
@@ -493,7 +497,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         // error — a wrong base produces wrong PR diffs. Resolved here, after all
         // prelaunch validation, so rejection paths never touch the network.
         const base = fetchWorktreeBase(mainRoot, opts.base);
-        if (!base.ok) fail(`Could not resolve worktree base: ${base.error}`);
+        if (!base.ok) fail('worktree_base_unresolved', `Could not resolve worktree base: ${base.error}`);
         // Git-first worktree create (CORE-2307): `git worktree add` is the
         // primary path — codex launches must not require bd. bd is attempted
         // as a FALLBACK only if git itself failed; observable behavior is
@@ -510,7 +514,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             ).status === 0;
             if (existsSync(worktreePath) || partialBranch) {
                 cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
-                fail(`git worktree creation left partial state at ${worktreePath}`);
+                fail('launch_failed_after_provisioning', `git worktree creation left partial state at ${worktreePath}`);
             }
             // bd's --branch takes no start point; pre-create the branch at the
             // resolved base so the fallback reuses it (or fails loudly) instead of
@@ -521,7 +525,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             });
             if (branchAtBase.error || branchAtBase.status !== 0) {
                 cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
-                fail(`Could not start branch ${branchName} at ${base.ref}`);
+                fail('launch_failed_after_provisioning', `Could not start branch ${branchName} at ${base.ref}`);
             }
             const bdFallback = spawnSync('bd', ['worktree', 'create', worktreePath, '--branch', branchName], {
                 cwd: mainRoot, stdio: structured ? 'pipe' : 'inherit',
@@ -531,13 +535,13 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
                 cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
             }
         }
-        if (!created) fail(`Failed to create worktree at ${worktreePath}`);
+        if (!created) fail('launch_failed_after_provisioning', `Failed to create worktree at ${worktreePath}`);
 
         try {
             ensureCodexTrustProfile(codexHome, worktreePath);
         } catch (error) {
             cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer, trustProfile);
-            fail(error instanceof Error ? error.message : String(error));
+            fail('launch_failed_after_provisioning', error instanceof Error ? error.message : String(error));
         }
 
         try {
@@ -647,7 +651,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         removeSignalCleanup();
         killWindow();
         cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer, trustProfile);
-        return fail(message);
+        return fail('launch_failed_after_provisioning', message);
     };
     process.once('SIGINT', cleanupOnSignal);
     process.once('SIGTERM', cleanupOnSignal);
