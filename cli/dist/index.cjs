@@ -81278,7 +81278,7 @@ async function releasePane(opts) {
   const server = resolveReleaseServer({ nonInteractive: Boolean(actor), probe: opts.probe });
   if (server.error) return refuse(server.error);
   socketArgs = server.socketArgs;
-  const info = readPaneInfo(opts.paneId, socketArgs);
+  const info = (opts.readPane ?? readPaneInfo)(opts.paneId, socketArgs);
   if (!info.pane) {
     return refuse(`cannot read pane ${opts.paneId}: ${info.error ?? "unknown error"}`);
   }
@@ -81327,11 +81327,20 @@ async function releasePane(opts) {
     branch: check2.facts.branch ?? pane.branch ?? void 0,
     blockers: check2.blockers
   };
+  if (opts.dryRun) {
+    if (!check2.ok) {
+      const summary2 = check2.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
+      return { ...base, action: "refused", detail: summary2 };
+    }
+    const head2 = check2.facts.head ?? headOf(pane.worktree);
+    if (!head2) return { ...base, action: "refused", detail: "cannot read HEAD" };
+    return { ...base, action: "checked", detail: `ready at ${head2.slice(0, 12)}` };
+  }
   if (!check2.ok) {
     const summary2 = check2.blockers.map((blocker) => `${blocker.kind}: ${blocker.detail}`).join("; ");
     const workBlockers = check2.blockers.filter((blocker) => NUDGEABLE_KINDS.has(blocker.kind));
     if (workBlockers.length > 0 && !actor) {
-      const nudge = nudgePane(pane, renderNudge({ branch: check2.facts.branch, blockers: workBlockers }), socketArgs);
+      const nudge = (opts.nudge ?? nudgePane)(pane, renderNudge({ branch: check2.facts.branch, blockers: workBlockers }), socketArgs);
       if (nudge.ok) {
         notify(`release blocked (${check2.blockers.length}): nudge sent \u2014 press prefix+X again when the agent is done`, opts.paneId, socketArgs);
         logEvent({
@@ -81386,10 +81395,6 @@ async function releasePane(opts) {
     const detail = "cannot read HEAD";
     notify(`release refused: ${detail}`, opts.paneId, socketArgs);
     return { ...base, action: "refused", detail };
-  }
-  if (opts.dryRun) {
-    notify(`release-ready: ${pane.worktree} (${check2.facts.branch ?? "detached"}) at ${head.slice(0, 12)}`, opts.paneId, socketArgs);
-    return { ...base, action: "checked", detail: `ready at ${head.slice(0, 12)}` };
   }
   if (actor) {
     logEvent({
