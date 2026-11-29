@@ -64789,6 +64789,28 @@ function resolveDispatcherResolution(deps = {}) {
   if (name || address) resolution.source = "inherited";
   return resolution;
 }
+function resolveLaunchDispatcher(deps) {
+  const env3 = deps.env ?? process.env;
+  const participant = clean(deps.dispatcherParticipant) ?? clean(env3[SUBSTRATE_HOLDER_VAR]);
+  if (!participant || !isDispatcherLabel(participant)) {
+    return { source: "none", procStartChecked: false, skipped: [] };
+  }
+  const resolution = {
+    participant,
+    name: participant,
+    source: "explicit",
+    procStartChecked: false,
+    skipped: []
+  };
+  const live = findLiveDispatchersByHolder(participant, deps);
+  const hit = live.length === 1 ? live[0] : null;
+  if (!hit) return resolution;
+  const name = cleanAgentName(hit.name);
+  if (name) resolution.name = name;
+  if (isDispatcherSocketAddress(hit.address)) resolution.address = hit.address;
+  if (hit.sessionId) resolution.sessionId = hit.sessionId;
+  return resolution;
+}
 function holderOf(readEnviron, pid) {
   try {
     const env3 = readEnviron(pid);
@@ -64828,7 +64850,7 @@ function buildDispatcherEnvWithResolution(workerName, deps = {}) {
   const agentName = cleanAgentName(deps.agentName);
   if (agentName) out[XTRM_AGENT_NAME_VAR] = agentName;
   out[MERGE_GUARD_VAR] = clean(env3[MERGE_GUARD_VAR]) ?? "on";
-  const dispatcher = resolveDispatcherResolution(deps);
+  const dispatcher = resolveLaunchDispatcher(deps);
   if (dispatcher.name) out[XTRM_DISPATCHER_NAME_VAR] = dispatcher.name;
   if (dispatcher.address) out[XTRM_DISPATCHER_ADDRESS_VAR] = dispatcher.address;
   if (dispatcher.participant) out[XTRM_DISPATCHER_PARTICIPANT_VAR] = dispatcher.participant;
@@ -64843,9 +64865,6 @@ function buildDispatcherEnvWithResolution(workerName, deps = {}) {
     }
   }
   return { env: out, resolution: dispatcher };
-}
-function buildDispatcherEnv(workerName, deps = {}) {
-  return buildDispatcherEnvWithResolution(workerName, deps).env;
 }
 function collectLiveSocketSessions(deps = {}) {
   const sessionsDir = deps.sessionsDir ?? import_node_path14.default.join(import_node_os7.default.homedir(), ".claude", "sessions");
@@ -71294,6 +71313,7 @@ async function launchWorktreeSession(opts) {
     layout: opts.layout,
     hasInitialPrompt,
     dispatcherDeps: opts.dispatcherDeps,
+    dispatcherParticipant: opts.dispatcherParticipant,
     restoredDispatcher: existing?.dispatcher,
     placement: resolvedPlacement,
     identityEnv: opts.identityEnv
@@ -71317,12 +71337,20 @@ async function launchWorktreeSession(opts) {
   }
   const directSessionEnv = buildSessionIdentityEnv(resolveCurrentTmuxSessionIdentity());
   const directIdentity = resolveLaunchIdentity({ holder: slug, roleName, cwd: worktreePath, env: opts.identityEnv });
+  const directDispatcher = buildDispatcherEnvWithResolution(slug, {
+    ...opts.dispatcherDeps,
+    dispatcherParticipant: opts.dispatcherParticipant ?? opts.dispatcherDeps?.dispatcherParticipant,
+    env: opts.dispatcherDeps?.env ?? opts.identityEnv,
+    gitEmail: resolveGitEmail({ cwd: worktreePath }),
+    agentName: import_node_path26.default.basename(worktreePath)
+  });
   const directPaneOptions = [
     { key: "@agent_worktree", value: worktreePath },
     { key: "@agent_branch", value: branchName },
     ...roleName ? [{ key: "@agent_role", value: roleName }] : [],
     ...issue2 ? [{ key: "@agent_issue", value: issue2 }] : [],
-    { key: "@agent_holder", value: slug }
+    { key: "@agent_holder", value: slug },
+    ...directDispatcher.resolution.participant ? [{ key: "@agent_dispatcher", value: directDispatcher.resolution.participant }] : []
   ];
   const directAgentEnv = buildAgentEnv(directPaneOptions);
   const directPane = callerPaneId();
@@ -71330,7 +71358,7 @@ async function launchWorktreeSession(opts) {
   const launchResult2 = (0, import_node_child_process13.spawnSync)(runtimeCmd, runtimeArgs, {
     cwd: worktreePath,
     stdio: "inherit",
-    env: { ...stripInheritedLaunchEnv(stripDispatcherEnv(opts.identityEnv ?? process.env)), ...launcherModelResolution(runtime, runtimeArgs, { worktreePath, mainRepoRoot, env: process.env, refuse: refuseModelAfterRollback({ mainRepoRoot, worktreePath, branchName, branchCreatedByLauncher }) }), ...claudeMcpEnv(runtime), ...directSessionEnv, ...directAgentEnv, ...buildDispatcherEnv(slug, { ...opts.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: import_node_path26.default.basename(worktreePath) }), ...directIdentity.env, ...piInitialPromptEnv(runtime, hasInitialPrompt), PWD: worktreePath }
+    env: { ...stripInheritedLaunchEnv(stripDispatcherEnv(opts.identityEnv ?? process.env)), ...launcherModelResolution(runtime, runtimeArgs, { worktreePath, mainRepoRoot, env: process.env, refuse: refuseModelAfterRollback({ mainRepoRoot, worktreePath, branchName, branchCreatedByLauncher }) }), ...claudeMcpEnv(runtime), ...directSessionEnv, ...directAgentEnv, ...directDispatcher.env, ...directIdentity.env, ...piInitialPromptEnv(runtime, hasInitialPrompt), PWD: worktreePath }
   });
   process.exit(launchResult2.status ?? 0);
 }
@@ -71508,7 +71536,13 @@ async function launchTmuxSession(args) {
       }, { structured: structuredOutput, runtime, placement: outcomePlacement(placementKind) })
     });
     const launchEnv = stripInheritedLaunchEnv(args.identityEnv ?? process.env);
-    const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, { ...args.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: import_node_path26.default.basename(worktreePath) });
+    const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, {
+      ...args.dispatcherDeps,
+      dispatcherParticipant: args.dispatcherParticipant ?? args.dispatcherDeps?.dispatcherParticipant,
+      env: args.dispatcherDeps?.env ?? args.identityEnv,
+      gitEmail: resolveGitEmail({ cwd: worktreePath }),
+      agentName: import_node_path26.default.basename(worktreePath)
+    });
     const dispatcherEnv = args.restoredDispatcher ? withRestoredDispatcher(dispatcher.env, args.restoredDispatcher) : dispatcher.env;
     if (!parent && dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR]) {
       parentSessionId = dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR];
@@ -72267,7 +72301,7 @@ function hasXtrmHookWiring(settingsPath) {
   }
 }
 function createClaudeCommand() {
-  const cmd = new Command("claude").description("Launch a Claude session in a sandboxed worktree, or manage Claude hook wiring").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch claude as a specialist role (resolved via `sp view <name>`); mirrors xt pi --role \u2014 creates a tmux session (or runs in current pane inside $TMUX) with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as claude/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /<skill-name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to claude; with --role, overrides specialist.execution.model").option("--thinking <level>", "Warn-and-drop \u2014 claude has no --thinking flag; set thinking on the underlying model config instead").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "Name the detached tmux window (with --window)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
+  const cmd = new Command("claude").description("Launch a Claude session in a sandboxed worktree, or manage Claude hook wiring").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch claude as a specialist role (resolved via `sp view <name>`); mirrors xt pi --role \u2014 creates a tmux session (or runs in current pane inside $TMUX) with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as claude/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /<skill-name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to claude; with --role, overrides specialist.execution.model").option("--thinking <level>", "Warn-and-drop \u2014 claude has no --thinking flag; set thinking on the underlying model config instead").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "Name the detached tmux window (with --window)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
 Passthrough:
   Everything after \`--\` is forwarded verbatim to the claude runtime, with or
   without --role. xt-owned flags (--session-dir, --name, --system-prompt,
@@ -72320,6 +72354,7 @@ Examples:
       workers: opts.workers,
       session: opts.session,
       layout: opts.layout,
+      dispatcherParticipant: opts.dispatcher,
       passthrough
     });
   });
@@ -73967,7 +74002,7 @@ async function getPiProjectPointer(projectRoot) {
   }
 }
 function createPiCommand() {
-  const cmd = new Command("pi").description("Launch a Pi session in a sandboxed worktree, or manage the Pi runtime").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch pi as a specialist role (resolved via `sp view <name>`); creates a named tmux session with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as pi/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /skill:<name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to pi; with --role, overrides specialist.execution.model").option("--thinking <level>", "Forward `--thinking <level>` to pi; with --role, overrides specialist.execution.thinking_level").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "Name the detached tmux window (with --window)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
+  const cmd = new Command("pi").description("Launch a Pi session in a sandboxed worktree, or manage the Pi runtime").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch pi as a specialist role (resolved via `sp view <name>`); creates a named tmux session with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as pi/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /skill:<name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to pi; with --role, overrides specialist.execution.model").option("--thinking <level>", "Forward `--thinking <level>` to pi; with --role, overrides specialist.execution.thinking_level").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "Name the detached tmux window (with --window)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
 Passthrough:
   Everything after \`--\` is forwarded verbatim to the pi runtime, with or
   without --role. xt-owned flags (--session-dir, --name, --system-prompt,
@@ -74014,6 +74049,7 @@ Examples:
       workers: opts.workers,
       session: opts.session,
       layout: opts.layout,
+      dispatcherParticipant: opts.dispatcher,
       passthrough
     });
   });
@@ -74898,7 +74934,13 @@ async function launchCodexWorktreeSession(opts) {
   const targetSessionIdentity = identityTarget ? callerSessionIdentity(identityTarget, seatSocket) : null;
   const windowIdentity = effectiveWindow || placement.kind === "pane" ? targetSessionIdentity ?? resolveCurrentTmuxSessionIdentity() : null;
   const launchIdentity = resolveLaunchIdentity({ holder: slug, roleName, cwd: worktreePath, forwardInherited: true, env: opts.identityEnv });
-  const dispatcher = buildDispatcherEnvWithResolution(slug, { ...opts.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: import_node_path34.default.basename(worktreePath) });
+  const dispatcher = buildDispatcherEnvWithResolution(slug, {
+    ...opts.dispatcherDeps,
+    dispatcherParticipant: opts.dispatcherParticipant ?? opts.dispatcherDeps?.dispatcherParticipant,
+    env: opts.dispatcherDeps?.env ?? opts.identityEnv,
+    gitEmail: resolveGitEmail({ cwd: worktreePath }),
+    agentName: import_node_path34.default.basename(worktreePath)
+  });
   const dispatcherEnv = existing ? withRestoredDispatcher(dispatcher.env, existing.dispatcher) : dispatcher.env;
   if (opts.issue && !existing) {
     const recorded = recordDispatcherBinding({
@@ -75125,7 +75167,7 @@ async function launchCodexWorktreeSession(opts) {
 
 // src/commands/codex.ts
 function createCodexCommand() {
-  return new Command("codex").description("EXPERIMENTAL: launch Codex in an xt-owned worktree with persisted hook trust").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch Codex with a Specialists role").option("--issue <id>", "Bind an issue to the session; with --role, render it as the initial task").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use text as the initial user prompt").option("--model <name>", "Forward --model to Codex").option("--skill <name-or-path>", "Invoke an additional $skill-name at startup (repeatable)", (value, previous) => [...previous, value], []).option("--no-attach", "Create the tmux session detached").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object").option("--yolo", "Disable sandboxing and approval prompts (default)", true).option("--no-yolo", "Use workspace-write sandboxing with on-request approval").option("--new-session", "Open the worker in a fresh detached tmux session (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
+  return new Command("codex").description("EXPERIMENTAL: launch Codex in an xt-owned worktree with persisted hook trust").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch Codex with a Specialists role").option("--issue <id>", "Bind an issue to the session; with --role, render it as the initial task").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use text as the initial user prompt").option("--model <name>", "Forward --model to Codex").option("--skill <name-or-path>", "Invoke an additional $skill-name at startup (repeatable)", (value, previous) => [...previous, value], []).option("--no-attach", "Create the tmux session detached").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object").option("--yolo", "Disable sandboxing and approval prompts (default)", true).option("--no-yolo", "Use workspace-write sandboxing with on-request approval").option("--new-session", "Open the worker in a fresh detached tmux session (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
 Safety:
   The default --yolo profile emits --dangerously-bypass-approvals-and-sandbox.
   --no-yolo emits --sandbox workspace-write --ask-for-approval on-request.
@@ -75152,6 +75194,7 @@ Status:
       workers: opts.workers,
       session: opts.session,
       layout: opts.layout,
+      dispatcherParticipant: opts.dispatcher,
       passthrough
     });
   });
