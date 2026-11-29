@@ -42658,10 +42658,10 @@ function tail(text, lines = 12) {
   return text.split("\n").slice(-lines).join("\n");
 }
 function isSecretName(name) {
-  const parts = name.toLowerCase().split(/[-_.]/);
-  if (parts.some((part) => SECRET_NAME_PARTS.has(part))) return true;
-  if (parts.some((part) => part === "key")) return true;
-  return SECRET_NAME_NAMES.has(name.toLowerCase());
+  const lower = name.toLowerCase();
+  const parts = lower.split(/[-_.]/);
+  const isSecretPart = (part) => SECRET_NAME_PARTS.has(part) || SECRET_NAME_PARTS.has(part.replace(/s$/, ""));
+  return parts.some(isSecretPart) || SECRET_NAME_NAMES.has(lower) || SECRET_NAME_NAMES.has(lower.replace(/s$/, ""));
 }
 function redactQueryPairs(text) {
   return text.replace(QUERY_PAIR, (match, lead, name, value) => isSecretName(name) ? `${lead}${name}=[redacted]` : match);
@@ -43280,8 +43280,8 @@ var init_checkout_bootstrap = __esm({
     CREDENTIAL_IN_URL_WITH_COLON = /([a-z][a-z0-9+.-]*:\/\/)[^\s'"]*?:[^\s'"]*?@/gi;
     CREDENTIAL_IN_URL = /([a-z][a-z0-9+.-]*:\/\/)[^/\s@]*@/gi;
     QUERY_PAIR = /([?&;#>]?)([A-Za-z0-9_.-]+)=([^&\s'"#>]+)/g;
-    SECRET_NAME_PARTS = /* @__PURE__ */ new Set(["token", "secret", "password", "passwd", "auth", "authorization", "credential", "credentials"]);
-    SECRET_NAME_NAMES = /* @__PURE__ */ new Set(["key", "apikey", "api_key", "api-key", "accesstoken", "access_token"]);
+    SECRET_NAME_PARTS = /* @__PURE__ */ new Set(["token", "secret", "password", "passwd", "auth", "authorization", "credential", "key"]);
+    SECRET_NAME_NAMES = /* @__PURE__ */ new Set(["apikey", "api_key", "api-key", "accesstoken", "access_token"]);
     TOKEN_PATTERNS = [
       /\b(gh[pousr]_[A-Za-z0-9]{16,})\b/g,
       /\b(github_pat_[A-Za-z0-9_]{20,})\b/g,
