@@ -71147,10 +71147,12 @@ async function launchTmuxSession(args) {
       (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId, "-T", sessionDisplayName], { stdio: "pipe" });
     }
     if (issue2) await assignIssueToRuntime(issue2, runtime, paneId, worktreePath, { readyAfterMs });
+    const placedIdentity = effectiveWindow || placementTargeted ? resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity : null;
+    const launchedSessionName = effectiveWindow || placementTargeted ? placedIdentity?.sessionName ?? placement.session ?? "" : plan.sessionName;
     if (args.mode === "role") {
       emitAgentRoleLaunched({
         pane: paneId,
-        session: plan.sessionName,
+        session: launchedSessionName,
         bead: issue2 ?? "",
         role: args.role.name,
         parent: parentSessionId,
@@ -71164,7 +71166,6 @@ async function launchTmuxSession(args) {
     if (effectiveWindow || placementTargeted) {
       if (placement.layout) (0, import_node_child_process11.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
       if (structuredOutput) {
-        const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
         if (!paneId || !placedIdentity?.sessionName) {
           throw new ProvisioningRefusal("Could not resolve the placed pane and its session");
         }
