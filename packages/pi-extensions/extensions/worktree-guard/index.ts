@@ -302,12 +302,11 @@ export function worktreeGuardReason(
 		return ownRootCache.get(dir) ?? null;
 	};
 	const candidates = [...new Set([...registeredFor(cwd), ...[...worktreePaths], ...derived])].map((path) => canonicalPath(path));
-	// The caller's own worktrees are never another session's work: a process there
-	// is the caller's own tooling. Only the roots themselves are excluded, never a
-	// different worktree nested inside the repository.
-	const selfRoots = [...new Set([ownRootFor(cwd), ownRootFor(process.cwd())].filter(Boolean))].map((root) => canonicalPath(root as string));
+	// Only the caller's own process chain is exempt (the holders list already
+	// excludes ownPids). Another session's holder inside the caller's own worktree
+	// still makes that tree live: `rm -rf ./dist/$CONFIG` must see it (review
+	// follow-up).
 	const livePaths = candidates.filter((path) => managed(path)
-		&& !selfRoots.includes(path)
 		&& holders.some((holder) => isInside(holder.path, path)));
 	const globalLiveHolders = [...new Set(livePaths.flatMap((path) => holdersInside(path)))];
 	// A target with no bound is checked against the worktrees the command itself
