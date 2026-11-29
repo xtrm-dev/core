@@ -2983,9 +2983,24 @@ export function refuseModelAfterRollback(
  */
 class ProvisioningRefusal extends Error {}
 
-function outcomePlacement(kind: PlacementKind): LaunchPlacement {
+/**
+ * CORE-2851: validateLayout reports a bad --layout by throwing a bare Error, which escaped a
+ * --json launch as an uncaught exception. Return the human message so each caller can refuse
+ * through its own outcome helper (pi/claude rejections, codex `fail`) instead of throwing.
+ */
+export function invalidLayoutMessage(layout: string | undefined): string | null {
+    try {
+        validateLayout(layout);
+        return null;
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+}
+
+/** The placement a refusal or failure outcome reports for a resolved placement kind. */
+export function outcomePlacement(kind: PlacementKind): LaunchPlacement {
     if (kind === 'pane') return 'pane';
-    if (kind === 'window' || kind === 'workers') return 'window';
+    if (kind === 'window' || kind === 'named-window' || kind === 'workers') return 'window';
     return 'session';
 }
 
@@ -3474,7 +3489,12 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // Validate placement configuration before creating or mutating a worktree. It runs
     // before the --window option check because that check needs the resolved session
     // (CORE-2802 review: a caller without $TMUX but with a known session may use --window).
-    validateLayout(opts.layout);
+    const layoutError = invalidLayoutMessage(opts.layout);
+    if (layoutError) {
+        refuseStructuredLaunch('invalid_layout', layoutError);
+        console.error(kleur.red(`\n  ✗ ${layoutError}\n`));
+        process.exit(1);
+    }
     const resolvedPlacement = resolvePlacement({
         role: roleName,
         pane: opts.pane,
@@ -4416,7 +4436,12 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     } = args;
 
     const insideTmux = Boolean(process.env.TMUX);
-    validateLayout(layout);
+    const layoutError = invalidLayoutMessage(layout);
+    if (layoutError) {
+        emitLaunchRefusal({ structured: structuredOutput, runtime, reasonCode: 'invalid_layout', summary: layoutError });
+        console.error(kleur.red(`\n  ✗ ${layoutError}\n`));
+        process.exit(1);
+    }
     const placement = args.placement ?? resolvePlacement({ role: args.mode === 'role' ? args.requestedRole ?? args.role.name : undefined, pane, workers, window, windowName, session, layout, follow, newSession, insideTmux });
     // The socket the placement decided on (CORE-2802 review): every tmux call for this seat
     // uses it — the create verb, the pane options, the identity publish and the cleanup.

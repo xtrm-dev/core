@@ -36,11 +36,13 @@ import {
     buildAgentEnv,
     chooseAttachCommand,
     compactLaunchMeta,
+    invalidLayoutMessage,
     isProjectPackSkillPath,
     parseSpecialistJson,
     projectPackSkillName,
     resolveRequestedSkills,
     shellQuote,
+    shouldFollowPlacedPane,
     withPaneUnsets,
 } from './worktree-session.js';
 import { canonicalWorktreePath, removeLaunchLedger, taskForRole, writeLaunchLedger } from '../core/session-launch.js';
@@ -54,7 +56,6 @@ import {
     placementCreateArgs,
     placementTargetRefusal,
     resolvePlacement,
-    validateLayout,
 } from './tmux-placement.js';
 
 export interface CodexWorktreeSessionOptions {
@@ -76,6 +77,8 @@ export interface CodexWorktreeSessionOptions {
     newSession?: boolean;
     /** Split into an existing tmux window: session:window, window name, or pane id (CORE-2829). */
     pane?: string;
+    /** Do not switch the client to the placed pane (CORE-2851); default: an interactive targeted launch follows. */
+    follow?: boolean;
     /** Place in the first workers* window with capacity, or create the next workers window (CORE-2829). */
     workers?: boolean;
     /** Tmux session used as the placement target (CORE-2829). */
@@ -329,7 +332,8 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     });
     if (!optionCheck.ok) fail(optionCheck.reasonCode, optionCheck.error);
     if (opts.role && opts.issue && opts.prompt) fail('issue_prompt_conflict', '--issue and --prompt are mutually exclusive with --role');
-    validateLayout(opts.layout);
+    const layoutError = invalidLayoutMessage(opts.layout);
+    if (layoutError) fail('invalid_layout', layoutError);
     const window = Boolean(opts.window);
     if (window && opts.newSession) fail('window_new_session_conflict', '--window cannot combine with --new-session');
     // CORE-2802: one placement rule (docs/tmux-placement.md). The target session comes from the
@@ -343,6 +347,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         window,
         session: opts.session,
         layout: opts.layout,
+        follow: opts.follow,
         newSession: opts.newSession,
         insideTmux: Boolean(process.env.TMUX),
     });
@@ -778,9 +783,9 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     if (effectiveWindow || placementTargeted) {
         removeSignalCleanup();
         const placedIdentity = callerSessionIdentity(paneId, seatSocket);
+        const followSession = placedIdentity.sessionName ?? windowIdentity?.sessionName ?? placement.session ?? '';
         if (structured) {
-            const placedSessionName = placedIdentity.sessionName ?? windowIdentity?.sessionName ?? placement.session ?? '';
-            if (!placedSessionName) cleanupAndFail('Could not resolve placed tmux session identity');
+            if (!followSession) cleanupAndFail('Could not resolve placed tmux session identity');
             const placementKind = placement.kind === 'pane'
                 ? 'pane'
                 : (placement.kind === 'workers' || placement.kind === 'named-window') && placement.existingWindow
@@ -793,7 +798,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
                 runtimeVersion: version.status === 0 ? sanitizeRuntimeVersion((version.stdout ?? '').trim()) : null,
                 threadId: session?.threadId ?? null,
                 sessionSlug: slug,
-                sessionName: placedSessionName,
+                sessionName: followSession,
                 tmuxSessionId: placedIdentity.sessionId ?? null,
                 paneId,
                 worktreePath,
@@ -808,6 +813,19 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             process.stdout.write(`${JSON.stringify(outcome)}\n`);
         } else {
             process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ''}:${paneId}\n`);
+        }
+        // CORE-2851: a targeted codex launch follows the placed pane exactly like pi/claude
+        // (CORE-2843); --no-attach, --json, --no-follow and a non-TTY caller suppress it.
+        if (followSession && shouldFollowPlacedPane({
+            follow: placement.follow,
+            attach,
+            json: structured,
+            insideTmux: Boolean(process.env.TMUX),
+            stdoutIsTty: Boolean(process.stdout.isTTY),
+        })) {
+            spawnSync('tmux', [...seatSocket, 'switch-client', '-t', followSession], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-window', '-t', paneId], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-pane', '-t', paneId], { stdio: 'pipe' });
         }
         process.exit(0);
     }

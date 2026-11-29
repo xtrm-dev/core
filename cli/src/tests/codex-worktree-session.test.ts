@@ -2,6 +2,7 @@ import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { validate } from '@xtrm/contracts';
 
 import { DISPATCHER_ENV_KEYS, attachDispatcherEnv } from '../core/dispatcher-identity.js';
 import { resolveWorkerIssueRef } from '../commands/attach.js';
@@ -119,6 +120,60 @@ describe('Codex worktree launcher', () => {
         expect(errorSpy.mock.calls.flat().join(' ')).toContain('persisted hook trust is required');
         expect(mocked.spawnSync).not.toHaveBeenCalledWith('bd', expect.anything(), expect.anything());
         expect(exitSpy).toHaveBeenCalledWith(1);
+    });
+
+    it('answers an invalid --layout under --json with one invalid_layout outcome (CORE-2851)', async () => {
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => { stdout.push(String(chunk)); return true; }) as never);
+        vi.spyOn(console, 'error').mockImplementation(((message: string) => { stderr.push(String(message)); }) as never);
+        const exitSpy = exitByThrow();
+        const { launchCodexWorktreeSession } = await import('../utils/codex-worktree-session.js');
+
+        await expect(launchCodexWorktreeSession({
+            name: 'bad-layout',
+            attach: false,
+            json: true,
+            yolo: true,
+            layout: 'bad layout',
+        })).rejects.toThrow('exit:1');
+
+        const lines = stdout.join('').split('\n').filter(Boolean);
+        expect(lines).toHaveLength(1);
+        const outcome = JSON.parse(lines[0]);
+        expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
+        expect(outcome).toMatchObject({
+            schema_version: 'xtrm.command-outcome.v1',
+            status: 'rejected',
+            reason_code: 'invalid_layout',
+            runtime: { name: 'codex', version: null },
+        });
+        expect(outcome.summary).toContain("invalid tmux layout 'bad layout'");
+        expect(stderr.join(' ')).toContain("invalid tmux layout 'bad layout'");
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        // The refusal runs before the layout reaches placement or repository discovery.
+        expect(mocked.spawnSync).not.toHaveBeenCalled();
+    });
+
+    it('keeps the red stderr refusal for a plain invalid --layout (CORE-2851)', async () => {
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => { stdout.push(String(chunk)); return true; }) as never);
+        vi.spyOn(console, 'error').mockImplementation(((message: string) => { stderr.push(String(message)); }) as never);
+        const exitSpy = exitByThrow();
+        const { launchCodexWorktreeSession } = await import('../utils/codex-worktree-session.js');
+
+        await expect(launchCodexWorktreeSession({
+            name: 'bad-layout',
+            attach: false,
+            yolo: true,
+            layout: 'bad layout',
+        })).rejects.toThrow('exit:1');
+
+        expect(stdout.join('')).toBe('');
+        expect(stderr.join(' ')).toContain("invalid tmux layout 'bad layout'");
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(mocked.spawnSync).not.toHaveBeenCalled();
     });
 
     it('persists an explicit thread and emits one structured outcome', async () => {
@@ -552,6 +607,59 @@ describe('Codex worktree launcher', () => {
         await h.launch();
 
         expect(h.calls.some((call) => call[0] === 'tmux' && call.includes('kill-session'))).toBe(false);
+    });
+
+    it('follows the placed pane for an interactive targeted codex launch (CORE-2851)', async () => {
+        const previousTmux = process.env.TMUX;
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        const ownTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+        Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+        try {
+            const h = codexWindowHarness(
+                { pane: '$42', name: 'operator' },
+                { launch: { window: false, pane: 'operator:0', attach: true }, placedPane: '%31' },
+            );
+            await h.launch();
+
+            const followCalls = h.calls.filter((call) => call[0] === 'tmux' && call.includes('switch-client'));
+            expect(followCalls).toHaveLength(1);
+            expect(followCalls[0]).toEqual(expect.arrayContaining(['-S', '/tmp/seat.sock', 'switch-client', '-t', 'operator']));
+            expect(h.calls.some((call) => call[0] === 'tmux' && call.includes('select-window') && call.includes('%31'))).toBe(true);
+            expect(h.calls.some((call) => call[0] === 'tmux' && call.includes('select-pane') && call.includes('%31'))).toBe(true);
+        } finally {
+            if (ownTty) Object.defineProperty(process.stdout, 'isTTY', ownTty);
+            else delete (process.stdout as { isTTY?: boolean }).isTTY;
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+        }
+    });
+
+    it('does not follow for --no-attach, --json, --no-follow or a non-TTY (CORE-2851)', async () => {
+        const previousTmux = process.env.TMUX;
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        const ownTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+        const cases: Array<{ name: string; launch: Partial<CodexWorktreeSessionOptions>; tty: boolean }> = [
+            { name: 'noattach', launch: { attach: false }, tty: true },
+            { name: 'json', launch: { attach: false, json: true }, tty: true },
+            { name: 'nofollow', launch: { attach: true, follow: false }, tty: true },
+            { name: 'nontty', launch: { attach: true }, tty: false },
+        ];
+        try {
+            for (const testCase of cases) {
+                Object.defineProperty(process.stdout, 'isTTY', { value: testCase.tty, configurable: true });
+                const h = codexWindowHarness(
+                    { pane: '$42', name: 'operator' },
+                    { launch: { window: false, pane: 'operator:0', ...testCase.launch }, placedPane: '%32' },
+                );
+                await h.launch();
+                expect(h.calls.filter((call) => call[0] === 'tmux' && call.includes('switch-client')), testCase.name).toHaveLength(0);
+            }
+        } finally {
+            if (ownTty) Object.defineProperty(process.stdout, 'isTTY', ownTty);
+            else delete (process.stdout as { isTTY?: boolean }).isTTY;
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+        }
     });
 
     it('--window --session opens the window in the named session (CORE-2829)', async () => {

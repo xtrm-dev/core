@@ -21,6 +21,7 @@ export function createCodexCommand(): Command {
         .option('--window', 'Open the worker as a detached new window in the caller\'s tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>')
         .option('--pane <target>', 'Split into an existing tmux window (session:window, window name, or pane id)')
         .option('--workers', 'Place in the first workers* window with capacity, or create the next workers window')
+        .option('--no-follow', 'Do not switch the client to the placed pane (default: an interactive targeted launch follows)')
         .option('--session <name>', 'Tmux session used as the placement target')
         .option('--layout <name>', 'Tmux layout for --pane/--workers (default: tiled)')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
@@ -54,6 +55,7 @@ Status:
             workers?: boolean;
             session?: string;
             layout?: string;
+            follow?: boolean;
             dispatcher?: string;
         }, command: Command) => {
             const passthrough = command.args.slice(name === undefined ? 0 : 1);
@@ -74,6 +76,7 @@ Status:
                 workers: opts.workers,
                 session: opts.session,
                 layout: opts.layout,
+                follow: opts.follow === false ? false : undefined,
                 dispatcherParticipant: opts.dispatcher,
                 passthrough,
             });

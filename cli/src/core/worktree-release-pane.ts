@@ -436,10 +436,14 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     let socketArgs: string[] = [];
 
     // Every refusal leaves a log row: the operator pressed a key that could have deleted
-    // a tree, so "why nothing happened" must survive the press.
+    // a tree, so "why nothing happened" must survive the press. A dry run asked a question
+    // and must not answer it in the pane or the ledger (CORE-2851), including refusals that
+    // happen before the predicate runs.
     const refuse = (detail: string, worktree?: string): ReleaseOutcome => {
-        notify(detail, opts.paneId, socketArgs);
-        logEvent({ action: 'refused', pane: opts.paneId, actor, worktree, detail });
+        if (!opts.dryRun) {
+            notify(detail, opts.paneId, socketArgs);
+            logEvent({ action: 'refused', pane: opts.paneId, actor, worktree, detail });
+        }
         return { action: 'refused', paneId: opts.paneId, ...(worktree ? { worktree } : {}), blockers: [], detail };
     };
 
