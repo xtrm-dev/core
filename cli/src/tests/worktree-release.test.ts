@@ -1185,6 +1185,9 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
             fs.writeFileSync(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"interrupted"}\n');
             const marker = path.join(repoRoot, 'signal-marker.txt');
             const resultPath = path.join(repoRoot, 'signal-result.txt');
+            // tsx writes its own temp directory: give the child a TMPDIR this test owns and
+            // removes, so the suite leaves nothing behind (CORE-2612).
+            const childTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-signal-child-'));
 
             const child = spawn(process.execPath, ['--import', 'tsx', child_script], {
                 cwd: process.cwd(),
@@ -1196,6 +1199,7 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
                     XT_SIGNAL: signal,
                     XT_SIGNAL_MARKER: marker,
                     XT_SIGNAL_RESULT: resultPath,
+                    TMPDIR: childTmp,
                 },
             });
             children.push(child);
@@ -1224,6 +1228,7 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
             expect(fs.readFileSync(path.join(worktree, '.xtrm', 'session-meta.json'), 'utf8')).toContain('interrupted');
             const locks = path.join(repoRoot, '.xtrm', 'state', 'release-locks');
             expect(!fs.existsSync(locks) || fs.readdirSync(locks).length === 0).toBe(true);
+            fs.rmSync(childTmp, { recursive: true, force: true });
         }
     }, 240_000);
 
