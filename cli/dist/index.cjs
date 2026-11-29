@@ -68689,23 +68689,51 @@ function paneTargetSession(target) {
   const [session] = target.split(":");
   return session && TARGET_RE.test(session) ? session : void 0;
 }
-function socketLabel(placement) {
+function tmuxSocketPath(socketDir) {
+  return import_node_path24.default.join(socketDir, `tmux-${process.getuid?.() ?? -1}`, "default");
+}
+function defaultTmuxSocketPath(env3 = process.env) {
+  const dir = (env3.TMUX_TMPDIR ?? "").trim() || (env3.TMPDIR ?? "").trim() || "/tmp";
+  return tmuxSocketPath(dir);
+}
+function boundSocketPath(placement, env3) {
   const socket = placement.socketArgs[0] === "-S" ? placement.socketArgs[1] : void 0;
-  return socket ? `the tmux server at ${socket}` : "the default tmux server";
+  return socket ?? defaultTmuxSocketPath(env3);
+}
+function otherSocketPaths(bound2, env3) {
+  const candidates = [defaultTmuxSocketPath(env3), tmuxSocketPath("/tmp")];
+  return [...new Set(candidates)].filter((socket) => socket !== bound2);
+}
+function targetSocketElsewhere(target, sockets, deps) {
+  for (const socket of sockets) {
+    const probe2 = tmuxRun(["-S", socket, "list-panes", "-t", target, "-F", "#{pane_id}"], deps);
+    if (probe2.status === 0 && (probe2.stdout ?? "").trim()) return socket;
+  }
+  return void 0;
+}
+function missingTargetRefusal(placement, target, deps) {
+  const env3 = deps.env ?? process.env;
+  const socket = boundSocketPath(placement, env3);
+  const found = targetSocketElsewhere(target, otherSocketPaths(socket, env3), deps);
+  if (found) {
+    return `tmux target '${target}' is not on the socket this launch is bound to (${socket}); it is on the tmux server at ${found}; nothing was created; check ${TMUX_SOCKET_ENV} and TMUX_TMPDIR`;
+  }
+  return `tmux target '${target}' does not exist on the tmux server at ${socket}; nothing was created`;
 }
 function placementTargetRefusal(placement, deps = {}) {
-  const server = socketLabel(placement);
   if (placement.kind === "pane" && placement.target) {
-    const probe2 = tmuxRun([...placement.socketArgs, "list-panes", "-t", placement.target, "-F", "#{pane_id}"], deps);
+    const target = placement.target;
+    const server = `the tmux server at ${boundSocketPath(placement, deps.env ?? process.env)}`;
+    const probe2 = tmuxRun([...placement.socketArgs, "list-panes", "-t", target, "-F", "#{pane_id}"], deps);
     if (probe2.status !== 0) {
       const detail = (probe2.stderr ?? "").trim().split("\n")[0] ?? "";
       if (/can't find (session|window|pane)|no such (session|window|pane)/i.test(detail)) {
-        return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+        return missingTargetRefusal(placement, target, deps);
       }
-      return `could not inspect tmux target '${placement.target}' on ${server}${detail ? `: ${detail}` : ""}; nothing was created`;
+      return `could not inspect tmux target '${target}' on ${server}${detail ? `: ${detail}` : ""}; nothing was created`;
     }
     if (!(probe2.stdout ?? "").trim()) {
-      return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+      return missingTargetRefusal(placement, target, deps);
     }
   }
   return null;

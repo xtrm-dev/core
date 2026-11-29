@@ -357,12 +357,61 @@ function paneTargetSession(target: string): string | undefined {
     return session && TARGET_RE.test(session) ? session : undefined;
 }
 
+/** The socket path tmux derives from a socket directory: `<dir>/tmux-<uid>/default`. */
+function tmuxSocketPath(socketDir: string): string {
+    return path.join(socketDir, `tmux-${process.getuid?.() ?? -1}`, 'default');
+}
+
 /**
- * The tmux server a placement is bound to, named for a refusal message.
+ * The socket of the server a launch uses when it carries no `-S` (CORE-2837): the default
+ * server of `$TMUX_TMPDIR`, else of `$TMPDIR`, else of `/tmp` — the directory tmux derives
+ * it from. A refusal names this path, so a socket mismatch is visible instead of the bare
+ * phrase "the default tmux server".
  */
-function socketLabel(placement: ResolvedPlacement): string {
+export function defaultTmuxSocketPath(env: NodeJS.ProcessEnv = process.env): string {
+    const dir = (env.TMUX_TMPDIR ?? '').trim() || (env.TMPDIR ?? '').trim() || '/tmp';
+    return tmuxSocketPath(dir);
+}
+
+/** The socket this placement is bound to, as a path for a refusal message. */
+function boundSocketPath(placement: ResolvedPlacement, env: NodeJS.ProcessEnv): string {
     const socket = placement.socketArgs[0] === '-S' ? placement.socketArgs[1] : undefined;
-    return socket ? `the tmux server at ${socket}` : 'the default tmux server';
+    return socket ?? defaultTmuxSocketPath(env);
+}
+
+/**
+ * The sockets the target may live on when this launch is bound elsewhere (CORE-2837): the
+ * default server this environment resolves and the one of `/tmp`. Only read to explain a
+ * target the bound server does not hold; a placement never moves to them.
+ */
+function otherSocketPaths(bound: string, env: NodeJS.ProcessEnv): string[] {
+    const candidates = [defaultTmuxSocketPath(env), tmuxSocketPath('/tmp')];
+    return [...new Set(candidates)].filter(socket => socket !== bound);
+}
+
+/** The socket of a server that does hold this target, or undefined when none does. */
+function targetSocketElsewhere(target: string, sockets: string[], deps: PlacementDeps): string | undefined {
+    for (const socket of sockets) {
+        const probe = tmuxRun(['-S', socket, 'list-panes', '-t', target, '-F', '#{pane_id}'], deps);
+        if (probe.status === 0 && (probe.stdout ?? '').trim()) return socket;
+    }
+    return undefined;
+}
+
+/**
+ * The refusal for a target the bound server says it cannot find. A target another server
+ * holds is a socket mismatch rather than an absent target: the refusal names the socket
+ * this launch checked and the one that holds the target, so an `XTRM_SESSION_SOCKET` or
+ * `TMUX_TMPDIR` that points at another server is visible (CORE-2837).
+ */
+function missingTargetRefusal(placement: ResolvedPlacement, target: string, deps: PlacementDeps): string {
+    const env = deps.env ?? process.env;
+    const socket = boundSocketPath(placement, env);
+    const found = targetSocketElsewhere(target, otherSocketPaths(socket, env), deps);
+    if (found) {
+        return `tmux target '${target}' is not on the socket this launch is bound to (${socket}); it is on the tmux server at ${found}; nothing was created; check ${TMUX_SOCKET_ENV} and TMUX_TMPDIR`;
+    }
+    return `tmux target '${target}' does not exist on the tmux server at ${socket}; nothing was created`;
 }
 
 /**
@@ -375,9 +424,10 @@ function socketLabel(placement: ResolvedPlacement): string {
  * probe: the launcher suffixes its name until it is free.
  */
 export function placementTargetRefusal(placement: ResolvedPlacement, deps: PlacementDeps = {}): string | null {
-    const server = socketLabel(placement);
     if (placement.kind === 'pane' && placement.target) {
-        const probe = tmuxRun([...placement.socketArgs, 'list-panes', '-t', placement.target, '-F', '#{pane_id}'], deps);
+        const target = placement.target;
+        const server = `the tmux server at ${boundSocketPath(placement, deps.env ?? process.env)}`;
+        const probe = tmuxRun([...placement.socketArgs, 'list-panes', '-t', target, '-F', '#{pane_id}'], deps);
         if (probe.status !== 0) {
             const detail = (probe.stderr ?? '').trim().split('\n')[0] ?? '';
             // tmux answers a missing session, window or pane with its own wording, and that
@@ -386,12 +436,12 @@ export function placementTargetRefusal(placement: ResolvedPlacement, deps: Place
             // answers nothing, so it gets a distinct reason and never claims the target is
             // missing.
             if (/can't find (session|window|pane)|no such (session|window|pane)/i.test(detail)) {
-                return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+                return missingTargetRefusal(placement, target, deps);
             }
-            return `could not inspect tmux target '${placement.target}' on ${server}${detail ? `: ${detail}` : ''}; nothing was created`;
+            return `could not inspect tmux target '${target}' on ${server}${detail ? `: ${detail}` : ''}; nothing was created`;
         }
         if (!(probe.stdout ?? '').trim()) {
-            return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+            return missingTargetRefusal(placement, target, deps);
         }
     }
     // Only an explicit pane target is probed here. A window or workers placement resolves its

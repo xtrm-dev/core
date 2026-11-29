@@ -48,7 +48,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
     let previousCwd = '';
     let previousEnv: Record<string, string | undefined> = {};
     const savedEnvKeys = [
-        'TMUX', 'TMUX_PANE', 'XTRM_SESSION_SOCKET', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME',
+        'TMUX', 'TMUX_PANE', 'TMUX_TMPDIR', 'XTRM_SESSION_SOCKET', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME',
         'XTRM_LAUNCH_CONFIG', 'PI_AGENT_DIR', 'PI_CODING_AGENT_DIR',
     ] as const;
     let tmuxCalls: TmuxCall[] = [];
@@ -183,7 +183,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
             pane: 'missing:0',
         })).rejects.toThrow('exit:1');
 
-        expect(stderrChunks.join('')).toContain("does not exist on the default tmux server; nothing was created");
+        expect(stderrChunks.join('')).toMatch(/does not exist on the tmux server at .+; nothing was created/);
         // Nothing was created, so nothing had to be taken back.
         expect(gitVerbPairs()).not.toContain('worktree add');
         expect(gitVerbPairs()).not.toContain('worktree remove');

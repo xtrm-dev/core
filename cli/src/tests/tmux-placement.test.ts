@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    defaultTmuxSocketPath,
     PANE_TARGET_REQUIRES_SESSION,
     placementTargetRefusal,
     parseLaunchPlacementConfig,
@@ -506,25 +507,75 @@ describe('placement target refusal distinguishes an absent target from a failed 
         socketArgs: [],
     });
 
-    it('reports a target tmux says it cannot find as absent', () => {
+    it('reports a target tmux says it cannot find as absent, naming the socket it checked', () => {
         const refusal = placementTargetRefusal(placement(), {
+            env: {},
             tmux: () => ({ status: 1, stdout: '', stderr: "can't find session: operator" }),
         });
-        expect(refusal).toBe("tmux target 'operator:1' does not exist on the default tmux server; nothing was created");
+        expect(refusal).toBe(`tmux target 'operator:1' does not exist on the tmux server at ${defaultTmuxSocketPath({})}; nothing was created`);
     });
 
     it('reports an unreachable server as an inspection failure, not a missing target', () => {
         const refusal = placementTargetRefusal(placement(), {
+            env: {},
             tmux: () => ({ status: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' }),
         });
-        expect(refusal).toContain("could not inspect tmux target 'operator:1' on the default tmux server");
+        expect(refusal).toContain(`could not inspect tmux target 'operator:1' on the tmux server at ${defaultTmuxSocketPath({})}`);
         expect(refusal).toContain('no server running');
         expect(refusal).not.toContain('does not exist');
     });
 
     it('treats a probe with no answer at all as an inspection failure', () => {
-        const refusal = placementTargetRefusal(placement(), { tmux: () => ({ status: null }) });
+        const refusal = placementTargetRefusal(placement(), { env: {}, tmux: () => ({ status: null }) });
         expect(refusal).toContain('could not inspect tmux target');
         expect(refusal).not.toContain('does not exist');
+    });
+
+    // CORE-2837: a named target that another server holds is a socket mismatch, not an
+    // absent target. The refusal must name the socket this launch checked and the one that
+    // holds the target, so a displaced XTRM_SESSION_SOCKET or TMUX_TMPDIR is visible.
+    it('reports a target held by the default server as a socket mismatch when bound to another socket', () => {
+        const bound = '/tmp/tmux-1000/private';
+        const home = defaultTmuxSocketPath({});
+        const refusal = placementTargetRefusal({ ...placement(), socketArgs: ['-S', bound] }, {
+            env: {},
+            tmux: (args) => {
+                const socket = args[0] === '-S' ? args[1] : bound;
+                if (socket === bound) return { status: 1, stdout: '', stderr: "can't find session: operator" };
+                if (socket === home) return { status: 0, stdout: '%4\n' };
+                return { status: 1, stdout: '', stderr: `no server running on ${socket}` };
+            },
+        });
+        expect(refusal).toContain(`is not on the socket this launch is bound to (${bound})`);
+        expect(refusal).toContain(`it is on the tmux server at ${home}`);
+        expect(refusal).toContain('nothing was created');
+        expect(refusal).toContain('XTRM_SESSION_SOCKET and TMUX_TMPDIR');
+        expect(refusal).not.toContain('does not exist');
+    });
+
+    it('reports a target held by the /tmp server as a socket mismatch when TMUX_TMPDIR names another server', () => {
+        const env = { TMUX_TMPDIR: '/tmp/xtrm-seat' };
+        const bound = defaultTmuxSocketPath(env);
+        const home = defaultTmuxSocketPath({});
+        const refusal = placementTargetRefusal(placement(), {
+            env,
+            tmux: (args) => {
+                const socket = args[0] === '-S' ? args[1] : bound;
+                if (socket === bound) return { status: 1, stdout: '', stderr: "can't find window: 1" };
+                if (socket === home) return { status: 0, stdout: '%4\n' };
+                return { status: 1, stdout: '', stderr: `no server running on ${socket}` };
+            },
+        });
+        expect(refusal).toContain(`is not on the socket this launch is bound to (${bound})`);
+        expect(refusal).toContain(`it is on the tmux server at ${home}`);
+    });
+
+    it('keeps a target absent from every server as a missing target', () => {
+        const refusal = placementTargetRefusal(placement(), {
+            env: {},
+            tmux: () => ({ status: 1, stdout: '', stderr: "can't find session: operator" }),
+        });
+        expect(refusal).toContain(`does not exist on the tmux server at ${defaultTmuxSocketPath({})}`);
+        expect(refusal).not.toContain('is not on the socket');
     });
 });
