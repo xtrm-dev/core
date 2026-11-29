@@ -19,12 +19,13 @@ import { resolveGitEmail } from '../core/git-identity.js';
 import { setWorktreeIssue } from '../core/trailer-hooks.js';
 import {
     buildDetachedLaunchOutcome,
-    buildRefusedLaunchOutcome,
     checkStructuredLaunchPaths,
     checkStructuredLaunchOptions,
+    emitLaunchRefusal,
     LIVE_SESSION_LISTING_FORMAT,
     parseLiveTmuxSessionListing,
     sanitizeRuntimeVersion,
+    type LaunchPlacement,
 } from '../core/launch-outcome.js';
 import {
     buildSessionIdentityEnv,
@@ -2834,10 +2835,6 @@ function readRuntimeVersion(runtimeExecutable: string, cwd: string): string | nu
  * with newlines in it. A rejection summary is one line, so every control character becomes a
  * space (and runs of spaces collapse) before the length cap.
  */
-function outcomeSummaryText(text: string): string {
-    return text.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
 function createdPaneId(stdout: string | undefined): string {
     const lines = String(stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const last = lines.at(-1) ?? '';
@@ -2942,9 +2939,19 @@ function gitMainRepoRoot(cwd: string): string | null {
  */
 export function refuseModelAfterRollback(
     worktree: { mainRepoRoot: string; worktreePath: string; branchName: string; branchCreatedByLauncher: boolean },
+    refusal?: { structured: boolean; runtime: 'pi' | 'claude'; placement: LaunchPlacement },
 ): (message: string) => never {
     return (message) => {
         rollbackLauncherWorktree(worktree.mainRepoRoot, worktree.worktreePath, worktree.branchName, worktree.branchCreatedByLauncher);
+        if (refusal) {
+            emitLaunchRefusal({
+                structured: refusal.structured,
+                runtime: refusal.runtime,
+                reasonCode: 'model_unresolved',
+                summary: message,
+                placement: refusal.placement,
+            });
+        }
         process.stderr.write(message);
         process.exit(1);
     };
@@ -2955,6 +2962,12 @@ export function refuseModelAfterRollback(
  * single rollback site at the end of launchTmuxSession; `process.exit` would skip it.
  */
 class ProvisioningRefusal extends Error {}
+
+function outcomePlacement(kind: PlacementKind): LaunchPlacement {
+    if (kind === 'pane') return 'pane';
+    if (kind === 'window' || kind === 'workers') return 'window';
+    return 'session';
+}
 
 export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: string, branchName: string, deleteBranch: boolean): void {
     // Resolved before the directory goes: after removal realpath cannot answer, and
@@ -3361,6 +3374,10 @@ function currentPaneRole(): string {
 export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promise<void> {
     const { runtime, name, role: roleName, issue, prompt, model, thinking } = opts;
     const cwd = process.cwd();
+    const structuredOutput = Boolean(opts.json);
+    const refuseStructuredLaunch = (reasonCode: string, summary: string, placement?: LaunchPlacement): void => {
+        emitLaunchRefusal({ structured: structuredOutput, runtime, reasonCode, summary, ...(placement ? { placement } : {}) });
+    };
 
     // Runtime compatibility preflight (audit P1-06). First thing in the
     // launcher: reject an incompatible Core/Specialists/xtmux trio before any
@@ -3371,6 +3388,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // runtime-compat.ts.
     const compatError = runtimeCompatibilityError();
     if (compatError) {
+        refuseStructuredLaunch('runtime_incompatible', compatError);
         console.error(kleur.red(`\n  ✗ ${compatError}\n`));
         console.error(kleur.dim('  Refusing to create an interactive worktree against a runtime Core does not support.'));
         console.error(kleur.dim('\n  Remediation:'));
@@ -3395,6 +3413,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             insideTmux: Boolean(process.env.TMUX),
         });
         if (!subordinate.ok) {
+            refuseStructuredLaunch('subordinate_invalid', subordinate.error);
             console.error(kleur.red(`\n  ✗ ${subordinate.error}\n`));
             process.exit(1);
         }
@@ -3424,23 +3443,19 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // cannot combine with a new session. A caller without $TMUX still has a session when
     // the placement rule resolved one from its identity. CORE-2826: it does combine with
     // the JSON outcome — the app host launches with `--no-attach --json` and has no client.
-    const structuredOutput = Boolean(opts.json);
     // CORE-2826 review: a placement the resolver refuses has no target to place — the flag
     // named a window and no session resolved, so creating a session instead would be the
     // silent substitution this issue removed. It runs before the --window checks so one
     // refusal states itself once, with the JSON caller's reason code. Refused before
     // repository discovery, so it costs no worktree, branch or pane.
     if (resolvedPlacement.refusal) {
-        if (structuredOutput) {
-            process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
-                runtime,
-                reasonCode: resolvedPlacement.refusal.reasonCode,
-                summary: resolvedPlacement.refusal.message,
-                // The placement the caller asked for, so a --workers refusal does not report
-                // itself as a pane placement (CORE-2826 review).
-                placement: resolvedPlacement.refusal.placement,
-            }))}\n`);
-        }
+        // The placement the caller asked for, so a --workers refusal does not report
+        // itself as a pane placement (CORE-2826 review).
+        refuseStructuredLaunch(
+            resolvedPlacement.refusal.reasonCode,
+            resolvedPlacement.refusal.message,
+            resolvedPlacement.refusal.placement,
+        );
         console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));
         process.exit(1);
     }
@@ -3450,6 +3465,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     if (opts.window) {
         const conflict = newSession ? '--window cannot combine with --new-session or --subordinate' : null;
         if (conflict) {
+            refuseStructuredLaunch('window_transport_conflict', conflict);
             console.error(kleur.red(`\n  ✗ ${conflict}\n`));
             process.exit(1);
         }
@@ -3468,6 +3484,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         targeted: resolvedPlacement.kind === 'pane' || resolvedPlacement.kind === 'window' || resolvedPlacement.kind === 'workers',
     });
     if (!structuredCheck.ok) {
+        refuseStructuredLaunch(structuredCheck.reasonCode, structuredCheck.error);
         console.error(kleur.red(`\n  ✗ ${structuredCheck.error}\n`));
         process.exit(1);
     }
@@ -3477,6 +3494,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // here, before any resource exists — the same rule, one message, from the same string.
     if (roleName && !attach && Boolean(process.env.TMUX) && !opts.newSession
         && resolvedPlacement.kind === 'current') {
+        refuseStructuredLaunch('role_requires_new_session', '--no-attach requires --new-session for role launches inside tmux');
         console.error(kleur.red('\n  ✗ --no-attach requires --new-session for role launches inside tmux\n'));
         process.exit(1);
     }
@@ -3487,6 +3505,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // already made on other paths.
     const placementRefusal = placementTargetRefusal(resolvedPlacement);
     if (placementRefusal) {
+        refuseStructuredLaunch('placement_target_unavailable', placementRefusal);
         console.error(kleur.red(`\n  ✗ ${placementRefusal}\n`));
         process.exit(1);
     }
@@ -3499,6 +3518,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // metadata only (pane option + env + picker preview). A tag and a body
     // don't conflict. xtrm-3xgs5.
     if (roleName && issue && prompt && !opts.existingWorktree) {
+        refuseStructuredLaunch('issue_prompt_conflict', '--issue and --prompt are mutually exclusive; pick one');
         console.error(kleur.red('\n  ✗ --issue and --prompt are mutually exclusive; pick one\n'));
         process.exit(1);
     }
@@ -3516,6 +3536,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         ? selectedModel
         : undefined;
     if (foreignModel) {
+        refuseStructuredLaunch('foreign_model_unsupported', `--model '${foreignModel}' is a non-Anthropic provider model; claude would start and then die at turn 1`);
         console.error(kleur.red(`\n  ✗ --model '${foreignModel}' is a non-Anthropic provider model; claude would start and then die at turn 1\n`));
         console.error(kleur.dim('  Use a Claude id or alias: opus, sonnet, haiku, claude-opus-5, …\n'));
         process.exit(1);
@@ -3526,6 +3547,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     if (opts.passthrough && opts.passthrough.length > 0) {
         const guard = guardRolePassthrough(opts.passthrough);
         if (guard.guardedError) {
+            refuseStructuredLaunch('passthrough_refused', guard.guardedError);
             console.error(kleur.red(`\n  ✗ ${guard.guardedError}\n`));
             process.exit(1);
         }
@@ -3543,10 +3565,12 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     const currentRepoRoot = gitRepoRoot(cwd);
     const mainRepoRoot = gitMainRepoRoot(cwd);
     if (!currentRepoRoot || !mainRepoRoot) {
+        refuseStructuredLaunch('not_a_git_repository', 'Not inside a git repository');
         console.error(kleur.red('\n  ✗ Not inside a git repository\n'));
         process.exit(1);
     }
     if (currentRepoRoot !== mainRepoRoot && !opts.existingWorktree) {
+        refuseStructuredLaunch('nested_worktree', 'Refusing to create nested worktree from inside an existing worktree.');
         console.error(kleur.red('\n  ✗ Refusing to create nested worktree from inside an existing worktree.\n'));
         console.error(kleur.dim(`  current worktree: ${currentRepoRoot}`));
         console.error(kleur.dim(`  main repo root:  ${mainRepoRoot}`));
@@ -3738,6 +3762,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             if (!byteCheck.ok) throw new Error(byteCheck.error);
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
+            refuseStructuredLaunch('launch_composition_failed', msg);
             console.error(kleur.red(`\n  ✗ ${msg}\n`));
             process.exit(1);
         }
@@ -3780,6 +3805,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             if (!byteCheck.ok) throw new Error(byteCheck.error);
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
+            refuseStructuredLaunch('launch_composition_failed', msg);
             console.error(kleur.red(`\n  ✗ ${msg}\n`));
             process.exit(1);
         }
@@ -3829,6 +3855,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // its App must not leave a worktree and a branch behind.
     const identityPreflight = preflightLaunchIdentity({ roleName, cwd: mainRepoRoot });
     if (identityPreflight.refused) {
+        refuseStructuredLaunch('identity_refused', identityPreflight.refused);
         console.error(kleur.red(`\n  ✗ ${identityPreflight.refused}\n`));
         process.exit(1);
     }
@@ -3850,12 +3877,14 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             branchName,
         });
     if (!structuredPathCheck.ok) {
+        refuseStructuredLaunch('invalid_launch_path', structuredPathCheck.error);
         console.error(kleur.red(`\n  ✗ ${structuredPathCheck.error}\n`));
         process.exit(1);
     }
 
     const runtimeExecutable = structuredOutput ? resolveRuntimeExecutable(runtime) : runtime;
     if (!runtimeExecutable) {
+        refuseStructuredLaunch('runtime_not_found', `Could not resolve an absolute ${runtime} executable for structured launch`);
         console.error(kleur.red(`\n  ✗ Could not resolve an absolute ${runtime} executable for structured launch\n`));
         process.exit(1);
     }
@@ -3871,6 +3900,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     let metadataPersisted: boolean;
     if (existing) {
         if (!existsSync(worktreePath)) {
+            refuseStructuredLaunch('worktree_not_found', `Worktree ${worktreePath} does not exist; nothing to start a fresh session in.`);
             console.error(kleur.red(`\n  ✗ Worktree ${worktreePath} does not exist; nothing to start a fresh session in.\n`));
             process.exit(1);
         }
@@ -3888,6 +3918,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         // post-create .beads removal below is shared by both paths.
         // Flag surface untouched in this lane (XTRM-93 owns --issue).
         if (existsSync(worktreePath)) {
+            refuseStructuredLaunch('worktree_path_exists', 'Worktree path already exists. Refusing to reuse stale directory.');
             console.error(kleur.red('\n  ✗ Worktree path already exists. Refusing to reuse stale directory.\n'));
             console.error(kleur.dim(`  path: ${worktreePath}`));
             console.error(kleur.dim('\n  Remediation:'));
@@ -3903,6 +3934,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         if (opts.parent) {
             const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
             if (!resolved) {
+                refuseStructuredLaunch('parent_session_not_found', `--parent '${opts.parent}': tmux session not found`);
                 console.error(kleur.red(`\n  ✗ --parent '${opts.parent}': tmux session not found\n`));
                 process.exit(1);
             }
@@ -3923,6 +3955,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         // error — a wrong base produces wrong PR diffs.
         const base = fetchWorktreeBase(mainRepoRoot, opts.base);
         if (!base.ok) {
+            refuseStructuredLaunch('worktree_base_unresolved', `Could not resolve worktree base: ${base.error}`);
             console.error(kleur.red(`\n  ✗ Could not resolve worktree base: ${base.error}\n`));
             process.exit(1);
         }
@@ -3954,6 +3987,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
                     cwd: mainRepoRoot, stdio: 'pipe',
                 });
                 if (branchAtBase.error || branchAtBase.status !== 0) {
+                    refuseStructuredLaunch('branch_create_failed', `Could not start branch ${branchName} at ${base.ref}`);
                     console.error(kleur.red(`\n  ✗ Could not start branch ${branchName} at ${base.ref}\n`));
                     process.exit(1);
                 }
@@ -3962,6 +3996,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
                 cwd: mainRepoRoot, stdio: structuredOutput ? 'pipe' : 'inherit',
             });
             if (bdResult.error || bdResult.status !== 0) {
+                refuseStructuredLaunch('worktree_create_failed', `Failed to create worktree at ${worktreePath}`);
                 console.error(kleur.red(`\n  ✗ Failed to create worktree at ${worktreePath}\n`));
                 process.exit(1);
             }
@@ -4450,7 +4485,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             worktreePath,
             branchName,
             branchCreatedByLauncher: args.branchCreatedByLauncher ?? false,
-        }),
+        }, { structured: structuredOutput, runtime, placement: outcomePlacement(placementKind) }),
     });
     // CORE-2792 review (item 2): in current-pane mode the runtime inherits this
     // object, so `process.env` is the spawn base. `xt attach` hands the launcher a
@@ -4975,21 +5010,17 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
         const rolledBack = rollbackLaunch();
         process.stderr.write(kleur.red(`\n  ✗ ${error.message}\n`));
-        if (structuredOutput) {
-            // CORE-2827 review: a rolled-back --json launch answers in the same contract as a
-            // pre-provisioning refusal, and says what it took back.
-            const outcome = buildRefusedLaunchOutcome({
-                runtime,
-                reasonCode: 'launch_failed_after_provisioning',
-                summary: outcomeSummaryText(`${error.message}; ${rolledBack.length
-                    ? `rolled back ${rolledBack.join('; ')}`
-                    : 'nothing to roll back'}`).slice(0, 240),
-                placement: placementKind === 'pane'
-                    ? 'pane'
-                    : placementKind === 'window' || placementKind === 'workers' ? 'window' : 'session',
-            });
-            process.stdout.write(`${JSON.stringify(outcome)}\n`);
-        }
+        // CORE-2827 review: a rolled-back --json launch answers in the same contract as a
+        // pre-provisioning refusal, and says what it took back.
+        emitLaunchRefusal({
+            structured: structuredOutput,
+            runtime,
+            reasonCode: 'launch_failed_after_provisioning',
+            summary: `${error.message}; ${rolledBack.length
+                ? `rolled back ${rolledBack.join('; ')}`
+                : 'nothing to roll back'}`,
+            placement: outcomePlacement(placementKind),
+        });
         process.exit(1);
     }
 }

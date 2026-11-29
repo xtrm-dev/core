@@ -15,6 +15,7 @@ describe('buildFreshLaunchOptions', () => {
       dispatcher: { XTRM_DISPATCHER_PARTICIPANT: 'g04z' },
     });
     expect(o).toMatchObject({ runtime: 'claude', role: 'lead', model: 'opus', prompt: 'go', issue: 'CORE-1', attach: false, newSession: true, parent: '$2' });
+    expect(o.json).toBe(false);
     expect(o.existingWorktree).toEqual({
       path: '/r/.xtrm/worktrees/core-xt-claude-lead-a', branch: 'xt/lead-a', slug: 'lead-a',
       dispatcher: { XTRM_DISPATCHER_PARTICIPANT: 'g04z' },
@@ -23,6 +24,9 @@ describe('buildFreshLaunchOptions', () => {
   it('an explicit --issue wins; no issue and no issue leaves it absent', () => {
     expect(buildFreshLaunchOptions(wt(), { issue: 'X-2' }, { issue: { ref: 'CORE-1', source: 'meta', bindingId: null }, dispatcher: {} }).issue).toBe('X-2');
     expect(buildFreshLaunchOptions(wt(), {}, { issue: null, dispatcher: {} }).issue).toBeUndefined();
+  });
+  it('forwards --json to the launcher', () => {
+    expect(buildFreshLaunchOptions(wt(), { json: true }, { issue: null, dispatcher: {} }).json).toBe(true);
   });
   it('rejects a worktree whose name carries no holder', () => {
     expect(() => buildFreshLaunchOptions(wt({ path: '/r/odd-dir' }), {}, { issue: null, dispatcher: {} })).toThrow(/cannot derive its holder/);
@@ -50,6 +54,7 @@ describe('withRestoredDispatcher', () => {
 describe('freshOnlyOptions', () => {
   it('names every fresh-only option that was given, and nothing for a plain attach', () => {
     expect(freshOnlyOptions({ attach: true })).toEqual([]);
+    expect(freshOnlyOptions({ attach: true, json: true })).toEqual(['--json']);
     // CORE-2792 review item 1: --role is NOT fresh-only any more. A resume drops a
     // role no launch ledger names, and `xt attach <name> --role <name>` is how the
     // operator restores it, so the flag must be accepted without --fresh.

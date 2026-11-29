@@ -177,10 +177,12 @@ describe('detached launch command outcome', () => {
         expect(checkStructuredLaunchOptions({ json: false, attach: true, reuse: true })).toEqual({ ok: true });
         expect(checkStructuredLaunchOptions({ json: true, attach: true, reuse: false })).toEqual({
             ok: false,
+            reasonCode: 'json_requires_no_attach',
             error: '--json requires --no-attach',
         });
         expect(checkStructuredLaunchOptions({ json: true, attach: false, reuse: true })).toEqual({
             ok: false,
+            reasonCode: 'json_reuse_conflict',
             error: '--json cannot be combined with --reuse',
         });
         expect(checkStructuredLaunchOptions({ json: true, attach: false, reuse: false })).toEqual({ ok: true });
@@ -191,6 +193,7 @@ describe('detached launch command outcome', () => {
             sessionSlug: `group/${'a'.repeat(251)}`,
         })).toEqual({
             ok: false,
+            reasonCode: 'invalid_session_slug',
             error: 'xtrm.command-outcome.v1: invalid sessionSlug',
         });
     });
@@ -203,6 +206,7 @@ describe('detached launch command outcome', () => {
             json: true, attach: false, reuse: false, role: true, insideTmux: true,
         })).toEqual({
             ok: false,
+            reasonCode: 'role_requires_new_session',
             error: '--no-attach requires --new-session for role launches inside tmux',
         });
         expect(checkStructuredLaunchOptions({

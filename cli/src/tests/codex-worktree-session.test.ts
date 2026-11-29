@@ -649,6 +649,7 @@ describe('Codex worktree launcher', () => {
 
         exitByThrow();
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
         const { launchCodexWorktreeSession } = await import('../utils/codex-worktree-session.js');
         await expect(launchCodexWorktreeSession({
             name: 'existing',
@@ -658,10 +659,57 @@ describe('Codex worktree launcher', () => {
         })).rejects.toThrow('exit:1');
 
         expect(errorSpy.mock.calls.flat().join(' ')).toContain('Worktree branch already exists: xt/existing');
+        expect(stdoutSpy).toHaveBeenCalledTimes(1);
+        const outcome = JSON.parse(String(stdoutSpy.mock.calls[0]?.[0]));
+        expect(outcome.schema_version).toBe('xtrm.command-outcome.v1');
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.reason_code).toBe('branch_exists');
+        expect(outcome.summary).toContain('Worktree branch already exists: xt/existing');
+        expect(outcome.runtime).toEqual({ name: 'codex', version: null });
         expect(mocked.spawnSync).not.toHaveBeenCalledWith('bd', expect.anything(), expect.anything());
         expect(mocked.spawnSync).not.toHaveBeenCalledWith(
             'git', expect.arrayContaining(['worktree', 'add']), expect.anything(),
         );
+    });
+
+    it('rejects a pre-existing worktree path with one JSON outcome under --json', async () => {
+        const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xtrm-codex-path-'));
+        roots.push(repoRoot);
+        process.chdir(repoRoot);
+        const worktreePath = path.join(repoRoot, '.xtrm', 'worktrees', `${path.basename(repoRoot)}-xt-codex-existing`);
+        fs.ensureDirSync(worktreePath);
+
+        mocked.spawnSync.mockImplementation((command: string, args: string[] = []) => {
+            if (command === 'tmux' && args[0] === '-S') { expect(args[1]).toMatch(/^(?:\/|tmux-)/); args = args.slice(2); }
+            const joined = args.join(' ');
+            if (command === 'sh') return { status: 0, stdout: '/opt/xtrm/bin/codex\n', stderr: '' };
+            if (command === 'git' && joined === 'rev-parse --show-toplevel') return { status: 0, stdout: `${repoRoot}\n`, stderr: '' };
+            if (command === 'git' && joined === 'rev-parse --git-common-dir') return { status: 0, stdout: '.git\n', stderr: '' };
+            if (command === 'git' && joined === 'check-ref-format --branch xt/existing') return { status: 0, stdout: '', stderr: '' };
+            if (command === 'git' && joined === 'show-ref --verify --quiet refs/heads/xt/existing') return { status: 1, stdout: '', stderr: '' };
+            return { status: 1, stdout: '', stderr: '' };
+        });
+
+        exitByThrow();
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const { launchCodexWorktreeSession } = await import('../utils/codex-worktree-session.js');
+        await expect(launchCodexWorktreeSession({
+            name: 'existing',
+            attach: false,
+            json: true,
+            yolo: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(errorSpy.mock.calls.flat().join(' ')).toContain('Worktree path already exists:');
+        expect(stdoutSpy).toHaveBeenCalledTimes(1);
+        const outcome = JSON.parse(String(stdoutSpy.mock.calls[0]?.[0]));
+        expect(outcome.schema_version).toBe('xtrm.command-outcome.v1');
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.reason_code).toBe('worktree_path_exists');
+        expect(outcome.summary).toContain('Worktree path already exists:');
+        expect(outcome.runtime).toEqual({ name: 'codex', version: null });
+        expect(mocked.spawnSync).not.toHaveBeenCalledWith('git', expect.arrayContaining(['worktree', 'add']), expect.anything());
     });
 
     it('cleans partial state from a failed git worktree creation before bd fallback', async () => {
