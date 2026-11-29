@@ -73694,12 +73694,11 @@ function outcomeAction(kind, argv, cwd, why) {
 function buildCodexDetachedOutcome(input2) {
   const threadId = input2.threadId;
   const placement = input2.placement ?? "session";
-  const placementLabel = placement === "session" ? "session" : placement;
   return {
     schema_version: "xtrm.command-outcome.v1",
     status: threadId ? "ok" : "degraded",
     reason_code: threadId ? "session_created_readiness_unverified" : "session_created_thread_id_unresolved",
-    summary: threadId ? `Detached codex ${placementLabel} created with an explicit persisted thread id.` : `Detached codex ${placementLabel} created, but Codex has not opened a thread yet, so no exact resume handle exists.`,
+    summary: threadId ? `Detached codex ${placement} created with an explicit persisted thread id.` : `Detached codex ${placement} created, but Codex has not opened a thread yet, so no exact resume handle exists.`,
     runtime: { name: "codex", version: input2.runtimeVersion },
     identity: {
       thread_id: threadId,
@@ -73989,10 +73988,10 @@ function renderCodexTask(role, issue2, cwd) {
 }
 function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile, deleteBranch = true, paneId = null) {
   if (buffer) (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer], { stdio: "ignore" });
-  if (paneId) {
-    (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", paneId], { stdio: "ignore" });
-  } else {
+  if (paneId === null) {
     (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName}`], { stdio: "ignore" });
+  } else if (paneId) {
+    (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", paneId], { stdio: "ignore" });
   }
   const ledgerPath = canonicalWorktreePath(worktreePath);
   const removal = (0, import_node_child_process17.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], { cwd: mainRoot, stdio: "pipe" });
@@ -74021,11 +74020,13 @@ async function launchCodexWorktreeSession(opts) {
   const branchCreatedByLauncher = !existing;
   let createdPaneForCleanup = null;
   const killCreatedTarget = (sessionName2, socketArgs) => {
-    if (createdPaneForCleanup) {
-      (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", createdPaneForCleanup], { stdio: "ignore" });
+    if (createdPaneForCleanup === null) {
+      (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName2}`], { stdio: "ignore" });
       return;
     }
-    (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName2}`], { stdio: "ignore" });
+    if (createdPaneForCleanup) {
+      (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", createdPaneForCleanup], { stdio: "ignore" });
+    }
   };
   const cleanupLaunch = existing ? (_mainRoot, _worktreePath, _branchName, sessionName2, socketArgs, buffer2) => {
     if (buffer2) (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer2], { stdio: "ignore" });
@@ -74085,6 +74086,7 @@ async function launchCodexWorktreeSession(opts) {
   const placementTargeted = placement.kind === "pane" || placement.kind === "workers";
   const effectiveWindow = window || placementWindow;
   const createsSession = placement.kind === "session";
+  createdPaneForCleanup = createsSession ? null : "";
   const seatSocket = placement.socketArgs;
   const callerSession = placement.session;
   const passthrough = checkCodexPassthrough(opts.passthrough ?? []);
@@ -74354,7 +74356,7 @@ async function launchCodexWorktreeSession(opts) {
   const createHookWarning = noteHookOnlyFailure(launched.status, launched.stderr, placedPane);
   if (effectiveWindow || placementTargeted) {
     windowPaneId = placedPane;
-    createdPaneForCleanup = placedPane || null;
+    createdPaneForCleanup = placedPane;
   }
   const consumer = (0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "wait-for", `${buffer}-consumer-ready`], {
     stdio: "pipe",

@@ -166,7 +166,6 @@ export function buildCodexDetachedOutcome(input: {
 }): CommandOutcomeV1 {
     const threadId = input.threadId;
     const placement = input.placement ?? 'session';
-    const placementLabel = placement === 'session' ? 'session' : placement;
     return {
         schema_version: 'xtrm.command-outcome.v1',
         status: threadId ? 'ok' : 'degraded',
@@ -174,8 +173,8 @@ export function buildCodexDetachedOutcome(input: {
             ? 'session_created_readiness_unverified'
             : 'session_created_thread_id_unresolved',
         summary: threadId
-            ? `Detached codex ${placementLabel} created with an explicit persisted thread id.`
-            : `Detached codex ${placementLabel} created, but Codex has not opened a thread yet, so no exact resume handle exists.`,
+            ? `Detached codex ${placement} created with an explicit persisted thread id.`
+            : `Detached codex ${placement} created, but Codex has not opened a thread yet, so no exact resume handle exists.`,
         runtime: { name: 'codex', version: input.runtimeVersion },
         identity: {
             thread_id: threadId,
