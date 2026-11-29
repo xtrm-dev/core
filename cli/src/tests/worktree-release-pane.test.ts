@@ -696,7 +696,9 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
 
             expect(outcome.action).toBe('refused');
             expect(outcome.blockers.map(blocker => blocker.kind)).toContain('untracked');
-            expect(outcome.detail).toContain('notes.txt');
+            // The blocker, not the summary line, names the paths.
+            const untrackedBlocker = outcome.blockers.find(blocker => blocker.kind === 'untracked');
+            expect((untrackedBlocker?.paths ?? []).join(' ')).toContain('notes.txt');
             expect(fs.existsSync(worktree)).toBe(true);
             expect(fs.readFileSync(path.join(worktree, 'notes.txt'), 'utf8')).toBe('kept work\n');
             // No respawn and no stop: the pane still has the agent it started with.
