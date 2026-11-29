@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
     acquireReleaseLock,
     AGENT_PANE_COMMANDS,
+    callerInsideWorktree,
     callerIsInsidePane,
     checkRelease,
     dropReleaseLock,
@@ -784,6 +785,13 @@ export async function releaseWorktree(opts: ReleaseWorktreeOptions): Promise<Rel
         return refuse(`no such directory: ${requested}`);
     }
 
+    // The by-path shape of the in-pane case: checkRelease exempts the caller's ancestry from
+    // liveness, so without this refusal an agent could remove the tree its own cwd sits in
+    // (CORE-2842). Refuse before the tree is locked, stashed or touched.
+    if (callerInsideWorktree(worktree, opts.procRoot)) {
+        return refuse('this process runs inside the worktree it would release — release this worktree from outside it');
+    }
+
     const repoRoot = mainRootFor(worktree);
     if (!repoRoot) return refuse(`cannot resolve the main checkout for ${worktree}`);
 
@@ -938,16 +946,21 @@ export function removePreparedTree(opts: RemovePreparedTreeOptions): RemovePrepa
     // An interrupt must not strand the stash: put the tree back, release the lock, then let
     // the signal take its normal course (CORE-2842).
     const handlers = new Map<NodeJS.Signals, () => void>();
+    let interrupted = false;
     if (opts.handleSignals !== false) {
         for (const signal of ['SIGINT', 'SIGTERM'] as const) {
             const handler = (): void => {
-                putBack();
-                dropReleaseLock(lock.lock);
-                // Re-raise with the default disposition: every listener this process has for
-                // the signal goes, so the host cannot swallow an interrupt and let a half-done
-                // removal continue as if it had succeeded (CORE-2842).
-                process.removeAllListeners(signal);
-                setTimeout(() => process.exit(128 + (signal === 'SIGINT' ? 2 : 15)), 100).unref();
+                if (!interrupted) {
+                    interrupted = true;
+                    putBack();
+                    dropReleaseLock(lock.lock);
+                }
+                // Re-raise with the default disposition for this handler alone: other modules'
+                // SIGINT/SIGTERM cleanup keeps running, and the timer (deliberately not
+                // unref'd) still guarantees exit 128+n when a host swallows the signal
+                // (CORE-2842).
+                process.removeListener(signal, handler);
+                setTimeout(() => process.exit(128 + (signal === 'SIGINT' ? 2 : 15)), 100);
                 process.kill(process.pid, signal);
             };
             handlers.set(signal, handler);
@@ -997,7 +1010,12 @@ export function removePreparedTree(opts: RemovePreparedTreeOptions): RemovePrepa
         unlinked = [];
         return { removed: true, detail: 'removed; branch kept', unlinked: links, restored: 0, stateBack: 0 };
     } finally {
-        for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+        // A signal that arrived while the synchronous removal blocked is delivered only on the
+        // next event-loop turn. Removing these listeners here would swallow it and let a
+        // half-done release look complete, so they stay one more turn (CORE-2842).
+        for (const [signal, handler] of handlers) {
+            setImmediate(() => process.removeListener(signal, handler));
+        }
         dropReleaseLock(lock.lock);
     }
 }

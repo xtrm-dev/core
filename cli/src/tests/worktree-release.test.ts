@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
     acquireReleaseLock,
+    callerInsideWorktree,
     callerIsInsidePane,
     checkRelease,
     classifyIgnored,
@@ -1169,62 +1170,88 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
         }
     });
 
-    it('puts the tree back when a release is interrupted by SIGINT or SIGTERM', async () => {
-        // The signal must reach a process that runs the helper, not the test runner. The
-        // child blocks inside the removal seam, so the parent's signal arrives while the
-        // release is mid-flight; the helper must restore the tree and drop the lock, and the
-        // re-raised signal must end the child.
-        for (const signal of ['SIGINT', 'SIGTERM']) {
+    it('puts the tree back and re-raises when a release is interrupted by SIGINT or SIGTERM', async () => {
+        // The signal must reach a plain process that runs the helper, not a test runner with
+        // its own signal handlers. The child (tsx, not vitest) blocks inside the removal seam,
+        // so the signal arrives mid-removal; the helper must restore the tree and its xt state,
+        // drop the lock, and then end the process — the `.alive` marker proves it did not.
+        expect(fs.existsSync(createRequire(import.meta.url).resolve('tsx/package.json'))).toBe(true);
+        const child_script = path.join(process.cwd(), 'src/tests/fixtures/release-signal-child.ts');
+        expect(fs.existsSync(child_script)).toBe(true);
+
+        for (const signal of ['SIGINT', 'SIGTERM'] as const) {
             const { repoRoot, worktree } = makeRepoWithWorktree();
-            write(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"interrupted"}\n');
-
-            const requireHere = createRequire(import.meta.url);
-            const vitest = path.join(path.dirname(requireHere.resolve('vitest/package.json')), 'vitest.mjs');
-            expect(fs.existsSync(vitest)).toBe(true);
+            fs.mkdirSync(path.join(worktree, '.xtrm'), { recursive: true });
+            fs.writeFileSync(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"interrupted"}\n');
             const marker = path.join(repoRoot, 'signal-marker.txt');
+            const resultPath = path.join(repoRoot, 'signal-result.txt');
 
-            const child = spawn(process.execPath, [vitest, 'run', '--pool=forks', '--no-coverage', 'src/tests/release-signal.test.ts'], {
+            const child = spawn(process.execPath, ['--import', 'tsx', child_script], {
                 cwd: process.cwd(),
-                stdio: 'pipe',
+                stdio: 'ignore',
                 env: {
                     ...process.env,
-                    XT_RELEASE_SIGNAL_CHILD: '1',
                     XT_SIGNAL_REPO: repoRoot,
                     XT_SIGNAL_TREE: worktree,
                     XT_SIGNAL: signal,
                     XT_SIGNAL_MARKER: marker,
-                    XT_SIGNAL_RESULT: path.join(repoRoot, 'signal-result.txt'),
+                    XT_SIGNAL_RESULT: resultPath,
                 },
             });
             children.push(child);
 
-            // Wait for the child to reach the removal seam, then signal it.
+            // Wait for the child to reach the removal seam, then signal the child itself.
             let childPid = 0;
             for (let i = 0; i < 300 && childPid === 0; i += 1) {
                 spawnSync('sleep', ['0.1']);
                 if (fs.existsSync(marker)) childPid = Number(fs.readFileSync(marker, 'utf8').trim());
             }
             expect(childPid).toBeGreaterThan(1);
-            process.kill(childPid, signal as NodeJS.Signals);
-
-            const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+            expect(childPid).toBe(child.pid);
+            const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
                 child.on('exit', (code, endedBy) => resolve({ code, signal: endedBy }));
             });
+            process.kill(childPid, signal);
 
-            // The seam actually ran, so the assertions below are not vacuous.
-            expect(fs.readFileSync(marker, 'utf8').trim()).toBe(String(childPid));
+            const ended = await exit;
+            // The signal ended it — re-raised after the helper restored, or by the 100 ms
+            // fallback timer when a host listener swallows the re-raise. Never a clean 0.
+            expect(ended.signal === signal || ended.code === 128 + (signal === 'SIGINT' ? 2 : 15)).toBe(true);
+            // The helper ran and finished its failure path before the signal ended it.
+            expect(fs.readFileSync(resultPath, 'utf8')).toBe('removed=false');
+            expect(fs.existsSync(`${resultPath}.alive`)).toBe(false);
             // The tree is back, with its xt state, and the lock did not survive.
-            expect(fs.existsSync(path.join(worktree, '.xtrm', 'session-meta.json'))).toBe(true);
             expect(fs.readFileSync(path.join(worktree, '.xtrm', 'session-meta.json'), 'utf8')).toContain('interrupted');
-            expect(fs.existsSync(path.join(repoRoot, '.xtrm', 'state', 'release-locks', 'xt-test.lock'))).toBe(false);
-            // The interrupt never let the release claim success: either the re-raise ended
-            // the child, or, when the host swallowed the signal, the helper's own failure
-            // path reported `removed=false`.
-            const survivedBySignal = exit.signal === signal || exit.code !== 0;
-            const result = path.join(repoRoot, 'signal-result.txt');
-            expect(survivedBySignal || (fs.existsSync(result) && fs.readFileSync(result, 'utf8') === 'removed=false')).toBe(true);
+            const locks = path.join(repoRoot, '.xtrm', 'state', 'release-locks');
+            expect(!fs.existsSync(locks) || fs.readdirSync(locks).length === 0).toBe(true);
         }
     }, 240_000);
+
+    it('refuses a by-path release when the caller stands inside the tree', async () => {
+        // checkRelease exempts the caller's ancestry from liveness, so this guard is the only
+        // thing between an agent and the removal of the tree its own cwd sits in (CORE-2842).
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        expect(callerInsideWorktree(worktree, '/proc', worktree)).toBe(true);
+        expect(callerInsideWorktree(worktree, '/proc', path.join(worktree, 'sub'))).toBe(true);
+        expect(callerInsideWorktree(worktree, '/proc', repoRoot)).toBe(false);
+        expect(callerInsideWorktree(worktree, '/proc', path.join(repoRoot, 'other'))).toBe(false);
+
+        const here = process.cwd();
+        try {
+            process.chdir(worktree);
+            const outcome = await releaseWorktree({ worktree, confirmedBy: 'app:threads' });
+            expect(outcome.action).toBe('refused');
+            expect(outcome.detail).toContain('release this worktree from outside it');
+        } finally {
+            process.chdir(here);
+        }
+        //before anything was locked, stashed or removed
+        expect(fs.existsSync(worktree)).toBe(true);
+        const locks = path.join(repoRoot, '.xtrm', 'state', 'release-locks');
+        expect(!fs.existsSync(locks) || fs.readdirSync(locks).length === 0).toBe(true);
+        const stash = path.join(repoRoot, '.xtrm', 'state', 'release-stash');
+        expect(!fs.existsSync(stash) || fs.readdirSync(stash).length === 0).toBe(true);
+    });
 
     it('leaves tmux alone when no server is named', () => {
         const tmux = process.env.TMUX;

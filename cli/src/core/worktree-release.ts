@@ -16,9 +16,9 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readProcessCwds } from './worktree-reap.js';
-import { worktreeInUse } from './worktree-liveness.js';
+import { canonicalPath, worktreeInUse } from './worktree-liveness.js';
 
 /**
  * Every decision, refusal and failure lands here — a keystroke leaves a trace.
@@ -404,6 +404,36 @@ export function snapshotAgentTree(rootPid: number, procRoot = '/proc'): Map<numb
 export function callerIsInsidePane(panePid: number, ppids: Map<number, number>, pid = process.pid): boolean {
     if (!Number.isFinite(panePid) || panePid <= 1) return false;
     return selfAncestry(ppids, pid).has(panePid);
+}
+
+/**
+ * True when this process, or an ancestor of it, has a working directory inside the worktree —
+ * the by-path shape of the in-pane case (CORE-2842). checkRelease exempts the caller's ancestry
+ * from the liveness check, so a release by path must refuse this itself or an agent could remove
+ * the tree out from under its own cwd.
+ */
+export function callerInsideWorktree(
+    worktree: string,
+    procRoot = '/proc',
+    cwd = process.cwd(),
+    pid = process.pid,
+): boolean {
+    const target = canonicalPath(worktree);
+    const inside = (candidate: string): boolean => {
+        const rel = relative(target, canonicalPath(candidate));
+        return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    };
+    if (inside(cwd)) return true;
+    try {
+        const cwds = readProcessCwds(procRoot, { strict: true });
+        const own = selfAncestry(readPpidMap(procRoot), pid);
+        for (const [candidate, pids] of cwds) {
+            if (pids.some(holderPid => own.has(holderPid)) && inside(candidate)) return true;
+        }
+    } catch {
+        // An unreadable process table does not excuse the guard; the cwd above still counts.
+    }
+    return false;
 }
 
 export interface StopAgentTreeOptions {

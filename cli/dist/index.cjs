@@ -80411,6 +80411,23 @@ function callerIsInsidePane(panePid, ppids, pid = process.pid) {
   if (!Number.isFinite(panePid) || panePid <= 1) return false;
   return selfAncestry(ppids, pid).has(panePid);
 }
+function callerInsideWorktree(worktree, procRoot = "/proc", cwd = process.cwd(), pid = process.pid) {
+  const target = canonicalPath(worktree);
+  const inside = (candidate) => {
+    const rel = (0, import_node_path48.relative)(target, canonicalPath(candidate));
+    return rel === "" || !rel.startsWith("..") && !(0, import_node_path48.isAbsolute)(rel);
+  };
+  if (inside(cwd)) return true;
+  try {
+    const cwds = readProcessCwds(procRoot, { strict: true });
+    const own2 = selfAncestry(readPpidMap(procRoot), pid);
+    for (const [candidate, pids] of cwds) {
+      if (pids.some((holderPid) => own2.has(holderPid)) && inside(candidate)) return true;
+    }
+  } catch {
+  }
+  return false;
+}
 function stopAgentTree(snapshot, opts = {}) {
   const procRoot = opts.procRoot ?? "/proc";
   const sleep4 = opts.sleep ?? ((ms) => {
@@ -81374,6 +81391,9 @@ async function releaseWorktree(opts) {
   if (!(0, import_node_fs25.existsSync)(worktree) || !(0, import_node_fs25.statSync)(worktree).isDirectory()) {
     return refuse(`no such directory: ${requested}`);
   }
+  if (callerInsideWorktree(worktree, opts.procRoot)) {
+    return refuse("this process runs inside the worktree it would release \u2014 release this worktree from outside it");
+  }
   const repoRoot = mainRootFor(worktree);
   if (!repoRoot) return refuse(`cannot resolve the main checkout for ${worktree}`);
   const check2 = checkRelease({ worktree, repoRoot, procRoot: opts.procRoot });
@@ -81481,13 +81501,17 @@ function removePreparedTree(opts) {
     return { removed: false, detail, unlinked: links, restored, stateBack };
   };
   const handlers = /* @__PURE__ */ new Map();
+  let interrupted = false;
   if (opts.handleSignals !== false) {
     for (const signal of ["SIGINT", "SIGTERM"]) {
       const handler = () => {
-        putBack();
-        dropReleaseLock(lock.lock);
-        process.removeAllListeners(signal);
-        setTimeout(() => process.exit(128 + (signal === "SIGINT" ? 2 : 15)), 100).unref();
+        if (!interrupted) {
+          interrupted = true;
+          putBack();
+          dropReleaseLock(lock.lock);
+        }
+        process.removeListener(signal, handler);
+        setTimeout(() => process.exit(128 + (signal === "SIGINT" ? 2 : 15)), 100);
         process.kill(process.pid, signal);
       };
       handlers.set(signal, handler);
@@ -81527,7 +81551,9 @@ function removePreparedTree(opts) {
     unlinked = [];
     return { removed: true, detail: "removed; branch kept", unlinked: links, restored: 0, stateBack: 0 };
   } finally {
-    for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+    for (const [signal, handler] of handlers) {
+      setImmediate(() => process.removeListener(signal, handler));
+    }
     dropReleaseLock(lock.lock);
   }
 }
