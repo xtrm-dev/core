@@ -43,6 +43,7 @@ import {
     withPaneUnsets,
 } from './worktree-session.js';
 import { canonicalWorktreePath, removeLaunchLedger, taskForRole, writeLaunchLedger } from '../core/session-launch.js';
+import { callerProcessIds, describeLiveness, worktreeInUse } from '../core/worktree-liveness.js';
 import type { ExistingWorktree } from './worktree-session.js';
 import { applyPaneOptions, relationshipPaneOptions } from './worktree-session.js';
 import { withRestoredDispatcher } from '../core/dispatcher-identity.js';
@@ -238,6 +239,18 @@ export function cleanupCreatedLaunch(
         spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
     } else if (paneId) {
         spawnSync('tmux', [...socketArgs, 'kill-pane', '-t', paneId], { stdio: 'ignore' });
+    }
+    // CORE-2820: the ledger can be stale, and the path it names may since have been
+    // reused by another session. Never force-remove a tree that still has a live
+    // holder; this launch chain is exempt, everyone else is named and left in place.
+    // The tree, its branch and its trust profile all stay: whoever holds the tree owns them.
+    const liveness = worktreeInUse(worktreePath, { exemptPids: callerProcessIds() });
+    if (liveness.live) {
+        process.stderr.write(kleur.yellow(
+            `  ⚠ codex launch cleanup refused; ${describeLiveness(liveness)}\n`
+            + `    Left '${worktreePath}' and branch '${branchName}' in place\n`,
+        ));
+        return;
     }
     // Resolved before the directory goes (CORE-2792 review, item 4): the ledger is
     // keyed by the canonical path, which realpath cannot answer for a removed dir.
