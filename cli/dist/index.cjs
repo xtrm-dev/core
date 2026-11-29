@@ -68003,12 +68003,26 @@ function loadLaunchPlacementConfig(deps = {}) {
   }
   return parseLaunchPlacementConfig(parsed, file2);
 }
-function clientSocket(env3) {
+function tmuxClientSocket(env3) {
   const [socket] = (env3.TMUX ?? "").trim().split(",");
   return socket || void 0;
 }
-function tmuxRun(args, deps) {
-  const run5 = deps.tmux ?? ((argv) => (0, import_node_child_process10.spawnSync)("tmux", argv, { encoding: "utf8", stdio: "pipe" }));
+var SOCKET_PROBE_TIMEOUT_MS = 15e3;
+function probeSocket(socket, deps = {}, timeoutMs = SOCKET_PROBE_TIMEOUT_MS) {
+  const result = tmuxRun(["-S", socket, "display-message", "-p", "#{pid}"], deps, timeoutMs);
+  if (result.error?.code === "ETIMEDOUT") return "timeout";
+  if (result.status !== 0) return "dead";
+  return (result.stdout ?? "").trim() ? "alive" : "dead";
+}
+function socketAnswers(socket, deps = {}) {
+  return probeSocket(socket, deps) === "alive";
+}
+function tmuxRun(args, deps, timeoutMs) {
+  const run5 = deps.tmux ?? ((argv) => (0, import_node_child_process10.spawnSync)("tmux", argv, {
+    encoding: "utf8",
+    stdio: "pipe",
+    ...timeoutMs === void 0 ? {} : { timeout: timeoutMs }
+  }));
   try {
     return run5(args) ?? { status: null };
   } catch {
@@ -68022,11 +68036,11 @@ function tmuxCall(socketArgs, args, deps) {
 }
 function resolveSocketBinding(deps = {}, announce = true) {
   const env3 = deps.env ?? process.env;
-  const client = clientSocket(env3);
+  const client = tmuxClientSocket(env3);
   if (client) return { args: ["-S", client] };
   const recorded = (env3[TMUX_SOCKET_ENV] ?? "").trim();
   if (!recorded) return { args: [] };
-  if (tmuxCall(["-S", recorded], ["display-message", "-p", "#{pid}"], deps)) return { args: ["-S", recorded] };
+  if (socketAnswers(recorded, deps)) return { args: ["-S", recorded] };
   if (announce) {
     process.stderr.write(`warning: ${recorded} is recorded as this seat's tmux server, but nothing answers there; creating on the default server
 `);
@@ -80437,7 +80451,7 @@ function checkRelease(opts) {
   const entries = parseWorktreeList(list.out);
   const entry = entries.find((item) => (0, import_node_path48.resolve)(item.path) === worktree);
   if (!entry) {
-    blockers.push({ kind: "not-registered", detail: "not registered by git \u2014 already released", paths: [] });
+    blockers.push({ kind: "not-registered", detail: "git no longer manages this directory \u2014 there is no worktree to release", paths: [] });
     return { worktree, repoRoot, ok: false, blockers, facts };
   }
   if (entries[0] && (0, import_node_path48.resolve)(entries[0].path) === worktree) {
@@ -80577,11 +80591,11 @@ function logEvent(fields) {
     fields.action,
     fields.pane ?? "",
     fields.client ?? "",
-    fields.actor ?? "",
     fields.worktree ?? "",
     fields.branch ?? "",
     (fields.head ?? "").slice(0, 12),
-    sanitizeInline(fields.detail ?? "")
+    sanitizeInline(fields.detail ?? ""),
+    fields.actor ?? ""
   ].join("	"));
 }
 function sanitizeInline(value) {
@@ -80696,16 +80710,39 @@ function notify(text, paneId, socketArgs = []) {
 }
 function resolveReleaseServer(input2) {
   const env3 = input2.env ?? process.env;
-  if ((env3.TMUX ?? "").trim()) return { socketArgs: [] };
+  const client = tmuxClientSocket(env3);
+  const recorded = (env3[XTRM_SESSION_SOCKET_VAR] ?? "").trim();
+  if (client) {
+    if (input2.nonInteractive) {
+      if (!recorded) {
+        return {
+          socketArgs: [],
+          error: `$TMUX is set, but ${XTRM_SESSION_SOCKET_VAR} records no socket; set it to the socket of the server that owns the pane \u2014 a UI caller is not a tmux client`
+        };
+      }
+      if (recorded !== client) {
+        return {
+          socketArgs: [],
+          error: `$TMUX binds ${client}, but ${XTRM_SESSION_SOCKET_VAR} records ${recorded}; unset TMUX so the recorded server is the one this release acts on`
+        };
+      }
+    }
+    return { socketArgs: [] };
+  }
   if (!input2.nonInteractive) {
     return { socketArgs: [], error: "not inside tmux \u2014 release acts on the pane that pressed the key" };
   }
-  const recorded = (env3[XTRM_SESSION_SOCKET_VAR] ?? "").trim();
   if (!recorded) {
     return { socketArgs: [], error: `not inside tmux \u2014 set ${XTRM_SESSION_SOCKET_VAR} to the socket of the server that owns the pane` };
   }
-  const alive = input2.probe ?? ((socket) => tmux(["display-message", "-p", "#{pid}"], ["-S", socket]).ok);
-  if (!alive(recorded)) {
+  const verdict = (input2.probe ?? probeSocket)(recorded);
+  if (verdict === "timeout") {
+    return {
+      socketArgs: [],
+      error: `the tmux server at ${recorded} (${XTRM_SESSION_SOCKET_VAR}) did not answer within ${SOCKET_PROBE_TIMEOUT_MS / 1e3}s \u2014 refusing rather than acting on a server that may be wedged`
+    };
+  }
+  if (!(verdict === true || verdict === "alive")) {
     return { socketArgs: [], error: `the tmux server at ${recorded} (${XTRM_SESSION_SOCKET_VAR}) does not answer` };
   }
   return { socketArgs: ["-S", recorded] };
@@ -80848,12 +80885,12 @@ async function releasePane(opts) {
   if (actor) {
     const actorError = validateActorName(actor);
     if (actorError) return refuse(`release refused: ${actorError}`);
-    if (opts.client) return refuse("release refused: pass --client or --confirmed-by, not both");
+    if (opts.client !== void 0) return refuse("release refused: pass --client or --confirmed-by, not both");
   } else if (opts.client !== void 0 && opts.client !== "") {
     const clientError = validateClientName(opts.client);
     if (clientError) return refuse(`release refused: ${clientError}`);
   }
-  const server = resolveReleaseServer({ nonInteractive: Boolean(actor) });
+  const server = resolveReleaseServer({ nonInteractive: Boolean(actor), probe: opts.probe });
   if (server.error) return refuse(server.error);
   socketArgs = server.socketArgs;
   const info = readPaneInfo(opts.paneId, socketArgs);
@@ -80928,8 +80965,18 @@ async function releasePane(opts) {
       return { ...base, action: "refused", detail: `${summary2}; nudge skipped: ${nudge.detail}` };
     }
     if (check2.blockers.some((blocker) => blocker.kind === "not-registered")) {
-      notify(`release: ${pane.worktree} is not registered by git \u2014 already released`, opts.paneId, socketArgs);
-      return { ...base, action: "released", detail: "not registered \u2014 already released" };
+      const detail = "not a git worktree \u2014 nothing to release";
+      notify(`release: ${pane.worktree} is not a git worktree \u2014 nothing to release`, opts.paneId, socketArgs);
+      logEvent({
+        action: "not-a-worktree",
+        pane: opts.paneId,
+        actor,
+        worktree: pane.worktree,
+        branch: check2.facts.branch,
+        head: check2.facts.head,
+        detail
+      });
+      return { ...base, action: "not-a-worktree", detail };
     }
     notify(`release refused: ${summary2}`, opts.paneId, socketArgs);
     logEvent({

@@ -189,16 +189,49 @@ export function loadLaunchPlacementConfig(deps: PlacementDeps = {}): LaunchPlace
  * The socket a `$TMUX` value names (its first comma-separated field) (CORE-2802 review).
  * No socket is inferred from the uid or the system default: an inferred socket would be
  * exactly the guess that lets a private server's `%0` collide with the default one's.
+ *
+ * Exported because a release resolves its server by the same rule and the two decisions
+ * must move together (CORE-2839); only the failure semantics differ.
  */
-function clientSocket(env: NodeJS.ProcessEnv): string | undefined {
+export function tmuxClientSocket(env: NodeJS.ProcessEnv): string | undefined {
     const [socket] = (env.TMUX ?? '').trim().split(',');
     return socket || undefined;
 }
 
+/**
+ * A probe that cannot answer in this window is not a live server (CORE-2840 review):
+ * without a bound, a wedged server hangs the caller instead of refusing it.
+ */
+export const SOCKET_PROBE_TIMEOUT_MS = 15_000;
+
+export type SocketProbe = 'alive' | 'dead' | 'timeout';
+
+/**
+ * Ask one question of one socket: does a server answer there, and did it answer at all?
+ * Three verdicts, not two, because a timeout is a refusal the release path must report and
+ * a dead path is a fallback the launch path may drop (CORE-2839).
+ */
+export function probeSocket(socket: string, deps: PlacementDeps = {}, timeoutMs = SOCKET_PROBE_TIMEOUT_MS): SocketProbe {
+    const result = tmuxRun(['-S', socket, 'display-message', '-p', '#{pid}'], deps, timeoutMs);
+    if ((result as { error?: { code?: string } }).error?.code === 'ETIMEDOUT') return 'timeout';
+    if (result.status !== 0) return 'dead';
+    return (result.stdout ?? '').trim() ? 'alive' : 'dead';
+}
+
+/** Whether a server answers at this socket path. One question, so a dead path is never
+ * mistaken for a live server by either caller of the shared policy; a timeout is not a
+ * live server either. */
+export function socketAnswers(socket: string, deps: PlacementDeps = {}): boolean {
+    return probeSocket(socket, deps) === 'alive';
+}
+
 /** One tmux call with the argv the binary receives, so `-S` is visible to every caller. */
-function tmuxRun(args: string[], deps: PlacementDeps): { status: number | null; stdout?: string; stderr?: string } {
+function tmuxRun(args: string[], deps: PlacementDeps, timeoutMs?: number): { status: number | null; stdout?: string; stderr?: string } {
     const run = deps.tmux
-        ?? ((argv: string[]) => spawnSync('tmux', argv, { encoding: 'utf8', stdio: 'pipe' }));
+        ?? ((argv: string[]) => spawnSync('tmux', argv, {
+            encoding: 'utf8', stdio: 'pipe',
+            ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+        }));
     try {
         return run(args) ?? { status: null };
     } catch {
@@ -230,11 +263,11 @@ export interface SocketBinding {
  */
 export function resolveSocketBinding(deps: PlacementDeps = {}, announce = true): SocketBinding {
     const env = deps.env ?? process.env;
-    const client = clientSocket(env);
+    const client = tmuxClientSocket(env);
     if (client) return { args: ['-S', client] };
     const recorded = (env[TMUX_SOCKET_ENV] ?? '').trim();
     if (!recorded) return { args: [] };
-    if (tmuxCall(['-S', recorded], ['display-message', '-p', '#{pid}'], deps)) return { args: ['-S', recorded] };
+    if (socketAnswers(recorded, deps)) return { args: ['-S', recorded] };
     if (announce) {
         process.stderr.write(`warning: ${recorded} is recorded as this seat's tmux server, but nothing answers there; creating on the default server\n`);
     }

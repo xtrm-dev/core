@@ -447,7 +447,7 @@ export function checkRelease(opts: ReleaseCheckOptions): ReleaseCheck {
     const entries = parseWorktreeList(list.out);
     const entry = entries.find(item => resolve(item.path) === worktree);
     if (!entry) {
-        blockers.push({ kind: 'not-registered', detail: 'not registered by git — already released', paths: [] });
+        blockers.push({ kind: 'not-registered', detail: 'git no longer manages this directory — there is no worktree to release', paths: [] });
         return { worktree, repoRoot, ok: false, blockers, facts };
     }
     if (entries[0] && resolve(entries[0].path) === worktree) {
@@ -600,7 +600,7 @@ export function checkRelease(opts: ReleaseCheckOptions): ReleaseCheck {
 }
 
 export interface ReleaseLogFields {
-    action: 'prompted' | 'confirmed' | 'declined' | 'released' | 'refused' | 'nudged' | 'failed';
+    action: 'prompted' | 'confirmed' | 'declined' | 'released' | 'refused' | 'nudged' | 'failed' | 'not-a-worktree';
     pane?: string;
     client?: string;
     /** The actor that confirmed outside tmux (XTRM-1078); empty for an interactive release. */
@@ -614,19 +614,22 @@ export interface ReleaseLogFields {
 /**
  * One tab-separated line per keystroke: a destructive action must be answerable after the
  * fact. `prompted` is written before the prompt blocks, so a killed process still leaves
- * a trace of the question that was asked. Columns, in order: action, pane, client, actor,
- * worktree, branch, head, detail — the actor column stays empty on the interactive path.
+ * a trace of the question that was asked. Columns, in order: action, pane, client,
+ * worktree, branch, head, detail, actor. `actor` is appended last on purpose (CORE-2839):
+ * a row written before it existed has seven fields, so a positional reader reads the same
+ * values from the same indexes and only the actor column is new. The actor column stays
+ * empty on the interactive path.
  */
 export function logEvent(fields: ReleaseLogFields): void {
     appendLog([
         fields.action,
         fields.pane ?? '',
         fields.client ?? '',
-        fields.actor ?? '',
         fields.worktree ?? '',
         fields.branch ?? '',
         (fields.head ?? '').slice(0, 12),
         sanitizeInline(fields.detail ?? ''),
+        fields.actor ?? '',
     ].join('\t'));
 }
 
