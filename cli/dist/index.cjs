@@ -68750,27 +68750,28 @@ function placementTargetRefusal(placement, deps = {}) {
   }
   return null;
 }
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function windowGroupPattern(baseName) {
-  return new RegExp(`^${escapeRegExp(baseName)}(?:-\\d+)?$`);
+function windowGroupMembership(baseName, name) {
+  if (name === baseName) return { member: true, index: 1 };
+  const prefix = `${baseName}-`;
+  if (!name.startsWith(prefix)) return { member: false, index: 0 };
+  const digits2 = name.slice(prefix.length);
+  if (!/^[0-9]+$/.test(digits2)) return { member: false, index: 0 };
+  return { member: true, index: Number(digits2) };
 }
 function windowGroupTarget(session, baseName, maxPanes, socketArgs, deps) {
   if (!session) return null;
   const listing = tmuxCall(socketArgs, ["list-windows", "-t", session, "-F", WINDOWS_LISTING_FORMAT], deps);
   const windows2 = listing.split(/\r?\n/).map((line) => splitTmuxFields(line)).filter((row) => row.ok && row.fields.length === 3).map((row) => row.fields);
-  const pattern = windowGroupPattern(baseName);
+  let highest = 0;
+  let hasWindow = false;
   for (const [id, name, count] of windows2) {
-    if (pattern.test(name) && Number(count) < maxPanes) return { target: id, name };
+    const { member, index } = windowGroupMembership(baseName, name);
+    if (!member) continue;
+    hasWindow = true;
+    highest = Math.max(highest, index);
+    if (Number(count) < maxPanes) return { target: id, name };
   }
-  const numberedPattern = new RegExp(`^${escapeRegExp(baseName)}-(\\d+)$`);
-  const numbered = windows2.reduce((highest, [, name]) => {
-    const match = numberedPattern.exec(name);
-    return match ? Math.max(highest, Number(match[1])) : highest;
-  }, 0);
-  const hasWindow = windows2.some(([, name]) => pattern.test(name));
-  return { target: `${session}:`, name: hasWindow ? `${baseName}-${Math.max(numbered, 1) + 1}` : baseName };
+  return { target: `${session}:`, name: hasWindow ? `${baseName}-${highest + 1}` : baseName };
 }
 function workersTarget(session, maxPanes, socketArgs, deps) {
   return windowGroupTarget(session, "workers", maxPanes, socketArgs, deps);

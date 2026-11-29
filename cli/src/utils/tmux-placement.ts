@@ -475,12 +475,18 @@ export function placementTargetRefusal(placement: ResolvedPlacement, deps: Place
     return null;
 }
 
-function escapeRegExp(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function windowGroupPattern(baseName: string): RegExp {
-    return new RegExp(`^${escapeRegExp(baseName)}(?:-\\d+)?$`);
+/**
+ * Window-group membership without building a regex from a caller-supplied name
+ * (CORE-2843 review: `new RegExp(baseName)` is a ReDoS-shaped construct even when
+ * escaped). `<base>` belongs to the group, and so does `<base>-<digits>`.
+ */
+function windowGroupMembership(baseName: string, name: string): { member: boolean; index: number } {
+    if (name === baseName) return { member: true, index: 1 };
+    const prefix = `${baseName}-`;
+    if (!name.startsWith(prefix)) return { member: false, index: 0 };
+    const digits = name.slice(prefix.length);
+    if (!/^[0-9]+$/.test(digits)) return { member: false, index: 0 };
+    return { member: true, index: Number(digits) };
 }
 
 /**
@@ -501,17 +507,16 @@ function windowGroupTarget(
         .map(line => splitTmuxFields(line))
         .filter(row => row.ok && row.fields.length === 3)
         .map(row => row.fields as [string, string, string]);
-    const pattern = windowGroupPattern(baseName);
+    let highest = 0;
+    let hasWindow = false;
     for (const [id, name, count] of windows) {
-        if (pattern.test(name) && Number(count) < maxPanes) return { target: id, name };
+        const { member, index } = windowGroupMembership(baseName, name);
+        if (!member) continue;
+        hasWindow = true;
+        highest = Math.max(highest, index);
+        if (Number(count) < maxPanes) return { target: id, name };
     }
-    const numberedPattern = new RegExp(`^${escapeRegExp(baseName)}-(\\d+)$`);
-    const numbered = windows.reduce((highest, [, name]) => {
-        const match = numberedPattern.exec(name);
-        return match ? Math.max(highest, Number(match[1])) : highest;
-    }, 0);
-    const hasWindow = windows.some(([, name]) => pattern.test(name));
-    return { target: `${session}:`, name: hasWindow ? `${baseName}-${Math.max(numbered, 1) + 1}` : baseName };
+    return { target: `${session}:`, name: hasWindow ? `${baseName}-${highest + 1}` : baseName };
 }
 
 function workersTarget(session: string | undefined, maxPanes: number, socketArgs: string[], deps: PlacementDeps) {
