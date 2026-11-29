@@ -73693,11 +73693,13 @@ function outcomeAction(kind, argv, cwd, why) {
 }
 function buildCodexDetachedOutcome(input2) {
   const threadId = input2.threadId;
+  const placement = input2.placement ?? "session";
+  const placementLabel = placement === "session" ? "session" : placement;
   return {
     schema_version: "xtrm.command-outcome.v1",
     status: threadId ? "ok" : "degraded",
     reason_code: threadId ? "session_created_readiness_unverified" : "session_created_thread_id_unresolved",
-    summary: threadId ? "Detached codex session created with an explicit persisted thread id." : "Detached codex session created, but Codex has not opened a thread yet, so no exact resume handle exists.",
+    summary: threadId ? `Detached codex ${placementLabel} created with an explicit persisted thread id.` : `Detached codex ${placementLabel} created, but Codex has not opened a thread yet, so no exact resume handle exists.`,
     runtime: { name: "codex", version: input2.runtimeVersion },
     identity: {
       thread_id: threadId,
@@ -73709,10 +73711,18 @@ function buildCodexDetachedOutcome(input2) {
     readiness: { status: "unverified", source: "tmux-pane" },
     safety_profile: input2.safetyProfile,
     persistence: { completed: Boolean(threadId), kind: "worktree.session-metadata" },
-    authoritative_mutation: { completed: true, kind: "interactive-session.created" },
+    authoritative_mutation: {
+      completed: true,
+      kind: placement === "session" ? "interactive-session.created" : placement === "window" ? "interactive-session.window-created" : "interactive-session.pane-placed"
+    },
     side_effects: [
       { kind: "worktree.created", status: "ok", id: input2.sessionSlug },
-      { kind: "tmux.session.created", status: "ok", id: input2.tmuxSessionId },
+      {
+        kind: `tmux.${placement}.created`,
+        status: "ok",
+        id: placement === "session" ? input2.tmuxSessionId : placement === "window" ? input2.windowId ?? input2.paneId : input2.paneId
+      },
+      ...input2.hookWarning ? [{ kind: "tmux.create.hook-reported-failure", status: "degraded", id: input2.paneId }] : [],
       { kind: "runtime.readiness", status: "skipped", id: null }
     ],
     next_actions: [
@@ -73909,6 +73919,20 @@ function callerSessionIdentity(session, socketArgs) {
   const current = resolveCurrentTmuxSessionIdentity();
   return current.sessionId ? { ...current, socket: socket[1] ?? null } : { sessionId: null, sessionName: null };
 }
+function createdPaneId2(stdout) {
+  const lines = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const last = lines.at(-1) ?? "";
+  return /^%\d+$/.test(last) ? last : "";
+}
+function resolvePaneWindowId2(paneId, socketArgs) {
+  if (!/^%\d+$/.test(paneId)) return null;
+  const result = (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", paneId, "#{window_id}"], {
+    encoding: "utf8",
+    stdio: "pipe"
+  });
+  const windowId = (result.stdout ?? "").trim();
+  return result.status === 0 && /^@\d+$/.test(windowId) ? windowId : null;
+}
 function codexBufferCommand(buffer) {
   const script = [
     "const { execFileSync, spawnSync } = require('node:child_process')",
@@ -73963,9 +73987,13 @@ function renderCodexTask(role, issue2, cwd) {
   }
   return output2.initial_prompt;
 }
-function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile, deleteBranch = true) {
+function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile, deleteBranch = true, paneId = null) {
   if (buffer) (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer], { stdio: "ignore" });
-  (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName}`], { stdio: "ignore" });
+  if (paneId) {
+    (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", paneId], { stdio: "ignore" });
+  } else {
+    (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName}`], { stdio: "ignore" });
+  }
   const ledgerPath = canonicalWorktreePath(worktreePath);
   const removal = (0, import_node_child_process17.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], { cwd: mainRoot, stdio: "pipe" });
   if (removal.status === 0 || !(0, import_node_fs13.existsSync)(worktreePath)) removeLaunchLedger(import_node_os19.default.homedir(), ledgerPath);
@@ -73991,9 +74019,17 @@ async function launchCodexWorktreeSession(opts) {
   const attach = opts.attach ?? true;
   const existing = opts.existingWorktree;
   const branchCreatedByLauncher = !existing;
+  let createdPaneForCleanup = null;
+  const killCreatedTarget = (sessionName2, socketArgs) => {
+    if (createdPaneForCleanup) {
+      (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", createdPaneForCleanup], { stdio: "ignore" });
+      return;
+    }
+    (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName2}`], { stdio: "ignore" });
+  };
   const cleanupLaunch = existing ? (_mainRoot, _worktreePath, _branchName, sessionName2, socketArgs, buffer2) => {
     if (buffer2) (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer2], { stdio: "ignore" });
-    (0, import_node_child_process17.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName2}`], { stdio: "ignore" });
+    killCreatedTarget(sessionName2, socketArgs);
   } : (mainRoot2, worktreePath2, branchName2, sessionName2, socketArgs, buffer2, profile) => cleanupCreatedLaunch(
     mainRoot2,
     worktreePath2,
@@ -74002,7 +74038,8 @@ async function launchCodexWorktreeSession(opts) {
     socketArgs,
     buffer2,
     profile,
-    branchCreatedByLauncher
+    branchCreatedByLauncher,
+    createdPaneForCleanup
   );
   const structured = Boolean(opts.json);
   const optionCheck = checkStructuredLaunchOptions({
@@ -74013,12 +74050,43 @@ async function launchCodexWorktreeSession(opts) {
   });
   if (!optionCheck.ok) fail(optionCheck.error);
   if (opts.role && opts.issue && opts.prompt) fail("--issue and --prompt are mutually exclusive with --role");
+  validateLayout(opts.layout);
   const window = Boolean(opts.window);
-  const placement = resolvePlacement({ role: opts.role, window, insideTmux: Boolean(process.env.TMUX) });
+  if (window && opts.newSession) fail("--window cannot combine with --new-session");
+  const resolvedPlacement = resolvePlacement({
+    role: opts.role,
+    pane: opts.pane,
+    workers: opts.workers,
+    window,
+    session: opts.session,
+    layout: opts.layout,
+    newSession: opts.newSession,
+    insideTmux: Boolean(process.env.TMUX)
+  });
+  if (resolvedPlacement.refusal) {
+    if (structured) {
+      process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
+        runtime: "codex",
+        reasonCode: resolvedPlacement.refusal.reasonCode,
+        summary: resolvedPlacement.refusal.message,
+        placement: resolvedPlacement.refusal.placement
+      }))}
+`);
+    }
+    console.error(kleur_default.red(`
+  \u2717 ${resolvedPlacement.refusal.message}
+`));
+    process.exit(1);
+  }
+  const placementRefusal = placementTargetRefusal(resolvedPlacement);
+  if (placementRefusal) fail(placementRefusal);
+  const placement = resolvedPlacement.kind === "current" ? { ...resolvedPlacement, kind: "session" } : resolvedPlacement;
+  const placementWindow = placement.kind === "window" || placement.kind === "workers";
+  const placementTargeted = placement.kind === "pane" || placement.kind === "workers";
+  const effectiveWindow = window || placementWindow;
+  const createsSession = placement.kind === "session";
   const seatSocket = placement.socketArgs;
   const callerSession = placement.session;
-  if (window && !callerSession) fail(WINDOW_REQUIRES_SESSION);
-  if (window && structured) fail("--window cannot combine with --json");
   const passthrough = checkCodexPassthrough(opts.passthrough ?? []);
   if (!passthrough.ok) fail(passthrough.error);
   const executable = resolveCodexExecutable();
@@ -74101,7 +74169,7 @@ async function launchCodexWorktreeSession(opts) {
     passthrough: passthrough.argv
   });
   const sessionName = roleName ? `role-codex-${slugify2(roleName)}${opts.issue ? `-${slugify2(opts.issue)}` : ""}` : `codex-${slugify2(slug)}`;
-  if (!window && (0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${sessionName}`], { stdio: "pipe" }).status === 0) {
+  if (createsSession && (0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${sessionName}`], { stdio: "pipe" }).status === 0) {
     fail(`tmux session already exists: ${sessionName}`);
   }
   if (!structured) {
@@ -74174,7 +74242,7 @@ async function launchCodexWorktreeSession(opts) {
     }
   }
   const launchedAfterMs = Date.now() - 1e3;
-  const parentSession = callerSession ?? "";
+  let parentSession = callerSession ?? "";
   const paneOptions = [
     { key: "@agent_parent_session", value: parentSession },
     { key: "@agent_task", value: roleName ? taskForRole(roleName) : `session:${slug}` },
@@ -74184,7 +74252,9 @@ async function launchCodexWorktreeSession(opts) {
     ...opts.issue ? [{ key: "@agent_issue", value: opts.issue }] : [],
     ...roleName ? [{ key: "@agent_role", value: roleName }] : []
   ];
-  const windowIdentity = window ? callerSessionIdentity(callerSession, seatSocket) : null;
+  const identityTarget = placement.kind === "pane" && placement.target ? placement.target : callerSession;
+  const targetSessionIdentity = identityTarget ? callerSessionIdentity(identityTarget, seatSocket) : null;
+  const windowIdentity = effectiveWindow || placement.kind === "pane" ? targetSessionIdentity ?? resolveCurrentTmuxSessionIdentity() : null;
   const launchIdentity = resolveLaunchIdentity({ holder: slug, roleName, cwd: worktreePath, forwardInherited: true, env: opts.identityEnv });
   const dispatcher = buildDispatcherEnvWithResolution(slug, { ...opts.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: import_node_path32.default.basename(worktreePath) });
   const dispatcherEnv = existing ? withRestoredDispatcher(dispatcher.env, existing.dispatcher) : dispatcher.env;
@@ -74200,6 +74270,15 @@ async function launchCodexWorktreeSession(opts) {
   if (parentFromDispatcher) {
     const entry = paneOptions.find((option) => option.key === "@agent_parent_session");
     if (entry) entry.value = parentFromDispatcher;
+  }
+  if (!/^\$\d+$/.test(parentSession) && placement.session) {
+    const placementParentSessionId = /^\$\d+$/.test(placement.session) ? placement.session : callerSessionIdentity(placement.session, seatSocket).sessionId ?? "";
+    if (placementParentSessionId) {
+      parentSession = placementParentSessionId;
+      const entry = paneOptions.find((option) => option.key === "@agent_parent_session");
+      if (entry) entry.value = parentSession;
+      dispatcherEnv.XTRM_PARENT_SESSION_ID = parentSession;
+    }
   }
   paneOptions.push(...relationshipPaneOptions({ holder: slug, dispatcherEnv }));
   const agentEnv = {
@@ -74246,12 +74325,37 @@ async function launchCodexWorktreeSession(opts) {
   } catch (error62) {
     cleanupAndFail(error62 instanceof Error ? error62.message : String(error62));
   }
-  const socket = seatSocket;
-  const createArgs = window ? [...socket, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", `${parentSession}:`, "-n", sessionName, "-c", worktreePath] : [...socket, "new-session", "-d", "-s", sessionName, "-c", worktreePath];
+  const createArgs = placementCreateArgs(placement, {
+    targetSession: placement.session ?? (parentSession || sessionName),
+    windowName: sessionName,
+    worktreePath,
+    newSessionName: sessionName
+  });
   const paneCommand = withPaneUnsets(codexBufferCommand(buffer), paneEnv);
+  const expectedPlacementSessionId = effectiveWindow || placementTargeted ? windowIdentity?.sessionId ?? null : null;
+  const placedPaneExists = (candidate) => {
+    if (!/^%\d+$/.test(candidate)) return false;
+    const identity = callerSessionIdentity(candidate, seatSocket);
+    if (!identity.sessionId) return false;
+    return !expectedPlacementSessionId || identity.sessionId === expectedPlacementSessionId;
+  };
+  const noteHookOnlyFailure = (status2, stderr, candidate) => {
+    if (status2 === 0 || !candidate) return "";
+    const reason = (stderr ?? "").trim() || `exit ${status2 ?? "unknown"}`;
+    process.stderr.write(`warning: tmux reported '${reason}' after creating ${candidate}; the pane is at the requested target, so the launch continues
+`);
+    return `tmux reported '${reason}' after creating ${candidate}`;
+  };
   const launched = (0, import_node_child_process17.spawnSync)("tmux", [...createArgs, ...envArgs, paneCommand], { stdio: "pipe", encoding: "utf8" });
-  if (launched.status !== 0) cleanupAndFail((launched.stderr ?? "").trim() || `tmux ${createArgs[0]} failed`);
-  if (window) windowPaneId = (launched.stdout ?? "").trim();
+  const placedPane = effectiveWindow || placementTargeted ? createdPaneId2(launched.stdout) : "";
+  if (launched.status !== 0 && !placedPaneExists(placedPane)) {
+    cleanupAndFail((launched.stderr ?? "").trim() || `tmux ${createArgs[0]} failed`);
+  }
+  const createHookWarning = noteHookOnlyFailure(launched.status, launched.stderr, placedPane);
+  if (effectiveWindow || placementTargeted) {
+    windowPaneId = placedPane;
+    createdPaneForCleanup = placedPane || null;
+  }
   const consumer = (0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "wait-for", `${buffer}-consumer-ready`], {
     stdio: "pipe",
     encoding: "utf8",
@@ -74266,12 +74370,15 @@ async function launchCodexWorktreeSession(opts) {
   });
   const signaled = loaded.status === 0 ? (0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "wait-for", "-S", `${buffer}-ready`], { stdio: "pipe", encoding: "utf8" }) : null;
   if (loaded.status !== 0 || signaled?.status !== 0) cleanupAndFail("Codex prompt transport failed");
-  const paneId = window ? windowPaneId : ((0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", sessionName, "-F", "#{pane_id}"], {
+  const paneId = effectiveWindow || placementTargeted ? windowPaneId : ((0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", sessionName, "-F", "#{pane_id}"], {
     stdio: "pipe",
     encoding: "utf8"
   }).stdout ?? "").trim().split(/\r?\n/, 1)[0] ?? "";
   if (!/^%[0-9]+$/.test(paneId)) cleanupAndFail("Could not resolve Codex pane id");
   applyPaneOptions(paneId, paneOptions, (command, argv) => (0, import_node_child_process17.spawnSync)(command, [...seatSocket, ...argv], { stdio: "pipe" }), { mainRoot });
+  if ((effectiveWindow || placementTargeted) && placement.layout) {
+    (0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
+  }
   const session = await waitForCodexSession(import_node_path32.default.join(codexHome, "sessions"), worktreePath, launchedAfterMs);
   const launchedAt = new Date(launchedAfterMs).toISOString();
   const launchRecord = compactLaunchMeta({
@@ -74297,10 +74404,41 @@ async function launchCodexWorktreeSession(opts) {
     launch: launchRecord
   })) cleanupAndFail("Could not persist Codex worktree session metadata");
   writeLaunchLedger(import_node_os19.default.homedir(), worktreePath, "codex", launchRecord);
-  if (window) {
+  if (effectiveWindow || placementTargeted) {
     removeSignalCleanup();
-    process.stdout.write(`${windowIdentity?.sessionName ?? parentSession}:${paneId}
+    const placedIdentity = callerSessionIdentity(paneId, seatSocket);
+    if (structured) {
+      const placedSessionName = placedIdentity.sessionName ?? windowIdentity?.sessionName ?? placement.session ?? "";
+      if (!placedSessionName) cleanupAndFail("Could not resolve placed tmux session identity");
+      const placementKind = placement.kind === "pane" ? "pane" : placement.kind === "workers" && placement.existingWindow ? "pane" : "window";
+      const version3 = (0, import_node_child_process17.spawnSync)(executable, ["--version"], {
+        cwd: worktreePath,
+        stdio: "pipe",
+        encoding: "utf8",
+        timeout: 5e3
+      });
+      const outcome = buildCodexDetachedOutcome({
+        runtimeVersion: version3.status === 0 ? sanitizeRuntimeVersion((version3.stdout ?? "").trim()) : null,
+        threadId: session?.threadId ?? null,
+        sessionSlug: slug,
+        sessionName: placedSessionName,
+        tmuxSessionId: placedIdentity.sessionId ?? null,
+        paneId,
+        worktreePath,
+        branchName,
+        safetyProfile: runtimePlan.safetyProfile,
+        profileName: trustProfile.name,
+        insideTmux: Boolean(process.env.TMUX),
+        placement: placementKind,
+        windowId: placementKind === "pane" ? null : resolvePaneWindowId2(paneId, seatSocket),
+        hookWarning: createHookWarning || null
+      });
+      process.stdout.write(`${JSON.stringify(outcome)}
 `);
+    } else {
+      process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ""}:${paneId}
+`);
+    }
     process.exit(0);
   }
   const sessionQuery = (0, import_node_child_process17.spawnSync)("tmux", [...seatSocket, "list-sessions", "-F", LIVE_SESSION_LISTING_FORMAT], {
@@ -74345,7 +74483,7 @@ async function launchCodexWorktreeSession(opts) {
 
 // src/commands/codex.ts
 function createCodexCommand() {
-  return new Command("codex").description("EXPERIMENTAL: launch Codex in an xt-owned worktree with persisted hook trust").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch Codex with a Specialists role").option("--issue <id>", "Bind an issue to the session; with --role, render it as the initial task").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use text as the initial user prompt").option("--model <name>", "Forward --model to Codex").option("--skill <name-or-path>", "Invoke an additional $skill-name at startup (repeatable)", (value, previous) => [...previous, value], []).option("--no-attach", "Create the tmux session detached").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object").option("--yolo", "Disable sandboxing and approval prompts (default)", true).option("--no-yolo", "Use workspace-write sandboxing with on-request approval").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
+  return new Command("codex").description("EXPERIMENTAL: launch Codex in an xt-owned worktree with persisted hook trust").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch Codex with a Specialists role").option("--issue <id>", "Bind an issue to the session; with --role, render it as the initial task").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use text as the initial user prompt").option("--model <name>", "Forward --model to Codex").option("--skill <name-or-path>", "Invoke an additional $skill-name at startup (repeatable)", (value, previous) => [...previous, value], []).option("--no-attach", "Create the tmux session detached").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object").option("--yolo", "Disable sandboxing and approval prompts (default)", true).option("--no-yolo", "Use workspace-write sandboxing with on-request approval").option("--new-session", "Open the worker in a fresh detached tmux session (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
 Safety:
   The default --yolo profile emits --dangerously-bypass-approvals-and-sandbox.
   --no-yolo emits --sandbox workspace-write --ask-for-approval on-request.
@@ -74366,7 +74504,12 @@ Status:
       json: Boolean(opts.json),
       yolo: opts.yolo !== false,
       base: opts.base,
+      newSession: Boolean(opts.newSession || opts.ns),
       window: opts.window,
+      pane: opts.pane,
+      workers: opts.workers,
+      session: opts.session,
+      layout: opts.layout,
       passthrough
     });
   });
