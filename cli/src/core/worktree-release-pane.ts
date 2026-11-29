@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
     acquireReleaseLock,
     AGENT_PANE_COMMANDS,
+    callerIsInsidePane,
     checkRelease,
     dropReleaseLock,
     dropXtStateStash,
@@ -485,6 +486,16 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         return refuse(`cannot resolve the main checkout for ${pane.worktree}`, pane.worktree);
     }
 
+    // CORE-2842 ruling: a release started inside the pane cannot stop the agent it lives in.
+    // It refuses before the respawn, because respawning first would orphan the agent and then
+    // decline to stop it — a stuck pane with a removed-but-kept tree.
+    if (callerIsInsidePane(pane.panePid, readPpidMap(opts.procRoot ?? '/proc'))) {
+        return refuse(
+            'this process runs inside the pane it would release — release this pane from outside it (prefix+X, the threads app, or another pane)',
+            pane.worktree,
+        );
+    }
+
     // A fresh exempt set per check: the pane's process tree and our own ancestry are
     // legitimate holders of this tree, and nothing is cached between the calls.
     const exemptPids = (): Set<number> => {
@@ -932,7 +943,11 @@ export function removePreparedTree(opts: RemovePreparedTreeOptions): RemovePrepa
             const handler = (): void => {
                 putBack();
                 dropReleaseLock(lock.lock);
-                process.removeListener(signal, handler);
+                // Re-raise with the default disposition: every listener this process has for
+                // the signal goes, so the host cannot swallow an interrupt and let a half-done
+                // removal continue as if it had succeeded (CORE-2842).
+                process.removeAllListeners(signal);
+                setTimeout(() => process.exit(128 + (signal === 'SIGINT' ? 2 : 15)), 100).unref();
                 process.kill(process.pid, signal);
             };
             handlers.set(signal, handler);
@@ -992,20 +1007,38 @@ export function removePreparedTree(opts: RemovePreparedTreeOptions): RemovePrepa
  * path. Read-only when no server is named, so a path release from a plain shell stays tmux
  * free (CORE-2842).
  */
-export function clearPanePointers(worktree: string): number {
-    const recorded = (process.env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
-    const socketArgs = tmuxClientSocket(process.env) ? [] : recorded ? ['-S', recorded] : undefined;
-    if (!socketArgs) return 0;
-    const listed = tmux(['list-panes', '-a', '-F', `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
+export interface PanePointerOptions {
+    /** Test seam: run one tmux command instead of spawning it. */
+    run?(args: string[], socketArgs: string[]): { ok: boolean; out: string; err: string };
+}
+
+/**
+ * The server a path release talks to when it clears a stale pane: `$TMUX` when this process is
+ * a tmux client, else the recorded socket. Null means no server is named, so nothing is touched.
+ */
+export function panePointerServer(env: NodeJS.ProcessEnv = process.env): { socketArgs: string[] } | null {
+    if (tmuxClientSocket(env)) return { socketArgs: [] };
+    const recorded = (env[XTRM_SESSION_SOCKET_VAR] ?? '').trim();
+    return recorded ? { socketArgs: ['-S', recorded] } : null;
+}
+
+export function clearPanePointers(worktree: string, opts: PanePointerOptions = {}): number {
+    const server = panePointerServer();
+    if (!server) return 0;
+    const socketArgs = server.socketArgs;
+    const run = opts.run ?? tmux;
+    const listed = run(['list-panes', '-a', '-F', `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
     if (!listed.ok) return 0;
     let cleared = 0;
     for (const line of listed.out.split('\n')) {
         if (line.trim() === '') continue;
         const { fields, ok } = splitTmuxFields(line);
         const [paneId, target] = fields;
+        // Only an exact match is cleared: a stale option that names a different tree is that
+        // tree's business, and rewriting it would hand one release another release's pane.
         if (!ok || !paneId || (target ?? '').trim() !== worktree) continue;
         for (const option of ['@agent_worktree', '@agent_branch', '@agent_bead']) {
-            tmux(['set-option', '-p', '-u', '-t', paneId, option], socketArgs);
+            run(['set-option', '-p', '-u', '-t', paneId, option], socketArgs);
         }
         cleared += 1;
         logEvent({

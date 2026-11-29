@@ -383,17 +383,27 @@ export function snapshotAgentTree(rootPid: number, procRoot = '/proc'): Map<numb
     const ppids = readPpidMap(procRoot);
     const tree = processTree(rootPid, ppids);
     const starts = readStartTimes(procRoot);
-    // A release started from inside the pane is itself a descendant of the pane, and so is
-    // whatever launched it (the shell, the tmux server's client tree). None of them may ever
-    // be signalled: the caller would kill itself or its operator's session (CORE-2842).
-    const own = selfAncestry(ppids);
+    // Only the releasing process itself is dropped, as a belt: CORE-2842's ruling is that a
+    // release started from inside the pane refuses before the respawn (`callerIsInsidePane`),
+    // so this process is never a legitimate member of the tree it stops. Its ancestors may be
+    // (the shell that launched it), and refusing to stop them is not the release's job.
     const snapshot = new Map<number, number>();
     for (const pid of tree) {
-        if (own.has(pid)) continue;
+        if (pid === process.pid) continue;
         const start = starts.get(pid);
         if (start !== undefined) snapshot.set(pid, start);
     }
     return snapshot;
+}
+
+/**
+ * True when this process runs inside the pane's own process tree, and so cannot be the thing
+ * that stops it (CORE-2842). The release then refuses before the respawn instead of respawning
+ * and declining to stop an agent it just orphaned.
+ */
+export function callerIsInsidePane(panePid: number, ppids: Map<number, number>, pid = process.pid): boolean {
+    if (!Number.isFinite(panePid) || panePid <= 1) return false;
+    return selfAncestry(ppids, pid).has(panePid);
 }
 
 export interface StopAgentTreeOptions {

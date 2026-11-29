@@ -80399,14 +80399,17 @@ function snapshotAgentTree(rootPid, procRoot = "/proc") {
   const ppids = readPpidMap(procRoot);
   const tree = processTree(rootPid, ppids);
   const starts = readStartTimes(procRoot);
-  const own2 = selfAncestry(ppids);
   const snapshot = /* @__PURE__ */ new Map();
   for (const pid of tree) {
-    if (own2.has(pid)) continue;
+    if (pid === process.pid) continue;
     const start = starts.get(pid);
     if (start !== void 0) snapshot.set(pid, start);
   }
   return snapshot;
+}
+function callerIsInsidePane(panePid, ppids, pid = process.pid) {
+  if (!Number.isFinite(panePid) || panePid <= 1) return false;
+  return selfAncestry(ppids, pid).has(panePid);
 }
 function stopAgentTree(snapshot, opts = {}) {
   const procRoot = opts.procRoot ?? "/proc";
@@ -81103,6 +81106,12 @@ async function releasePane(opts) {
   if (!repoRoot) {
     return refuse(`cannot resolve the main checkout for ${pane.worktree}`, pane.worktree);
   }
+  if (callerIsInsidePane(pane.panePid, readPpidMap(opts.procRoot ?? "/proc"))) {
+    return refuse(
+      "this process runs inside the pane it would release \u2014 release this pane from outside it (prefix+X, the threads app, or another pane)",
+      pane.worktree
+    );
+  }
   const exemptPids = () => {
     const pids = /* @__PURE__ */ new Set();
     try {
@@ -81477,7 +81486,8 @@ function removePreparedTree(opts) {
       const handler = () => {
         putBack();
         dropReleaseLock(lock.lock);
-        process.removeListener(signal, handler);
+        process.removeAllListeners(signal);
+        setTimeout(() => process.exit(128 + (signal === "SIGINT" ? 2 : 15)), 100).unref();
         process.kill(process.pid, signal);
       };
       handlers.set(signal, handler);
@@ -81521,11 +81531,17 @@ function removePreparedTree(opts) {
     dropReleaseLock(lock.lock);
   }
 }
-function clearPanePointers(worktree) {
-  const recorded = (process.env[XTRM_SESSION_SOCKET_VAR] ?? "").trim();
-  const socketArgs = tmuxClientSocket(process.env) ? [] : recorded ? ["-S", recorded] : void 0;
-  if (!socketArgs) return 0;
-  const listed = tmux(["list-panes", "-a", "-F", `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
+function panePointerServer(env3 = process.env) {
+  if (tmuxClientSocket(env3)) return { socketArgs: [] };
+  const recorded = (env3[XTRM_SESSION_SOCKET_VAR] ?? "").trim();
+  return recorded ? { socketArgs: ["-S", recorded] } : null;
+}
+function clearPanePointers(worktree, opts = {}) {
+  const server = panePointerServer();
+  if (!server) return 0;
+  const socketArgs = server.socketArgs;
+  const run5 = opts.run ?? tmux;
+  const listed = run5(["list-panes", "-a", "-F", `#{q:pane_id}${TMUX_FIELD_SEP}#{q:@agent_worktree}`], socketArgs);
   if (!listed.ok) return 0;
   let cleared = 0;
   for (const line of listed.out.split("\n")) {
@@ -81534,7 +81550,7 @@ function clearPanePointers(worktree) {
     const [paneId, target] = fields;
     if (!ok2 || !paneId || (target ?? "").trim() !== worktree) continue;
     for (const option of ["@agent_worktree", "@agent_branch", "@agent_bead"]) {
-      tmux(["set-option", "-p", "-u", "-t", paneId, option], socketArgs);
+      run5(["set-option", "-p", "-u", "-t", paneId, option], socketArgs);
     }
     cleared += 1;
     logEvent({

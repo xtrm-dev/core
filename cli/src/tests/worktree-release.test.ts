@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
     acquireReleaseLock,
+    callerIsInsidePane,
     checkRelease,
     classifyIgnored,
     dropReleaseLock,
@@ -15,6 +17,7 @@ import {
     keybindingPaths,
     keybindingProbes,
     launcherLinks,
+    readPpidMap,
     renderKeybindingSnippet,
     renderNudge,
     validateActorName,
@@ -29,7 +32,8 @@ import {
     restoreXtState,
     stopAgentTree,
 } from '../core/worktree-release.js';
-import { clearPanePointers, confirmWith, escapePromptText, releasePane, releaseWorktree, removePreparedTree, resolveReleaseServer, restoreLauncherLinks } from '../core/worktree-release-pane.js';
+import { clearPanePointers, confirmWith, escapePromptText, panePointerServer, releasePane, releaseWorktree, removePreparedTree, resolveReleaseServer, restoreLauncherLinks } from '../core/worktree-release-pane.js';
+import { createWorktreeCommand } from '../commands/worktree.js';
 import type { ClassifyContext, ReleaseCheckOptions } from '../core/worktree-release.js';
 
 const created: string[] = [];
@@ -896,6 +900,34 @@ describe('snapshot and stop of the agent tree (CORE-2841)', () => {
         expect(signals).toEqual(['SIGTERM:100', 'SIGKILL:100']);
         expect(stopped.survived).toEqual([100]);
     });
+    it('never signals pid 0 or pid 1, even when they are in the snapshot', () => {
+        const procRoot = fakeProcRoot([
+            { pid: 1, ppid: 0, start: 1 },
+            { pid: 0, ppid: 0, start: 1 },
+            { pid: 100, ppid: 1, start: 11 },
+        ]);
+        const signalled: string[] = [];
+        const result = stopAgentTree(new Map([[0, 1], [1, 1], [100, 11]]), {
+            procRoot,
+            termWaitMs: 0,
+            killWaitMs: 0,
+            sleep: () => undefined,
+            signal: (pid, signal) => {
+                signalled.push(`${signal}:${pid}`);
+            },
+        });
+
+        // The start times match, so only the pid<=1 guard can keep the first two out; the
+        // fake signal does not change a start time, so the survivor is then killed.
+        expect(signalled).toEqual(['SIGTERM:100', 'SIGKILL:100']);
+        expect(signalled.some(entry => entry.endsWith(':0') || entry.endsWith(':1'))).toBe(false);
+        // The fake process stays alive at the same start time, so it is killed, not reported
+        // as terminated: what matters here is that 0 and 1 are never in either set.
+        expect(result.killed).toEqual([]);
+        expect(result.killed.concat(result.terminated, result.survived)).not.toContain(0);
+        expect(result.killed.concat(result.terminated, result.survived)).not.toContain(1);
+    });
+
 });
 
 describe('release by path — the retry path for a kept tree (CORE-2841)', () => {
@@ -960,7 +992,7 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
         return root;
     }
 
-    it('never records the caller or its ancestors, even when they are descendants of the pane', () => {
+    it('drops only the releasing process from the snapshot, and refuses an in-pane release instead', () => {
         const procRoot = fakeProcRoot([
             { pid: 100, ppid: 1, start: 11 },
             { pid: 101, ppid: 100, start: 12 },
@@ -969,11 +1001,24 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
             // A sibling branch of the agent's tree: still the agent's, so it must stay.
             { pid: 110, ppid: 101, start: 14 },
         ]);
+        const ppids = readPpidMap(procRoot);
 
+        // CORE-2842 ruling: the ancestors are the caller's operator, not the agent's tree,
+        // and a release that runs inside the pane refuses before the respawn instead of
+        // leaving them out of the stop. Only the caller itself is a belt-and-braces drop.
         const snapshot = snapshotAgentTree(100, procRoot);
-        // 100 is the ancestor of the caller, 101 its parent, and process.pid is the caller.
-        expect([...snapshot.keys()].sort((a, b) => a - b)).toEqual([110]);
+        expect([...snapshot.keys()].sort((a, b) => a - b)).toEqual([100, 101, 110]);
         expect(snapshot.has(process.pid)).toBe(false);
+
+        // 101 is the caller's parent and a member of the pane's tree: that release refuses.
+        expect(callerIsInsidePane(101, ppids)).toBe(true);
+        expect(callerIsInsidePane(100, ppids)).toBe(true);
+        expect(callerIsInsidePane(process.pid, ppids)).toBe(true);
+        // A sibling branch, an unrelated tree and an unknown pane are not the caller's tree.
+        expect(callerIsInsidePane(110, ppids)).toBe(false);
+        expect(callerIsInsidePane(999, ppids)).toBe(false);
+        expect(callerIsInsidePane(0, ppids)).toBe(false);
+        expect(callerIsInsidePane(1, ppids)).toBe(false);
     });
 
     it('does not record itself when it is asked to snapshot its own tree', () => {
@@ -1055,6 +1100,131 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
             dropReleaseLock(held.lock);
         }
     });
+
+    it('exits non-zero for stopped-not-removed through the command', async () => {
+        // The helper's code is not the contract: the threads app reads the process status.
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const held = acquireReleaseLock(repoRoot, worktree);
+        if (!held.ok) throw new Error(`could not hold the lock: ${held.detail}`);
+        const savedExit = process.exitCode;
+        const savedLog = console.log;
+        console.log = () => undefined;
+        try {
+            process.exitCode = 0;
+            const command = createWorktreeCommand();
+            command.exitOverride();
+            await command.parseAsync(['release', '--worktree', worktree, '--confirmed-by', 'app:threads'], { from: 'user' });
+            expect(process.exitCode).toBe(1);
+        } finally {
+            console.log = savedLog;
+            process.exitCode = savedExit;
+            dropReleaseLock(held.lock);
+        }
+    });
+
+    it('names its server the same way on every path, and clears only an exact match', () => {
+        const saved = { TMUX: process.env.TMUX, socket: process.env.XTRM_SESSION_SOCKET };
+        try {
+            // $TMUX wins: this process is a client of that server, so no -S is passed.
+            process.env.TMUX = '/tmp/tmux-1000/default,1234,0';
+            delete process.env.XTRM_SESSION_SOCKET;
+            expect(panePointerServer()).toEqual({ socketArgs: [] });
+
+            // No client, but a recorded socket: the release acts on that server.
+            delete process.env.TMUX;
+            process.env.XTRM_SESSION_SOCKET = '/run/user/1000/tmux-1000/default';
+            expect(panePointerServer()).toEqual({ socketArgs: ['-S', '/run/user/1000/tmux-1000/default'] });
+
+            // Neither: no server is named, so nothing is touched.
+            delete process.env.XTRM_SESSION_SOCKET;
+            expect(panePointerServer()).toBeNull();
+            expect(clearPanePointers('/tmp/not-a-worktree')).toBe(0);
+        } finally {
+            if (saved.TMUX === undefined) delete process.env.TMUX;
+            else process.env.TMUX = saved.TMUX;
+            if (saved.socket === undefined) delete process.env.XTRM_SESSION_SOCKET;
+            else process.env.XTRM_SESSION_SOCKET = saved.socket;
+        }
+
+        // The equality filter: a pane pointing at another tree keeps its options.
+        process.env.TMUX = '/tmp/tmux-1000/default,1234,0';
+        const calls: string[][] = [];
+        try {
+            const cleared = clearPanePointers('/repo/.xtrm/worktrees/xt-a', {
+                run: (args) => {
+                    calls.push(args);
+                    if (args[0] === 'list-panes') return { ok: true, out: '%1|/repo/.xtrm/worktrees/xt-a\n%2|/repo/.xtrm/worktrees/xt-b\n%3|', err: '' };
+                    return { ok: true, out: '', err: '' };
+                },
+            });
+            expect(cleared).toBe(1);
+            expect(calls.slice(1).map(args => `${args[4]} ${args[5]}`)).toEqual([
+                '%1 @agent_worktree',
+                '%1 @agent_branch',
+                '%1 @agent_bead',
+            ]);
+        } finally {
+            if (saved.TMUX === undefined) delete process.env.TMUX;
+            else process.env.TMUX = saved.TMUX;
+        }
+    });
+
+    it('puts the tree back when a release is interrupted by SIGINT or SIGTERM', async () => {
+        // The signal must reach a process that runs the helper, not the test runner. The
+        // child blocks inside the removal seam, so the parent's signal arrives while the
+        // release is mid-flight; the helper must restore the tree and drop the lock, and the
+        // re-raised signal must end the child.
+        for (const signal of ['SIGINT', 'SIGTERM']) {
+            const { repoRoot, worktree } = makeRepoWithWorktree();
+            write(path.join(worktree, '.xtrm', 'session-meta.json'), '{"session":"interrupted"}\n');
+
+            const requireHere = createRequire(import.meta.url);
+            const vitest = path.join(path.dirname(requireHere.resolve('vitest/package.json')), 'vitest.mjs');
+            expect(fs.existsSync(vitest)).toBe(true);
+            const marker = path.join(repoRoot, 'signal-marker.txt');
+
+            const child = spawn(process.execPath, [vitest, 'run', '--pool=forks', '--no-coverage', 'src/tests/release-signal.test.ts'], {
+                cwd: process.cwd(),
+                stdio: 'pipe',
+                env: {
+                    ...process.env,
+                    XT_RELEASE_SIGNAL_CHILD: '1',
+                    XT_SIGNAL_REPO: repoRoot,
+                    XT_SIGNAL_TREE: worktree,
+                    XT_SIGNAL: signal,
+                    XT_SIGNAL_MARKER: marker,
+                    XT_SIGNAL_RESULT: path.join(repoRoot, 'signal-result.txt'),
+                },
+            });
+            children.push(child);
+
+            // Wait for the child to reach the removal seam, then signal it.
+            let childPid = 0;
+            for (let i = 0; i < 300 && childPid === 0; i += 1) {
+                spawnSync('sleep', ['0.1']);
+                if (fs.existsSync(marker)) childPid = Number(fs.readFileSync(marker, 'utf8').trim());
+            }
+            expect(childPid).toBeGreaterThan(1);
+            process.kill(childPid, signal as NodeJS.Signals);
+
+            const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+                child.on('exit', (code, endedBy) => resolve({ code, signal: endedBy }));
+            });
+
+            // The seam actually ran, so the assertions below are not vacuous.
+            expect(fs.readFileSync(marker, 'utf8').trim()).toBe(String(childPid));
+            // The tree is back, with its xt state, and the lock did not survive.
+            expect(fs.existsSync(path.join(worktree, '.xtrm', 'session-meta.json'))).toBe(true);
+            expect(fs.readFileSync(path.join(worktree, '.xtrm', 'session-meta.json'), 'utf8')).toContain('interrupted');
+            expect(fs.existsSync(path.join(repoRoot, '.xtrm', 'state', 'release-locks', 'xt-test.lock'))).toBe(false);
+            // The interrupt never let the release claim success: either the re-raise ended
+            // the child, or, when the host swallowed the signal, the helper's own failure
+            // path reported `removed=false`.
+            const survivedBySignal = exit.signal === signal || exit.code !== 0;
+            const result = path.join(repoRoot, 'signal-result.txt');
+            expect(survivedBySignal || (fs.existsSync(result) && fs.readFileSync(result, 'utf8') === 'removed=false')).toBe(true);
+        }
+    }, 240_000);
 
     it('leaves tmux alone when no server is named', () => {
         const tmux = process.env.TMUX;
