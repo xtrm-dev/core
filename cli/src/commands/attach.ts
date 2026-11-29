@@ -27,6 +27,7 @@ import { readPreLossPaneIdentity } from '../core/pre-loss-pin.js';
 import { readLaunchLedger, taskWithRole, writeLaunchLedger } from '../core/session-launch.js';
 import { buildSessionIdentityEnv, resolveCurrentTmuxSessionIdentity } from '../core/session-identity.js';
 import { addPlacementOptions } from '../utils/launch-placement-options.js';
+import { buildRefusedLaunchOutcome, refusalSummaryText, type LaunchRuntime } from '../core/launch-outcome.js';
 import type { WorktreeInfo } from './worktree.js';
 
 /** Last-activity timestamp, for recency ordering. */
@@ -427,6 +428,8 @@ export interface FreshAttachOptions {
     windowName?: string;
     session?: string;
     layout?: string;
+    /** Explicit `--no-follow`: never switch the client to the placed pane (default: launch.json decides). */
+    follow?: boolean;
     parent?: string;
     /** Structured xtrm.command-outcome.v1 output: attach answers itself, and forwards it to the launcher. */
     json?: boolean;
@@ -447,6 +450,7 @@ export function freshOnlyOptions(opts: FreshAttachOptions & { yolo?: boolean }):
     if (opts.windowName !== undefined) given.push('--window-name');
     if (opts.session !== undefined) given.push('--session');
     if (opts.layout !== undefined) given.push('--layout');
+    if (opts.follow === false) given.push('--no-follow');
     if (opts.parent !== undefined) given.push('--parent');
     if (opts.json) given.push('--json');
     if (opts.attach === false) given.push('--no-attach');
@@ -540,6 +544,7 @@ export function buildFreshLaunchOptions(
         windowName: opts.windowName,
         session: opts.session,
         layout: opts.layout,
+        follow: opts.follow === false ? false : undefined,
         parent: opts.parent,
         json: Boolean(opts.json),
         passthrough: opts.passthrough,
@@ -552,6 +557,28 @@ export function buildFreshLaunchOptions(
             dispatcher,
         },
     };
+}
+
+/**
+ * The placement surface attach forwards to the Codex launcher: this intersection keeps the
+ * forwarding typed until the launcher's own option type names named-window and follow placement.
+ */
+type CodexAttachLaunchOptions = Parameters<typeof launchCodexWorktreeSession>[0] & {
+    windowName?: string;
+    follow?: boolean;
+};
+
+/** One xtrm.command-outcome.v1 refusal on stdout; the runtime is omitted when it is not known yet. */
+function emitAttachRefusal(
+    structured: boolean | undefined,
+    reasonCode: string,
+    summary: string,
+    runtime?: LaunchRuntime,
+): void {
+    if (!structured) return;
+    const outcome = buildRefusedLaunchOutcome({ runtime: runtime ?? 'pi', reasonCode, summary: refusalSummaryText(summary) });
+    if (runtime === undefined) delete outcome.runtime;
+    process.stdout.write(`${JSON.stringify(outcome)}\n`);
 }
 
 export function createAttachCommand(): Command {
@@ -568,7 +595,7 @@ export function createAttachCommand(): Command {
 
         .option('--new-session', 'With --fresh: force a new session')
         .option('--no-attach', 'With --fresh: create the session detached and print session:pane')
-        .option('--json', 'With --fresh: emit one xtrm.command-outcome.v1 object on stdout (attach answers --no-attach itself and forwards the flag to the launcher); human text stays on stderr')
+        .option('--json', 'Emit one xtrm.command-outcome.v1 object on stdout (refusals included; with --fresh attach answers --no-attach itself and forwards the flag to the launcher); human text stays on stderr')
         .option('--parent <target>', 'With --fresh: @agent_parent_session of the pane (session name or id)')
         .addHelpText('after', `
 Without --fresh, xt attach resumes the worktree's previous conversation; with --fresh it
@@ -584,10 +611,13 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
             if (!opts.fresh && (freshOnly.length > 0 || extra.length > 0)) {
                 const what = freshOnly.length > 0 ? `${freshOnly.join(', ')} need --fresh` : `unexpected argument${extra.length > 1 ? 's' : ''}: ${extra.join(' ')}`;
                 console.error(kleur.red(`\n  ✗ ${what}\n`));
+                emitAttachRefusal(opts.json, 'fresh_flags_require_fresh', what);
                 process.exit(1);
             }
             if (opts.fresh && !name) {
-                console.error(kleur.red('\n  ✗ --fresh needs the worktree name (no interactive picker for a restart)\n'));
+                const message = '--fresh needs the worktree name (no interactive picker for a restart)';
+                console.error(kleur.red(`\n  ✗ ${message}\n`));
+                emitAttachRefusal(opts.json, 'fresh_name_required', message);
                 process.exit(1);
             }
             const repoRoot = getRepoRoot(process.cwd());
@@ -603,8 +633,13 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
             if (name) {
                 const found = matchWorktree(worktrees, name);
                 if (!found) {
-                    console.error(kleur.red(`\n  ✗ No xt worktree found matching "${name}"\n`));
-                    console.log(kleur.dim('  Run: xt worktree list\n'));
+                    const message = `No xt worktree found matching "${name}"`;
+                    console.error(kleur.red(`\n  ✗ ${message}\n`));
+                    if (opts.json) {
+                        emitAttachRefusal(true, 'worktree_not_found', message);
+                    } else {
+                        console.log(kleur.dim('  Run: xt worktree list\n'));
+                    }
                     process.exit(1);
                 }
                 target = found;
@@ -656,7 +691,9 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                 try {
                     launch = buildFreshLaunchOptions(target, { ...opts, passthrough: extra });
                 } catch (error) {
-                    console.error(kleur.red(`\n  ✗ ${error instanceof Error ? error.message : String(error)}\n`));
+                    const message = error instanceof Error ? error.message : String(error);
+                    console.error(kleur.red(`\n  ✗ ${message}\n`));
+                    emitAttachRefusal(opts.json, 'fresh_launch_options_invalid', message, runtime);
                     process.exit(1);
                 }
                 launch.runtime = runtime === 'pi' ? 'pi' : 'claude';
@@ -666,12 +703,15 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                         process.exit(1);
                     }
                     // --new-session is implied: the Codex launcher always creates its own session.
-                    await launchCodexWorktreeSession({
+                    const codexLaunch: CodexAttachLaunchOptions = {
                         role: launch.role, issue: launch.issue, prompt: launch.prompt, model: launch.model,
+                        pane: launch.pane, workers: launch.workers, windowName: launch.windowName,
+                        session: launch.session, layout: launch.layout, follow: launch.follow,
                         attach: launch.attach, window: launch.window, yolo: opts.yolo !== false,
                         json: launch.json, passthrough: extra, existingWorktree: launch.existingWorktree,
                         identityEnv: launch.identityEnv,
-                    });
+                    };
+                    await launchCodexWorktreeSession(codexLaunch);
                 } else {
                     await launchWorktreeSession(launch);
                 }
