@@ -360,6 +360,8 @@ describe('Codex worktree launcher', () => {
             listWindows?: string;
             listSessions?: string;
             placedPane?: string;
+            createStatus?: number;
+            exitCode?: number;
         } = {},
     ) {
         const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'xtrm-codex-place-'));
@@ -388,8 +390,12 @@ describe('Codex worktree launcher', () => {
             if (command === 'git' && args[0] === 'config' && args[1] === '--get') return { status: 0, stdout: 'op@example.com\n', stderr: '' };
             if (command === 'git' && args[0] === 'worktree') { fs.ensureDirSync(worktreePath); return { status: 0, stdout: '', stderr: '' }; }
             if (command === 'tmux' && args[0] === 'has-session') return { status: 1, stdout: '', stderr: '' };
-            if (command === 'tmux' && args[0] === 'new-window') return { status: 0, stdout: `${placedPane}\n`, stderr: '' };
-            if (command === 'tmux' && args[0] === 'split-window') return { status: 0, stdout: `${placedPane}\n`, stderr: '' };
+            if (command === 'tmux' && args[0] === 'new-window') return options.createStatus
+                ? { status: options.createStatus, stdout: '', stderr: 'create failed\n' }
+                : { status: 0, stdout: `${placedPane}\n`, stderr: '' };
+            if (command === 'tmux' && args[0] === 'split-window') return options.createStatus
+                ? { status: options.createStatus, stdout: '', stderr: 'create failed\n' }
+                : { status: 0, stdout: `${placedPane}\n`, stderr: '' };
             if (command === 'tmux' && args[0] === 'new-session') return { status: 0, stdout: '', stderr: '' };
             if (command === 'tmux' && args[0] === 'list-windows') return { status: 0, stdout: `${options.listWindows ?? ''}\n`, stderr: '' };
             if (command === 'tmux' && args[0] === 'list-sessions') return { status: 0, stdout: `${options.listSessions ?? 'coord-sess|$42'}\n`, stderr: '' };
@@ -422,7 +428,7 @@ describe('Codex worktree launcher', () => {
                     name: 'place', attach: false, yolo: true, window: true,
                     dispatcherDeps: { readEnviron: () => null },
                     ...options.launch,
-                })).rejects.toThrow('exit:0');
+                })).rejects.toThrow(`exit:${options.exitCode ?? 0}`);
             },
         };
     }
@@ -533,6 +539,16 @@ describe('Codex worktree launcher', () => {
         expect(outcome.side_effects).toEqual(expect.arrayContaining([
             { kind: 'tmux.pane.created', status: 'ok', id: '%31' },
         ]));
+    });
+
+    it('--pane create failure does not kill the hosting session (CORE-2829)', async () => {
+        const h = codexWindowHarness(
+            { pane: '$42', name: 'operator' },
+            { launch: { window: false, pane: 'operator:0' }, createStatus: 1, exitCode: 1 },
+        );
+        await h.launch();
+
+        expect(h.calls.some((call) => call[0] === 'tmux' && call.includes('kill-session'))).toBe(false);
     });
 
     it('--window --session opens the window in the named session (CORE-2829)', async () => {

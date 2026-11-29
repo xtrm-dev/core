@@ -234,10 +234,10 @@ export function cleanupCreatedLaunch(
     // Cleanup runs on the server the seat was created on (CORE-2802 review): an unbound
     // kill-session would end a same-named session on the default server instead.
     if (buffer) spawnSync('tmux', [...socketArgs, 'delete-buffer', '-b', buffer], { stdio: 'ignore' });
-    if (paneId) {
-        spawnSync('tmux', [...socketArgs, 'kill-pane', '-t', paneId], { stdio: 'ignore' });
-    } else {
+    if (paneId === null) {
         spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
+    } else if (paneId) {
+        spawnSync('tmux', [...socketArgs, 'kill-pane', '-t', paneId], { stdio: 'ignore' });
     }
     // Resolved before the directory goes (CORE-2792 review, item 4): the ledger is
     // keyed by the canonical path, which realpath cannot answer for a removed dir.
@@ -274,11 +274,13 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     // rolls back by killing the session it created.
     let createdPaneForCleanup: string | null = null;
     const killCreatedTarget = (sessionName: string, socketArgs: string[]): void => {
-        if (createdPaneForCleanup) {
-            spawnSync('tmux', [...socketArgs, 'kill-pane', '-t', createdPaneForCleanup], { stdio: 'ignore' });
+        if (createdPaneForCleanup === null) {
+            spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
             return;
         }
-        spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
+        if (createdPaneForCleanup) {
+            spawnSync('tmux', [...socketArgs, 'kill-pane', '-t', createdPaneForCleanup], { stdio: 'ignore' });
+        }
     };
     // A fresh session never created its worktree, branch or trust profile, so a failed start removes none of them.
     const cleanupLaunch = existing
@@ -350,6 +352,9 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     const placementTargeted = placement.kind === 'pane' || placement.kind === 'workers';
     const effectiveWindow = window || placementWindow;
     const createsSession = placement.kind === 'session';
+    // A targeted launch starts with no pane to remove and must never roll back by killing a
+    // session it did not create; the empty string is the "pane not placed yet" state.
+    createdPaneForCleanup = createsSession ? null : '';
     const seatSocket = placement.socketArgs;
     const callerSession = placement.session;
 
@@ -670,7 +675,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     const createHookWarning = noteHookOnlyFailure(launched.status, launched.stderr, placedPane);
     if (effectiveWindow || placementTargeted) {
         windowPaneId = placedPane;
-        createdPaneForCleanup = placedPane || null;
+        createdPaneForCleanup = placedPane;
     }
 
     const consumer = spawnSync('tmux', [...seatSocket, 'wait-for', `${buffer}-consumer-ready`], {
