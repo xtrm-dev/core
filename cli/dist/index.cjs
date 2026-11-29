@@ -71187,7 +71187,11 @@ async function launchWorktreeSession(opts) {
           stdio: "pipe"
         });
         if (branchAtBase.error || branchAtBase.status !== 0) {
-          refuseStructuredLaunch("branch_create_failed", `Could not start branch ${branchName} at ${base.ref}`);
+          const raced = /already exists/.test(String(branchAtBase.stderr ?? ""));
+          refuseStructuredLaunch(
+            raced ? "branch_exists" : "branch_create_failed",
+            raced ? String(branchAtBase.stderr ?? "").trim().replace(/^fatal: /, "") : `Could not start branch ${branchName} at ${base.ref}`
+          );
           console.error(kleur_default.red(`
   \u2717 Could not start branch ${branchName} at ${base.ref}
 `));
@@ -74687,7 +74691,7 @@ async function launchCodexWorktreeSession(opts) {
   if (opts.role && opts.issue && opts.prompt) fail2("issue_prompt_conflict", "--issue and --prompt are mutually exclusive with --role");
   validateLayout(opts.layout);
   const window = Boolean(opts.window);
-  if (window && opts.newSession) fail2("--window cannot combine with --new-session");
+  if (window && opts.newSession) fail2("window_new_session_conflict", "--window cannot combine with --new-session");
   const resolvedPlacement = resolvePlacement({
     role: opts.role,
     pane: opts.pane,
@@ -74714,7 +74718,8 @@ async function launchCodexWorktreeSession(opts) {
     process.exit(1);
   }
   const placementRefusal = placementTargetRefusal(resolvedPlacement);
-  if (placementRefusal) fail2(placementRefusal);
+  const refusalCode = resolvedPlacement.kind === "pane" ? "placement_target_unavailable" : "placement_requires_session";
+  if (placementRefusal) fail2(refusalCode, placementRefusal);
   const placement = resolvedPlacement.kind === "current" ? { ...resolvedPlacement, kind: "session" } : resolvedPlacement;
   const placementWindow = placement.kind === "window" || placement.kind === "workers";
   const placementTargeted = placement.kind === "pane" || placement.kind === "workers";

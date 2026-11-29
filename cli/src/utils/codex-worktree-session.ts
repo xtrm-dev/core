@@ -325,7 +325,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     if (opts.role && opts.issue && opts.prompt) fail('issue_prompt_conflict', '--issue and --prompt are mutually exclusive with --role');
     validateLayout(opts.layout);
     const window = Boolean(opts.window);
-    if (window && opts.newSession) fail('--window cannot combine with --new-session');
+    if (window && opts.newSession) fail('window_new_session_conflict', '--window cannot combine with --new-session');
     // CORE-2802: one placement rule (docs/tmux-placement.md). The target session comes from the
     // flag, the caller's own identity, then the configured default — the same order, and the
     // same function, as pi and claude. The socket that decision was made on is part of the
@@ -355,7 +355,10 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         process.exit(1);
     }
     const placementRefusal = placementTargetRefusal(resolvedPlacement);
-    if (placementRefusal) fail(placementRefusal);
+    const refusalCode = resolvedPlacement.kind === 'pane'
+        ? 'placement_target_unavailable'
+        : 'placement_requires_session';
+    if (placementRefusal) fail(refusalCode, placementRefusal);
     // Codex keeps its historical default: inside tmux a bare launch still opens its own
     // session. A current-pane placement therefore maps to a new session; the explicit
     // placement flags are unaffected.

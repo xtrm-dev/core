@@ -37,6 +37,8 @@ interface Script {
     sessionExists?: boolean;
     /** The runtime spawn itself throws, after the seat pane is live (CORE-2827 review). */
     runtimeSpawnThrows?: boolean;
+    /** A branch of this name appears between the existence check and its creation. */
+    branchRace?: boolean;
 }
 
 describe('launch rollback after a failed placement (CORE-2827)', () => {
@@ -94,9 +96,15 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
                 // `worktree add [-b <ref>] <path> <start>`: the path is the token after the
                 // optional branch flag.
                 if (args[0] === 'worktree' && args[1] === 'add') {
+                    if (script.branchRace) {
+                        return { status: 128, stdout: '', stderr: "fatal: a branch named 'xt/roll' already exists\n" };
+                    }
                     addedWorktreePath = args[2] === '-b' ? args[4] ?? '' : args[2] ?? '';
                     fs.ensureDirSync(addedWorktreePath);
                     return { status: 0, stdout: '', stderr: '' };
+                }
+                if (script.branchRace && args[0] === 'branch' && args[1] === 'xt/roll') {
+                    return { status: 128, stdout: '', stderr: "fatal: a branch named 'xt/roll' already exists\n" };
                 }
             }
             // Anything the launcher runs that is not tmux, git, a shell, xt or bd is the
@@ -183,6 +191,31 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(tmuxCalls.filter((call) => ['new-window', 'split-window', 'new-session'].includes(call.argv[0] ?? ''))).toEqual([]);
         // The probe is the only tmux call: the target was refused before any mutation.
         expect(tmuxCalls.map((call) => call.argv[0])).toEqual(['list-panes']);
+    });
+
+    it('a branch that appears mid-launch under --json is reported as branch_exists', async () => {
+        // CORE-2828: the launcher checks for the branch, then creates it. A branch that lands
+        // in that window used to surface as a generic worktree failure, so a host caller
+        // could not tell a branch collision from a broken git.
+        installMock({ branchRace: true });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            newSession: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(stdoutChunks).toHaveLength(1);
+        const outcome = JSON.parse(stdoutChunks[0] ?? '');
+        expect(outcome.schema_version).toBe('xtrm.command-outcome.v1');
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.reason_code).toBe('branch_exists');
+        expect(outcome.summary).toContain("a branch named 'xt/roll' already exists");
+        expect(stderrChunks.join('')).toContain('Could not start branch xt/roll');
     });
 
     it('a pre-existing worktree path under --json emits one outcome with its reason code', async () => {

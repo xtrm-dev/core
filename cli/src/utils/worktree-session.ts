@@ -4014,7 +4014,15 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
                     cwd: mainRepoRoot, stdio: 'pipe',
                 });
                 if (branchAtBase.error || branchAtBase.status !== 0) {
-                    refuseStructuredLaunch('branch_create_failed', `Could not start branch ${branchName} at ${base.ref}`);
+                    // A branch that exists in the create window is a collision the caller can act
+                    // on, not a broken repository: name it (CORE-2828).
+                    const raced = /already exists/.test(String(branchAtBase.stderr ?? ''));
+                    refuseStructuredLaunch(
+                        raced ? 'branch_exists' : 'branch_create_failed',
+                        raced
+                            ? String(branchAtBase.stderr ?? '').trim().replace(/^fatal: /, '')
+                            : `Could not start branch ${branchName} at ${base.ref}`,
+                    );
                     console.error(kleur.red(`\n  ✗ Could not start branch ${branchName} at ${base.ref}\n`));
                     process.exit(1);
                 }
