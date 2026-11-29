@@ -371,8 +371,10 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     const placement = resolvedPlacement.kind === 'current'
         ? { ...resolvedPlacement, kind: 'session' as const }
         : resolvedPlacement;
-    const placementWindow = placement.kind === 'window' || placement.kind === 'workers';
-    const placementTargeted = placement.kind === 'pane' || placement.kind === 'workers';
+    // CORE-2843: a named-window placement is the workers semantics on a caller-chosen
+    // window, so codex treats it as window + targeted exactly like 'workers'.
+    const placementWindow = placement.kind === 'window' || placement.kind === 'workers' || placement.kind === 'named-window';
+    const placementTargeted = placement.kind === 'pane' || placement.kind === 'workers' || placement.kind === 'named-window';
     const effectiveWindow = window || placementWindow;
     const createsSession = placement.kind === 'session';
     // A targeted launch starts with no pane to remove and must never roll back by killing a
@@ -781,7 +783,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             if (!placedSessionName) cleanupAndFail('Could not resolve placed tmux session identity');
             const placementKind = placement.kind === 'pane'
                 ? 'pane'
-                : placement.kind === 'workers' && placement.existingWindow
+                : (placement.kind === 'workers' || placement.kind === 'named-window') && placement.existingWindow
                     ? 'pane'
                     : 'window';
             const version = spawnSync(executable, ['--version'], {

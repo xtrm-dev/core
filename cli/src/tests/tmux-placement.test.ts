@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     defaultTmuxSocketPath,
     PANE_TARGET_REQUIRES_SESSION,
+    placementCreateArgs,
     placementTargetRefusal,
     parseLaunchPlacementConfig,
+    WINDOW_NAME_REQUIRES_SESSION_CODE,
     WORKERS_REQUIRES_SESSION,
     resolvePlacement,
     resolveSocketBinding,
@@ -84,6 +86,140 @@ describe('tmux placement', () => {
             tmux: (args) => args[0] === 'list-windows' ? { status: 0, stdout: '@1|main|1' } : { status: 0, stdout: '' },
         });
         expect(result).toMatchObject({ kind: 'workers', target: 'project:', windowName: 'workers', existingWindow: false });
+    });
+
+    it('parses window:<name> rules and a follow opt-out', () => {
+        expect(parseLaunchPlacementConfig({
+            version: 1,
+            follow: false,
+            placement: { lead: 'window:coordinators' },
+        })).toMatchObject({
+            version: 1,
+            follow: false,
+            placement: { lead: 'window:coordinators' },
+        });
+        expect(() => parseLaunchPlacementConfig({ version: 1, placement: { lead: 'window:' } }))
+            .toThrow(/window name is empty/);
+        expect(() => parseLaunchPlacementConfig({ version: 1, follow: 'no', placement: {} }))
+            .toThrow(/follow must be a boolean/);
+    });
+
+    it('joins a named window with capacity and splits a pane into it', () => {
+        const result = resolvePlacement({ role: 'lead', session: 'operator', insideTmux: true }, {
+            env: NO_TMUX,
+            exists: () => true,
+            readFile: () => JSON.stringify({ version: 1, workersMaxPanes: 4, placement: { lead: 'window:coordinators' } }),
+            tmux: (args) => args[0] === 'list-windows'
+                ? { status: 0, stdout: '@1|coordinators|2\n@2|workers|1' }
+                : { status: 0, stdout: '' },
+        });
+        expect(result).toMatchObject({
+            kind: 'named-window',
+            session: 'operator',
+            target: '@1',
+            windowName: 'coordinators',
+            existingWindow: true,
+            layout: 'tiled',
+        });
+        expect(placementCreateArgs(result, {
+            targetSession: 'operator',
+            windowName: 'fallback',
+            worktreePath: '/repo/.xtrm/worktrees/lead',
+            newSessionName: 'lead',
+        })).toEqual([
+            'split-window', '-d', '-P', '-F', '#{pane_id}', '-t', '@1',
+            '-c', '/repo/.xtrm/worktrees/lead',
+        ]);
+    });
+
+    it('creates a missing named window through a new-window verb', () => {
+        const result = resolvePlacement({ role: 'lead', session: 'operator', insideTmux: true }, {
+            env: NO_TMUX,
+            exists: () => true,
+            readFile: () => JSON.stringify({ version: 1, placement: { lead: 'window:coordinators' } }),
+            tmux: (args) => args[0] === 'list-windows'
+                ? { status: 0, stdout: '@1|workers|1' }
+                : { status: 0, stdout: '' },
+        });
+        expect(result).toMatchObject({
+            kind: 'named-window',
+            session: 'operator',
+            target: 'operator:',
+            windowName: 'coordinators',
+            existingWindow: false,
+        });
+        expect(placementCreateArgs(result, {
+            targetSession: 'operator',
+            windowName: 'fallback',
+            worktreePath: '/repo/.xtrm/worktrees/lead',
+            newSessionName: 'lead',
+        })).toEqual([
+            'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'operator:',
+            '-n', 'coordinators', '-c', '/repo/.xtrm/worktrees/lead',
+        ]);
+    });
+
+    it('overflows a full named window to <name>-2 and honors workersMaxPanes', () => {
+        const result = resolvePlacement({ windowName: 'coordinators', session: 'operator', insideTmux: true }, {
+            env: NO_TMUX,
+            exists: () => false,
+            tmux: (args) => args[0] === 'list-windows'
+                ? { status: 0, stdout: '@1|coordinators|4\n@2|coordinators-2|1' }
+                : { status: 0, stdout: '' },
+        });
+        expect(result).toMatchObject({
+            kind: 'named-window',
+            target: '@2',
+            windowName: 'coordinators-2',
+            existingWindow: true,
+        });
+    });
+
+    it('keeps --window --window-name as a new window rather than a named-window join', () => {
+        const result = resolvePlacement({ window: true, windowName: 'coordinators', session: 'operator', insideTmux: true }, {
+            env: NO_TMUX,
+            exists: () => false,
+        });
+        expect(result).toMatchObject({ kind: 'window', windowName: 'coordinators' });
+    });
+
+    it('refuses --window-name with no session, but keeps the configured fallback', () => {
+        const refused = resolvePlacement({ windowName: 'coordinators', insideTmux: false }, {
+            env: NO_TMUX,
+            exists: () => false,
+        });
+        expect(refused.kind).toBe('refused');
+        expect(refused.refusal?.reasonCode).toBe(WINDOW_NAME_REQUIRES_SESSION_CODE);
+
+        const written: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
+            written.push(String(chunk));
+            return true;
+        }) as never);
+        const configured = resolvePlacement({ role: 'lead', insideTmux: false }, {
+            env: NO_TMUX,
+            exists: () => true,
+            readFile: () => JSON.stringify({ version: 1, placement: { lead: 'window:coordinators' } }),
+        });
+        expect(configured.kind).toBe('session');
+        expect(written.join('')).toContain('no tmux session to place this launch in');
+    });
+
+    it('defaults follow to true and lets a flag or the config opt out', () => {
+        const base = { env: NO_TMUX, exists: () => true, readFile: () => JSON.stringify({ version: 1, placement: {} }) };
+        expect(resolvePlacement({ workers: true, session: 'operator', insideTmux: true }, {
+            ...base,
+            tmux: () => ({ status: 0, stdout: '' }),
+        }).follow).toBe(true);
+        expect(resolvePlacement({ follow: false, workers: true, session: 'operator', insideTmux: true }, {
+            ...base,
+            tmux: () => ({ status: 0, stdout: '' }),
+        }).follow).toBe(false);
+        expect(resolvePlacement({ workers: true, session: 'operator', insideTmux: true }, {
+            ...base,
+            readFile: () => JSON.stringify({ version: 1, follow: false, placement: {} }),
+            tmux: () => ({ status: 0, stdout: '' }),
+        }).follow).toBe(false);
     });
 
     it('makes --new-session override configured workers placement', () => {
@@ -504,6 +640,7 @@ describe('placement target refusal distinguishes an absent target from a failed 
         session: 'operator',
         target: 'operator:1',
         maxPanes: 4,
+        follow: true,
         socketArgs: [],
     });
 

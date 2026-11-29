@@ -59,7 +59,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
 
     function tmuxFake(script: Script, argv: string[]): { status: number; stdout: string; stderr: string } {
         tmuxCalls.push({ argv });
-        const verb = argv[0];
+        const verb = argv[0] === '-S' ? argv[2] : argv[0];
         if (verb === 'list-panes') {
             return script.targetMissing
                 ? { status: 1, stdout: '', stderr: "can't find window: missing" }
@@ -169,6 +169,72 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
     function gitVerbPairs(): string[] {
         return gitCalls.map((args) => args.slice(0, 2).join(' '));
     }
+
+    function restoreStdoutTty(): () => void {
+        const own = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+        Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+        return () => {
+            if (own) Object.defineProperty(process.stdout, 'isTTY', own);
+            else delete (process.stdout as { isTTY?: boolean }).isTTY;
+        };
+    }
+
+    function switchArgv(): string[][] {
+        return tmuxCalls.map((call) => call.argv).filter((argv) => argv.includes('switch-client'));
+    }
+
+    it('follows an interactive targeted launch on the launch socket (CORE-2843)', async () => {
+        installMock({});
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        const restore = restoreStdoutTty();
+        try {
+            const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+            await expect(launchWorktreeSession({
+                runtime: 'pi',
+                name: 'follow',
+                prompt: 'echo hi',
+                workers: true,
+                session: 'operator',
+            })).rejects.toThrow('exit:0');
+        } finally {
+            restore();
+        }
+
+        expect(switchArgv()).toEqual([
+            ['-S', '/tmp/seat.sock', 'switch-client', '-t', 'operator'],
+        ]);
+        expect(tmuxCalls.map((call) => call.argv)).toContainEqual(['-S', '/tmp/seat.sock', 'select-window', '-t', '%9']);
+        expect(tmuxCalls.map((call) => call.argv)).toContainEqual(['-S', '/tmp/seat.sock', 'select-pane', '-t', '%9']);
+    });
+
+    it('does not follow with --no-attach, --json or --no-follow (CORE-2843)', async () => {
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        const restore = restoreStdoutTty();
+        const cases: Array<{ name: string; options: Record<string, unknown> }> = [
+            { name: 'noattach', options: { attach: false } },
+            { name: 'json', options: { attach: false, json: true } },
+            { name: 'nofollow', options: { follow: false } },
+        ];
+        try {
+            const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+            for (const testCase of cases) {
+                installMock({});
+                tmuxCalls = [];
+                stdoutChunks = [];
+                await expect(launchWorktreeSession({
+                    runtime: 'pi',
+                    name: testCase.name,
+                    prompt: 'echo hi',
+                    workers: true,
+                    session: 'operator',
+                    ...testCase.options,
+                } as never)).rejects.toThrow('exit:0');
+                expect(switchArgv()).toEqual([]);
+            }
+        } finally {
+            restore();
+        }
+    });
 
     it('a refused placement target creates no worktree and no branch', async () => {
         installMock({ targetMissing: true });

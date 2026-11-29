@@ -68551,6 +68551,8 @@ var PANE_TARGET_REQUIRES_SESSION = '--pane requires a tmux session: pass <sessio
 var PANE_TARGET_REQUIRES_SESSION_CODE = "pane_target_requires_session";
 var WORKERS_REQUIRES_SESSION = '--workers requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
 var WORKERS_REQUIRES_SESSION_CODE = "workers_requires_session";
+var WINDOW_NAME_REQUIRES_SESSION = '--window-name requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
+var WINDOW_NAME_REQUIRES_SESSION_CODE = "window_name_requires_session";
 var WINDOW_REQUIRES_SESSION_CODE = "window_requires_session";
 var DEFAULT_MAX_PANES = 4;
 var CONFIG_ENV = "XTRM_LAUNCH_CONFIG";
@@ -68574,16 +68576,26 @@ function parseLaunchPlacementConfig(raw, file2 = "<launch.json>") {
   const max = value.workersMaxPanes === void 0 ? DEFAULT_MAX_PANES : value.workersMaxPanes;
   if (!Number.isInteger(max) || max < 1) invalid(file2, "workersMaxPanes must be a positive integer");
   if (value.session !== void 0 && (typeof value.session !== "string" || !value.session.trim())) invalid(file2, "session must be a non-empty string");
+  if (value.follow !== void 0 && typeof value.follow !== "boolean") invalid(file2, "follow must be a boolean");
   if (!value.placement || typeof value.placement !== "object" || Array.isArray(value.placement)) invalid(file2, "placement must be an object");
   const placement = {};
   for (const [role, rawValue] of Object.entries(value.placement)) {
     if (typeof rawValue !== "string" || !rawValue.trim()) invalid(file2, `placement.${role} must be a non-empty string`);
     const selected = rawValue.trim();
-    if (!PLACEMENT_VALUES.has(selected) && !selected.startsWith("pane:")) invalid(file2, `placement.${role} has unsupported value '${selected}'`);
-    if (selected.startsWith("pane:") && !selected.slice(5).trim()) invalid(file2, `placement.${role} pane target is empty`);
+    const isPane = selected.startsWith("pane:");
+    const isNamedWindow = selected.startsWith("window:");
+    if (!PLACEMENT_VALUES.has(selected) && !isPane && !isNamedWindow) invalid(file2, `placement.${role} has unsupported value '${selected}'`);
+    if (isPane && !selected.slice(5).trim()) invalid(file2, `placement.${role} pane target is empty`);
+    if (isNamedWindow && !selected.slice(7).trim()) invalid(file2, `placement.${role} window name is empty`);
     placement[role] = selected;
   }
-  return { version: 1, session: typeof value.session === "string" ? value.session.trim() : void 0, workersMaxPanes: max, placement };
+  return {
+    version: 1,
+    session: typeof value.session === "string" ? value.session.trim() : void 0,
+    workersMaxPanes: max,
+    follow: value.follow,
+    placement
+  };
 }
 function loadLaunchPlacementConfig(deps = {}) {
   const file2 = launchConfigPath(deps.home);
@@ -68675,9 +68687,9 @@ function callerSessionOn(socket, deps, announce) {
   }
   return void 0;
 }
-function newSessionPlacement(session, maxPanes, socketArgs, announce = true) {
+function newSessionPlacement(session, maxPanes, socketArgs, announce = true, follow2 = true) {
   if (announce) process.stderr.write("warning: no tmux session to place this launch in; launching a new session instead\n");
-  return { kind: "session", session, maxPanes, socketArgs };
+  return { kind: "session", session, maxPanes, follow: follow2, socketArgs };
 }
 function resolvePaneTarget(target, session, deps) {
   if (/^%\d+$/.test(target)) return target;
@@ -68738,51 +68750,64 @@ function placementTargetRefusal(placement, deps = {}) {
   }
   return null;
 }
-function workersTarget(session, maxPanes, socketArgs, deps) {
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function windowGroupPattern(baseName) {
+  return new RegExp(`^${escapeRegExp(baseName)}(?:-\\d+)?$`);
+}
+function windowGroupTarget(session, baseName, maxPanes, socketArgs, deps) {
   if (!session) return null;
   const listing = tmuxCall(socketArgs, ["list-windows", "-t", session, "-F", WINDOWS_LISTING_FORMAT], deps);
   const windows2 = listing.split(/\r?\n/).map((line) => splitTmuxFields(line)).filter((row) => row.ok && row.fields.length === 3).map((row) => row.fields);
+  const pattern = windowGroupPattern(baseName);
   for (const [id, name, count] of windows2) {
-    if (/^workers(?:-\d+)?$/.test(name) && Number(count) < maxPanes) return { target: id, name };
+    if (pattern.test(name) && Number(count) < maxPanes) return { target: id, name };
   }
+  const numberedPattern = new RegExp(`^${escapeRegExp(baseName)}-(\\d+)$`);
   const numbered = windows2.reduce((highest, [, name]) => {
-    const match = /^workers-(\d+)$/.exec(name);
+    const match = numberedPattern.exec(name);
     return match ? Math.max(highest, Number(match[1])) : highest;
   }, 0);
-  const hasWorkersWindow = windows2.some(([, name]) => /^workers(?:-\d+)?$/.test(name));
-  return { target: `${session}:`, name: hasWorkersWindow ? `workers-${Math.max(numbered, 1) + 1}` : "workers" };
+  const hasWindow = windows2.some(([, name]) => pattern.test(name));
+  return { target: `${session}:`, name: hasWindow ? `${baseName}-${Math.max(numbered, 1) + 1}` : baseName };
+}
+function workersTarget(session, maxPanes, socketArgs, deps) {
+  return windowGroupTarget(session, "workers", maxPanes, socketArgs, deps);
 }
 function resolvePlacement(options, deps = {}) {
   const config3 = loadLaunchPlacementConfig(deps);
-  const explicit = options.pane ? `pane:${options.pane}` : options.workers ? "workers" : options.window ? "window" : options.newSession ? "session" : void 0;
+  const explicit = options.pane ? `pane:${options.pane}` : options.workers ? "workers" : options.window ? "window" : options.windowName ? `window:${options.windowName}` : options.newSession ? "session" : void 0;
   const configured = !explicit && options.role ? config3?.placement[options.role] ?? config3?.placement.default : !explicit ? config3?.placement.default : void 0;
   const selected = explicit ?? configured;
   const maxPanes = config3?.workersMaxPanes ?? DEFAULT_MAX_PANES;
+  const follow2 = options.follow ?? config3?.follow ?? true;
   const socket = resolveSocketBinding(deps, Boolean(selected));
   const session = options.session ?? callerSessionOn(socket, deps, Boolean(selected) && !socket.stale) ?? config3?.session;
   if (!selected) {
-    if (options.insideTmux) return { kind: "current", session, maxPanes, socketArgs: socket.args };
-    return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, false);
+    if (options.insideTmux) return { kind: "current", session, maxPanes, follow: follow2, socketArgs: socket.args };
+    return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, false, follow2);
   }
   if (selected === "current") {
-    if (options.insideTmux) return { kind: "current", session, maxPanes, socketArgs: socket.args };
-    return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args);
+    if (options.insideTmux) return { kind: "current", session, maxPanes, follow: follow2, socketArgs: socket.args };
+    return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, true, follow2);
   }
-  if (selected === "session") return { kind: "session", session, maxPanes, socketArgs: socket.args };
+  if (selected === "session") return { kind: "session", session, maxPanes, follow: follow2, socketArgs: socket.args };
   if (selected === "workers") {
     const worker = workersTarget(session, maxPanes, socket.args, deps);
     if (worker) {
-      return { kind: "workers", session, target: worker.target, windowName: worker.name, layout: options.layout ?? "tiled", maxPanes, existingWindow: worker.target.startsWith("@"), socketArgs: socket.args };
+      return { kind: "workers", session, target: worker.target, windowName: worker.name, layout: options.layout ?? "tiled", maxPanes, existingWindow: worker.target.startsWith("@"), follow: follow2, socketArgs: socket.args };
     }
     if (options.workers) {
       return {
         kind: "refused",
         maxPanes,
+        follow: follow2,
         socketArgs: socket.args,
         refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION, placement: "window" }
       };
     }
-    return newSessionPlacement(session, maxPanes, socket.args);
+    return newSessionPlacement(session, maxPanes, socket.args, true, follow2);
   }
   if (selected === "window") {
     if (!session) {
@@ -68790,13 +68815,41 @@ function resolvePlacement(options, deps = {}) {
         return {
           kind: "refused",
           maxPanes,
+          follow: follow2,
           socketArgs: socket.args,
           refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION, placement: "window" }
         };
       }
-      return newSessionPlacement(session, maxPanes, socket.args);
+      return newSessionPlacement(session, maxPanes, socket.args, true, follow2);
     }
-    return { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args };
+    return { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args };
+  }
+  if (selected.startsWith("window:")) {
+    const baseName = selected.slice(7).trim();
+    const named = windowGroupTarget(session, baseName, maxPanes, socket.args, deps);
+    if (!named) {
+      if (options.windowName) {
+        return {
+          kind: "refused",
+          maxPanes,
+          follow: follow2,
+          socketArgs: socket.args,
+          refusal: { reasonCode: WINDOW_NAME_REQUIRES_SESSION_CODE, message: WINDOW_NAME_REQUIRES_SESSION, placement: "window" }
+        };
+      }
+      return newSessionPlacement(session, maxPanes, socket.args, true, follow2);
+    }
+    return {
+      kind: "named-window",
+      session,
+      target: named.target,
+      windowName: named.name,
+      layout: options.layout ?? "tiled",
+      maxPanes,
+      existingWindow: named.target.startsWith("@"),
+      follow: follow2,
+      socketArgs: socket.args
+    };
   }
   const target = selected.slice(5);
   const targetSession = paneTargetSession(target);
@@ -68805,20 +68858,21 @@ function resolvePlacement(options, deps = {}) {
     return {
       kind: "refused",
       maxPanes,
+      follow: follow2,
       socketArgs: socket.args,
       refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION, placement: "pane" }
     };
   }
-  return { kind: "pane", session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? "tiled", maxPanes, socketArgs: socket.args };
+  return { kind: "pane", session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? "tiled", maxPanes, follow: follow2, socketArgs: socket.args };
 }
 function placementCreateArgs(placement, args) {
   if (placement.kind === "refused") throw new Error(placement.refusal?.message ?? "placement refused");
   const target = placement.target ?? args.targetSession;
   const socket = placement.socketArgs;
-  if (placement.kind === "pane" || placement.kind === "workers" && placement.existingWindow) {
+  if (placement.kind === "pane" || (placement.kind === "workers" || placement.kind === "named-window") && placement.existingWindow) {
     return [...socket, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", target, "-c", args.worktreePath];
   }
-  if (placement.kind === "workers" || placement.kind === "window") {
+  if (placement.kind === "workers" || placement.kind === "named-window" || placement.kind === "window") {
     return [...socket, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", `${args.targetSession}:`, "-n", placement.windowName ?? args.windowName, "-c", args.worktreePath];
   }
   return [...socket, "new-session", "-d", "-s", args.newSessionName, "-c", args.worktreePath];
@@ -70251,6 +70305,9 @@ Move large task context into a --issue or trim the literal prompt.`
 function chooseAttachCommand(sessionName, insideTmux) {
   return insideTmux ? ["switch-client", "-t", sessionName] : ["attach-session", "-t", sessionName];
 }
+function shouldFollowPlacedPane(options) {
+  return options.follow && options.attach && !options.json && options.insideTmux && options.stdoutIsTty;
+}
 function pushSkillArgs(runtimeArgs, skillPaths) {
   const seen = /* @__PURE__ */ new Set();
   for (const skill of skillPaths) {
@@ -70858,6 +70915,7 @@ async function launchWorktreeSession(opts) {
     windowName: opts.windowName,
     session: opts.session,
     layout: opts.layout,
+    follow: opts.follow,
     newSession,
     insideTmux: Boolean(process.env.TMUX)
   });
@@ -70892,7 +70950,7 @@ async function launchWorktreeSession(opts) {
     newSession: Boolean(newSession),
     // CORE-2826: a pane or window target is the transport a caller without a client
     // asked for, so it needs no session of its own to be created.
-    targeted: resolvedPlacement.kind === "pane" || resolvedPlacement.kind === "window" || resolvedPlacement.kind === "workers"
+    targeted: resolvedPlacement.kind === "pane" || resolvedPlacement.kind === "window" || resolvedPlacement.kind === "named-window" || resolvedPlacement.kind === "workers"
   });
   if (!structuredCheck.ok) {
     refuseStructuredLaunch(structuredCheck.reasonCode, structuredCheck.error);
@@ -71339,6 +71397,7 @@ async function launchWorktreeSession(opts) {
     workers: opts.workers,
     session: opts.session,
     layout: opts.layout,
+    follow: opts.follow,
     hasInitialPrompt,
     dispatcherDeps: opts.dispatcherDeps,
     dispatcherParticipant: opts.dispatcherParticipant,
@@ -71350,7 +71409,7 @@ async function launchWorktreeSession(opts) {
     await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: "role", role: resolvedRole, renderedTask, requestedRole: roleName });
     return;
   }
-  const carriesLaunchState = Boolean(prompt) || Boolean(issue2) || Boolean(model) || Boolean(thinking) || explicitSkillPaths.length > 0 || guardedPassthrough.length > 0 || !attach || Boolean(newSession) || Boolean(opts.window) || Boolean(existing) || Boolean(opts.pane) || Boolean(opts.workers) || Boolean(opts.session) || Boolean(opts.windowName) || Boolean(opts.layout);
+  const carriesLaunchState = Boolean(prompt) || Boolean(issue2) || Boolean(model) || Boolean(thinking) || explicitSkillPaths.length > 0 || guardedPassthrough.length > 0 || !attach || Boolean(newSession) || Boolean(opts.window) || Boolean(existing) || Boolean(opts.pane) || Boolean(opts.workers) || Boolean(opts.session) || Boolean(opts.windowName) || Boolean(opts.layout) || opts.follow === false;
   if (carriesLaunchState) {
     await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: "bare" });
     return;
@@ -71449,15 +71508,16 @@ async function launchTmuxSession(args) {
     workers,
     session,
     layout,
+    follow: follow2,
     hasInitialPrompt = false
   } = args;
   const insideTmux = Boolean(process.env.TMUX);
   validateLayout(layout);
-  const placement = args.placement ?? resolvePlacement({ role: args.mode === "role" ? args.requestedRole ?? args.role.name : void 0, pane, workers, window, windowName, session, layout, newSession, insideTmux });
+  const placement = args.placement ?? resolvePlacement({ role: args.mode === "role" ? args.requestedRole ?? args.role.name : void 0, pane, workers, window, windowName, session, layout, follow: follow2, newSession, insideTmux });
   const seatSocket = placement.socketArgs;
   const placementKind = placement.kind;
-  const placementWindow = placementKind === "window" || placementKind === "workers";
-  const placementTargeted = placementKind === "pane" || placementKind === "workers";
+  const placementWindow = placementKind === "window" || placementKind === "named-window" || placementKind === "workers";
+  const placementTargeted = placementKind === "pane" || placementKind === "named-window" || placementKind === "workers";
   const effectiveWindow = window || placementWindow;
   let runtimeBuffer = null;
   let windowPaneId = "";
@@ -71873,18 +71933,30 @@ async function launchTmuxSession(args) {
           branchName,
           metadataPersisted,
           insideTmux,
-          placement: placementKind === "pane" ? "pane" : placementKind === "workers" && placement.existingWindow ? "pane" : "window",
+          placement: placementKind === "pane" ? "pane" : (placementKind === "workers" || placementKind === "named-window") && placement.existingWindow ? "pane" : "window",
           // CORE-2826 review: a window placement's side effect names the window it
           // created; the pane stays in the identity block.
-          windowId: placementKind === "pane" || placementKind === "workers" && placement.existingWindow ? null : resolvePaneWindowId(paneId, seatSocket),
+          windowId: placementKind === "pane" || (placementKind === "workers" || placementKind === "named-window") && placement.existingWindow ? null : resolvePaneWindowId(paneId, seatSocket),
           hookWarning: createHookWarning || null
         });
         process.stdout.write(`${JSON.stringify(outcome)}
 `);
         process.exit(0);
       }
-      process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ""}:${paneId}
+      const placedSession = windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? "";
+      process.stdout.write(`${placedSession}:${paneId}
 `);
+      if (placedSession && shouldFollowPlacedPane({
+        follow: placement.follow,
+        attach,
+        json: structuredOutput,
+        insideTmux,
+        stdoutIsTty: Boolean(process.stdout.isTTY)
+      })) {
+        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", placedSession], { stdio: "pipe" });
+        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
+        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId], { stdio: "pipe" });
+      }
       process.exit(0);
     }
     if (!attach) {
@@ -72330,7 +72402,7 @@ function hasXtrmHookWiring(settingsPath) {
   }
 }
 function createClaudeCommand() {
-  const cmd = new Command("claude").description("Launch a Claude session in a sandboxed worktree, or manage Claude hook wiring").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch claude as a specialist role (resolved via `sp view <name>`); mirrors xt pi --role \u2014 creates a tmux session (or runs in current pane inside $TMUX) with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as claude/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /<skill-name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to claude; with --role, overrides specialist.execution.model").option("--thinking <level>", "Warn-and-drop \u2014 claude has no --thinking flag; set thinking on the underlying model config instead").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "Name the detached tmux window (with --window)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
+  const cmd = new Command("claude").description("Launch a Claude session in a sandboxed worktree, or manage Claude hook wiring").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch claude as a specialist role (resolved via `sp view <name>`); mirrors xt pi --role \u2014 creates a tmux session (or runs in current pane inside $TMUX) with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as claude/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /<skill-name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to claude; with --role, overrides specialist.execution.model").option("--thinking <level>", "Warn-and-drop \u2014 claude has no --thinking flag; set thinking on the underlying model config instead").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "With --window: name its new window. Alone: place in window <name> of the resolved session, creating it if missing (overflow <name>-2)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--no-follow", "Do not switch the client to the placed pane (default: an interactive targeted launch follows)").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane, --workers or --window-name (default: tiled)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
 Passthrough:
   Everything after \`--\` is forwarded verbatim to the claude runtime, with or
   without --role. xt-owned flags (--session-dir, --name, --system-prompt,
@@ -72340,7 +72412,9 @@ Passthrough:
 Placement defaults may be configured in ~/.xtrm/config/launch.json (or the path
 in XTRM_LAUNCH_CONFIG), for example:
   { "version": 1, "workersMaxPanes": 4, "placement": { "worker": "workers" } }
-Explicit --pane, --workers, --window, --new-session and --session options win.
+Explicit --pane, --workers, --window, --window-name, --new-session and --session options win.
+A targeted launch from inside tmux switches to the placed pane unless --no-attach,
+--json or --no-follow is given (launch.json "follow": false also opts out).
 
 Examples:
   $ xt claude demo --no-attach --prompt 'inspect the failing build' --model claude-opus-4-8
@@ -72383,6 +72457,7 @@ Examples:
       workers: opts.workers,
       session: opts.session,
       layout: opts.layout,
+      follow: opts.follow === false ? false : void 0,
       dispatcherParticipant: opts.dispatcher,
       passthrough
     });
@@ -74031,7 +74106,7 @@ async function getPiProjectPointer(projectRoot) {
   }
 }
 function createPiCommand() {
-  const cmd = new Command("pi").description("Launch a Pi session in a sandboxed worktree, or manage the Pi runtime").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch pi as a specialist role (resolved via `sp view <name>`); creates a named tmux session with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as pi/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /skill:<name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to pi; with --role, overrides specialist.execution.model").option("--thinking <level>", "Forward `--thinking <level>` to pi; with --role, overrides specialist.execution.thinking_level").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "Name the detached tmux window (with --window)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane/--workers (default: tiled)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
+  const cmd = new Command("pi").description("Launch a Pi session in a sandboxed worktree, or manage the Pi runtime").argument("[name]", "Optional session name \u2014 used as xt/<name> branch (random if omitted)").option("--role <name>", "Launch pi as a specialist role (resolved via `sp view <name>`); creates a named tmux session with @agent_task metadata").option("--issue <id>", "Bind an issue to the session and auto-populate its assignee as pi/<slug> from runtime-origin. With --role it renders the tracked task as the initial user prompt (mutually exclusive with --prompt there); without --role it is metadata only \u2014 @agent_issue pane option + XTMUX_AGENT_ISSUE \u2014 and combines freely with --prompt").addOption(new Option("--bead <id>", "Deprecated alias of --issue").hideHelp()).option("--prompt <text>", "Use <text> as the initial user prompt. A leading /skill:<name> is the supported way to load a skill on turn 1").option("--no-attach", "Create tmux session detached; print `session_name:pane_id` on stdout and exit (default: attach)").option("--json", "With --no-attach: emit one xtrm.command-outcome.v1 JSON object instead of human launch output").option("--model <name>", "Forward `--model <name>` to pi; with --role, overrides specialist.execution.model").option("--thinking <level>", "Forward `--thinking <level>` to pi; with --role, overrides specialist.execution.thinking_level").option("--skill <name-or-path>", "Load an additional skill at startup (repeatable)", (value, previous) => [...previous, value], []).option("--new-session", "Inside $TMUX: force a fresh tmux session instead of running in the current pane (default outside $TMUX)").option("--ns", "Alias for --new-session").option("--parent <target>", "With --role: override @agent_parent_session on the target pane (target = tmux session name, id, or #{session_id})").option("--child", "With --role: explicit form of the auto-behavior \u2014 @agent_parent_session = current pane's session_id").option("--reuse", "With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one").option("--subordinate", "Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch").option("--window", "Open the worker as a detached new window in the caller's tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>").option("--window-name <name>", "With --window: name its new window. Alone: place in window <name> of the resolved session, creating it if missing (overflow <name>-2)").option("--pane <target>", "Split into an existing tmux window (session:window, window name, or pane id)").option("--workers", "Place in the first workers* window with capacity, or create the next workers window").option("--no-follow", "Do not switch the client to the placed pane (default: an interactive targeted launch follows)").option("--session <name>", "Tmux session used as the placement target").option("--layout <name>", "Tmux layout for --pane, --workers or --window-name (default: tiled)").option("--dispatcher <participant>", "Substrate participant to stamp as @agent_dispatcher. Default: this caller's SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)").option("--base <ref>", "Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)").allowExcessArguments(true).allowUnknownOption(true).addHelpText("after", `
 Passthrough:
   Everything after \`--\` is forwarded verbatim to the pi runtime, with or
   without --role. xt-owned flags (--session-dir, --name, --system-prompt,
@@ -74041,7 +74116,9 @@ Passthrough:
 Placement defaults may be configured in ~/.xtrm/config/launch.json (or the path
 in XTRM_LAUNCH_CONFIG), for example:
   { "version": 1, "workersMaxPanes": 4, "placement": { "worker": "workers" } }
-Explicit --pane, --workers, --window, --new-session and --session options win.
+Explicit --pane, --workers, --window, --window-name, --new-session and --session options win.
+A targeted launch from inside tmux switches to the placed pane unless --no-attach,
+--json or --no-follow is given (launch.json "follow": false also opts out).
 
 Examples:
   $ xt pi demo --no-attach --prompt 'inspect the failing build' --model openai-codex/gpt-5.6-luna
@@ -74078,6 +74155,7 @@ Examples:
       workers: opts.workers,
       session: opts.session,
       layout: opts.layout,
+      follow: opts.follow === false ? false : void 0,
       dispatcherParticipant: opts.dispatcher,
       passthrough
     });
@@ -74786,8 +74864,8 @@ async function launchCodexWorktreeSession(opts) {
   const refusalCode = resolvedPlacement.kind === "pane" ? "placement_target_unavailable" : "placement_requires_session";
   if (placementRefusal) fail2(refusalCode, placementRefusal);
   const placement = resolvedPlacement.kind === "current" ? { ...resolvedPlacement, kind: "session" } : resolvedPlacement;
-  const placementWindow = placement.kind === "window" || placement.kind === "workers";
-  const placementTargeted = placement.kind === "pane" || placement.kind === "workers";
+  const placementWindow = placement.kind === "window" || placement.kind === "workers" || placement.kind === "named-window";
+  const placementTargeted = placement.kind === "pane" || placement.kind === "workers" || placement.kind === "named-window";
   const effectiveWindow = window || placementWindow;
   const createsSession = placement.kind === "session";
   createdPaneForCleanup = createsSession ? null : "";
@@ -75123,7 +75201,7 @@ async function launchCodexWorktreeSession(opts) {
     if (structured) {
       const placedSessionName = placedIdentity.sessionName ?? windowIdentity?.sessionName ?? placement.session ?? "";
       if (!placedSessionName) cleanupAndFail("Could not resolve placed tmux session identity");
-      const placementKind = placement.kind === "pane" ? "pane" : placement.kind === "workers" && placement.existingWindow ? "pane" : "window";
+      const placementKind = placement.kind === "pane" ? "pane" : (placement.kind === "workers" || placement.kind === "named-window") && placement.existingWindow ? "pane" : "window";
       const version3 = (0, import_node_child_process19.spawnSync)(executable, ["--version"], {
         cwd: worktreePath,
         stdio: "pipe",

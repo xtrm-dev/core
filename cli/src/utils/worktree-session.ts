@@ -243,11 +243,14 @@ export interface WorktreeSessionOptions {
     base?: string;
     /** Open the worker as a detached new window in the caller's tmux session (CORE-2390). */
     window?: boolean;
+    /** Name a window of the resolved session, created on demand (CORE-2843). */
     windowName?: string;
     pane?: string;
     workers?: boolean;
     session?: string;
     layout?: string;
+    /** Explicit `--no-follow`: never switch the client to the placed pane (CORE-2843). */
+    follow?: boolean;
     /**
      * Dispatcher-identity probing seam (CORE-2726). The launcher hands it to
      * buildDispatcherEnv, so a launcher test pins its own environment and live
@@ -2284,6 +2287,25 @@ export function chooseAttachCommand(sessionName: string, insideTmux: boolean): s
         : ['attach-session', '-t', sessionName];
 }
 
+export interface FollowPlacedPaneOptions {
+    /** The resolved preference: launch config `follow`, or `--no-follow` when given. */
+    follow: boolean;
+    attach: boolean;
+    json: boolean;
+    insideTmux: boolean;
+    stdoutIsTty: boolean;
+}
+
+/**
+ * Whether a launch may move the operator's client to the pane it placed (CORE-2843).
+ * Only an interactive caller is followed: `--no-attach` belongs to a dispatcher, `--json`
+ * to the app host, and a non-TTY stdout to a script. Outside tmux there is no client to
+ * switch, only a new client to attach — that path keeps its existing behaviour.
+ */
+export function shouldFollowPlacedPane(options: FollowPlacedPaneOptions): boolean {
+    return options.follow && options.attach && !options.json && options.insideTmux && options.stdoutIsTty;
+}
+
 /** Options shared verbatim by the role and bare plan builders. */
 interface CommonTmuxPlanArgs {
     /** Which runtime binary this plan targets. */
@@ -3461,6 +3483,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         windowName: opts.windowName,
         session: opts.session,
         layout: opts.layout,
+        follow: opts.follow,
         newSession,
         insideTmux: Boolean(process.env.TMUX),
     });
@@ -3514,7 +3537,10 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         newSession: Boolean(newSession),
         // CORE-2826: a pane or window target is the transport a caller without a client
         // asked for, so it needs no session of its own to be created.
-        targeted: resolvedPlacement.kind === 'pane' || resolvedPlacement.kind === 'window' || resolvedPlacement.kind === 'workers',
+        targeted: resolvedPlacement.kind === 'pane'
+            || resolvedPlacement.kind === 'window'
+            || resolvedPlacement.kind === 'named-window'
+            || resolvedPlacement.kind === 'workers',
     });
     if (!structuredCheck.ok) {
         refuseStructuredLaunch(structuredCheck.reasonCode, structuredCheck.error);
@@ -4178,6 +4204,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         workers: opts.workers,
         session: opts.session,
         layout: opts.layout,
+        follow: opts.follow,
         hasInitialPrompt,
         dispatcherDeps: opts.dispatcherDeps,
         dispatcherParticipant: opts.dispatcherParticipant,
@@ -4194,7 +4221,8 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     const carriesLaunchState = Boolean(prompt) || Boolean(issue) || Boolean(model)
         || Boolean(thinking) || explicitSkillPaths.length > 0
         || guardedPassthrough.length > 0 || !attach || Boolean(newSession) || Boolean(opts.window) || Boolean(existing)
-        || Boolean(opts.pane) || Boolean(opts.workers) || Boolean(opts.session) || Boolean(opts.windowName) || Boolean(opts.layout);
+        || Boolean(opts.pane) || Boolean(opts.workers) || Boolean(opts.session) || Boolean(opts.windowName)
+        || Boolean(opts.layout) || opts.follow === false;
     if (carriesLaunchState) {
         await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: 'bare' });
         return;
@@ -4356,6 +4384,8 @@ type TmuxLaunchArgs = {
     workers?: boolean;
     session?: string;
     layout?: string;
+    /** CORE-2843: whether an interactive targeted launch may switch the client. */
+    follow?: boolean;
     /** True when the launch carries an initial user prompt (--prompt, or --issue with --role). */
     hasInitialPrompt?: boolean;
     /** CORE-2726: dispatcher-identity probing seam, forwarded from WorktreeSessionOptions. */
@@ -4382,18 +4412,18 @@ type TmuxLaunchArgs = {
 async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     const {
         runtime, runtimeExecutable, sessionDisplayName, sessionSlug, issue, attach, worktreePath, branchName, metadataPersisted, modelOverride, thinkingOverride, turn1Body, explicitSkillPaths = [], passthrough,
-        newSession, parent, child, reuse, json: structuredOutput = false, window = false, windowName, pane, workers, session, layout, hasInitialPrompt = false,
+        newSession, parent, child, reuse, json: structuredOutput = false, window = false, windowName, pane, workers, session, layout, follow, hasInitialPrompt = false,
     } = args;
 
     const insideTmux = Boolean(process.env.TMUX);
     validateLayout(layout);
-    const placement = args.placement ?? resolvePlacement({ role: args.mode === 'role' ? args.requestedRole ?? args.role.name : undefined, pane, workers, window, windowName, session, layout, newSession, insideTmux });
+    const placement = args.placement ?? resolvePlacement({ role: args.mode === 'role' ? args.requestedRole ?? args.role.name : undefined, pane, workers, window, windowName, session, layout, follow, newSession, insideTmux });
     // The socket the placement decided on (CORE-2802 review): every tmux call for this seat
     // uses it — the create verb, the pane options, the identity publish and the cleanup.
     const seatSocket = placement.socketArgs;
     const placementKind: PlacementKind = placement.kind;
-    const placementWindow = placementKind === 'window' || placementKind === 'workers';
-    const placementTargeted = placementKind === 'pane' || placementKind === 'workers';
+    const placementWindow = placementKind === 'window' || placementKind === 'named-window' || placementKind === 'workers';
+    const placementTargeted = placementKind === 'pane' || placementKind === 'named-window' || placementKind === 'workers';
     const effectiveWindow = window || placementWindow;
     let runtimeBuffer: string | null = null;
     let windowPaneId = '';
@@ -5022,10 +5052,10 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 insideTmux,
                 placement: placementKind === 'pane'
                     ? 'pane'
-                    : placementKind === 'workers' && placement.existingWindow ? 'pane' : 'window',
+                    : (placementKind === 'workers' || placementKind === 'named-window') && placement.existingWindow ? 'pane' : 'window',
                 // CORE-2826 review: a window placement's side effect names the window it
                 // created; the pane stays in the identity block.
-                windowId: placementKind === 'pane' || (placementKind === 'workers' && placement.existingWindow)
+                windowId: placementKind === 'pane' || ((placementKind === 'workers' || placementKind === 'named-window') && placement.existingWindow)
                     ? null
                     : resolvePaneWindowId(paneId, seatSocket),
                 hookWarning: createHookWarning || null,
@@ -5035,7 +5065,21 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         }
         // One line, same shape as --no-attach: <caller session>:<pane_id>. CORE-2802: the
         // resolved session may be an id ($N), so the observed name is what the caller reads.
-        process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ''}:${paneId}\n`);
+        const placedSession = windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? '';
+        process.stdout.write(`${placedSession}:${paneId}\n`);
+        // CORE-2843: an interactive targeted launch leaves the operator on the placed pane.
+        // switch-client takes a session target, so the window and pane are selected after it.
+        if (placedSession && shouldFollowPlacedPane({
+            follow: placement.follow,
+            attach,
+            json: structuredOutput,
+            insideTmux,
+            stdoutIsTty: Boolean(process.stdout.isTTY),
+        })) {
+            spawnSync('tmux', [...seatSocket, 'switch-client', '-t', placedSession], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-window', '-t', paneId], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-pane', '-t', paneId], { stdio: 'pipe' });
+        }
         process.exit(0);
     }
 
