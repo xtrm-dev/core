@@ -181,6 +181,15 @@ Resume from durable Substrate state (Issue revision + checkpoint + Journal delta
   close with `sb issue close --outcome … --reason … --result/--receipt/--validation`
   citing settlement evidence (Closure is immutable; reopen on mistake, never rewrite).
 
+## Session recovery after a machine restart
+
+Panes, scrollback and in-process Specialist activations die with the machine; Issues, Journal,
+git and worktrees survive, and each xt-launched lane comes back as `xt attach <slug>` +
+`sb issue resume`. Do not rebuild a layout by hand, and do not trust automatic tmux restore
+before checking its save chain (an empty `last`, or a `status-format[0]` that shadows the
+continuum save job, means it has been silently dead): /skill:session-recovery has the full
+inventory, triage and reopen procedure.
+
 ## Identity, review and publication
 
 `xt identity doctor` — role map, Apps, installations; a launched session has an App identity
@@ -196,6 +205,7 @@ at the head; `[skill-suggest]` may name a skill per turn (`references/agent-iden
 | Need | Skill |
 |---|---|
 | Cold start, takeover, context pressure, handoff, resume | `references/continuity.md` in this skill |
+| Machine restart, lost panes, dead fleet, "what was open" | /skill:session-recovery |
 | Coordinate peers/subagents and replies/wakeups | `/multiplexing` |
 | Build/promote contracts, decompose work, triage/test-plan | `/planning` |
 | Debug regressions, review, test, verify, reduce complexity | `/engineering-quality` |

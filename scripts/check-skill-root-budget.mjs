@@ -10,7 +10,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const skillsDir = path.join(repoRoot, '.xtrm', 'skills', 'default');
 
 const BUDGETS = {
-  'using-xtrm':                 220,
+  // 220 -> 230 (2026-11-30): session-recovery router section; the procedure lives in
+  // the session-recovery skill, the root only routes to it.
+  'using-xtrm':                 230,
   multiplexing:                 180,
   planning:                     180,
   'engineering-quality':        180,
