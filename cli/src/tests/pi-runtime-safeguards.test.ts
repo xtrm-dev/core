@@ -137,7 +137,6 @@ describe('pi runtime safeguards', () => {
 
     expect(getXtManagedPiPackages().map(pkg => pkg.id)).toEqual([
       'npm:@jaggerxtrm/pi-extensions',
-      'npm:pi-gitnexus',
       'npm:@aliou/pi-guardrails',
       'npm:@narumitw/pi-goal',
       'npm:@tintinweb/pi-tasks',

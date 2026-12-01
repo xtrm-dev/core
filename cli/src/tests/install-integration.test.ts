@@ -93,10 +93,11 @@ describe('runtime maintenance integration', { timeout: 120_000 }, () => {
 
     const mcpConfig = fs.readJsonSync(path.join(tmpDir, '.mcp.json')) as { mcpServers?: Record<string, unknown> };
     expect(Object.keys(mcpConfig.mcpServers ?? {})).toEqual(expect.arrayContaining([
-      'gitnexus',
       'github-grep',
       'deepwiki',
     ]));
+    // GitNexus was reaped 2026-12-01: install must not write its server entry back.
+    expect(mcpConfig.mcpServers ?? {}).not.toHaveProperty('gitnexus');
 
     const settingsPath = path.join(tmpDir, '.claude', 'settings.json');
     expect(fs.pathExistsSync(settingsPath)).toBe(true);

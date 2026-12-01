@@ -3,13 +3,14 @@ import fs from 'fs-extra';
 import path from 'node:path';
 
 import { resolvePackageRoot } from '../../src/core/registry-scaffold.js';
-import { EDIT_TOOLS, PRE_TOOLS, GITNEXUS_TOOLS, JS_EXTS } from '../../../.xtrm/hooks/hook-routing.mjs';
+import { EDIT_TOOLS, PRE_TOOLS, JS_EXTS } from '../../../.xtrm/hooks/hook-routing.mjs';
 
 // CORE-2339: the dispatcher's tool routing is the only thing deciding whether a
 // check runs for a call. Before this module the sets lived inline in dispatch.mjs
 // and nothing asserted them, so an edit could silently drop an enforcement path.
-// These tests pin them against the two things they must agree with: the policy
-// matchers they replaced, and the tool names the gitnexus hook understands.
+// These tests pin them against the policy matchers they replaced. (The GitNexus
+// enrichment hook was reaped on 2026-12-01, so there is no second surface left to
+// agree with; the assertion that used to compare them is gone with it.)
 
 describe('hook routing tables (.xtrm/hooks/hook-routing.mjs)', () => {
     it('EDIT_TOOLS matches $WRITE_TOOLS in the policy compiler', () => {
@@ -37,22 +38,6 @@ describe('hook routing tables (.xtrm/hooks/hook-routing.mjs)', () => {
         expect(dispatcher[0].matcher ?? '').toBe('');
         expect(pre.map((group) => group.matcher ?? '')).toEqual(['', 'Bash']);
         expect(pre[1].hooks.map((hook) => hook.command)).toEqual(['node ${CLAUDE_PLUGIN_ROOT}/hooks/xtrm-review-gate.mjs pre']);
-    });
-
-    it('GITNEXUS_TOOLS covers every tool gitnexus-hook.cjs can extract from', () => {
-        const hook = fs.readFileSync(
-            path.join(resolvePackageRoot(), '.xtrm', 'hooks', 'gitnexus', 'gitnexus-hook.cjs'), 'utf8');
-        // Every tool the hook branches on must be routed to it.
-        for (const tool of ['Bash', 'Grep', 'Glob', 'Read']) {
-            expect(GITNEXUS_TOOLS, `${tool} is handled by the hook but not routed`).toContain(tool);
-        }
-        // The Serena branches are the reason the routing set is a superset of the
-        // canonical Bash|Grep|Read|Glob matcher.
-        const serenaInHook = [...hook.matchAll(/'(mcp__serena__[a-z_]+)'/g)].map(m => m[1]);
-        expect(serenaInHook.length).toBeGreaterThan(0);
-        for (const tool of serenaInHook) {
-            expect(GITNEXUS_TOOLS, `${tool} is a live hook branch but not routed`).toContain(tool);
-        }
     });
 
     it('JS_EXTS matches quality-check.cjs isSourceFile', () => {

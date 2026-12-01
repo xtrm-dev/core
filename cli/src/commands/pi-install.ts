@@ -112,8 +112,6 @@ export async function runPiInstall(
     }
 
     // Seed sane per-package defaults (idempotent — skips if user already has one)
-    seedGitnexusDefaults(dryRun);
-
     // Detect unconfigured Pi — nudge to run setup
     const configFiles = ['models.json', 'auth.json', 'settings.json'];
     // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- `f` is a closed package-owned allowlist; agent dir is the operator's own Pi agent dir.
@@ -129,29 +127,3 @@ export async function runPiInstall(
     return runtimeResult;
 }
 
-/**
- * Seed ~/.pi/pi-gitnexus.json with sane defaults on fresh installs.
- *
- * pi-gitnexus loads this file at session start; if absent, autoAugment defaults
- * ON, running up to 3 `gitnexus augment` subprocesses after every grep/read/bash
- * tool result — the dominant per-tool latency source on navigation-heavy
- * sessions. auto-augment off by default; on-demand MCP tools
- * (query/context/impact/detect_changes) remain available per AGENTS.md.
- *
- * Only writes when the file is absent — never clobbers user customisation.
- * (xtrm-e2vkn)
- */
-function seedGitnexusDefaults(dryRun: boolean): void {
-    const cfgPath = path.join(homedir(), '.pi', 'pi-gitnexus.json');
-    if (existsSync(cfgPath)) return;
-    if (dryRun) {
-        console.log(kleur.dim(`  [DRY RUN] seed ${cfgPath} { autoAugment: false }`));
-        return;
-    }
-    try {
-        writeFileSync(cfgPath, `${JSON.stringify({ autoAugment: false }, null, 2)}\n`);
-        console.log(kleur.dim(`  seeded ${cfgPath} (autoAugment: false)`));
-    } catch {
-        // non-fatal — pi-gitnexus will simply use its built-in default
-    }
-}

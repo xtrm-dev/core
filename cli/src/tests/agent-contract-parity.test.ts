@@ -70,7 +70,7 @@ describe('agent-contract parity (ISSUE-136 + skills-v4 + substrate doctrine)', (
     const body = section(CONTRACT);
     for (const skill of [
       '/using-xtrm', '/multiplexing', '/planning',
-      '/engineering-quality', '/using-specialists', '/gitnexus', '/skill-creator', '/find-skills',
+      '/engineering-quality', '/using-specialists', '/code-graph', '/skill-creator', '/find-skills',
     ]) {
       expect(body).toContain(skill);
     }
@@ -80,7 +80,7 @@ describe('agent-contract parity (ISSUE-136 + skills-v4 + substrate doctrine)', (
     expect(body).not.toContain('/starting-and-resuming-work');
     for (const retired of [
       '/test-planning', '/sync-docs', '/xt-end', '/session-close-report', '/xt-merge',
-      '/using-quality-gates', '/using-tdd', '/gitnexus-debugging', '/gitnexus-exploring',
+      '/using-quality-gates', '/using-tdd', '/gitnexus', '/gitnexus-debugging', '/gitnexus-exploring',
       '/multiplexing-team', '/issue-triage',
     ]) {
       expect(body).not.toContain(retired);
