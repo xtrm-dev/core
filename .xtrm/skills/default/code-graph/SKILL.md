@@ -43,6 +43,21 @@ codegraph status --strict   # exit 0 = finished, up to date, every language yiel
 codegraph status --json     # lastIndexed, pendingChanges{added,modified,removed}, worktreeMismatch, index.state
 ```
 
+What a refusal looks like (reproduced on a scratch repo, 2026-12-01 — edit one file after
+`codegraph init`):
+
+```console
+$ codegraph status --strict ; echo $?
+Pending Changes:
+  Modified:  1 files
+ℹ Run "codegraph sync" to update the index
+1
+```
+
+That exit 1 is the gate doing its job. The graph cannot answer from here, so answer without
+it: `ast-grep -p 'run_gitnexus_json($$$)' -l python <dir>` lists the call sites in 18 ms with
+no index, and `rg '<symbol>'` finds prose and literal uses. Never quote the stale graph.
+
 - The gate refuses when the index is behind the working tree. Measured on `market-data`
   2026-12-01: exit 1 with `Pending Changes: Added 4 files, Modified 13 files; Run "codegraph
   sync" to update the index`.

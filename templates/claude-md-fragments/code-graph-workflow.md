@@ -42,6 +42,17 @@ codegraph status --json     # lastIndexed, pendingChanges, worktreeMismatch
 A check on `market-data` (2026-12-01) refused with `Pending Changes: Added 4 files,
 Modified 13 files; Run "codegraph sync"`. That refusal is the normal case, not an error:
 
+```console
+$ codegraph status --strict ; echo $?
+Pending Changes:
+  Modified:  1 files
+Run "codegraph sync" to update the index
+1
+```
+
+Answer the same question without the graph: `ast-grep -p '<pattern>' -l <lang>` for the
+shape, `rg '<symbol>'` for prose and literals.
+
 - Use the graph only on exit 0. Otherwise `codegraph sync`, or answer without the graph and
   say why.
 - State the freshness in the claim: `lastIndexed` from `status --json` and that pending
