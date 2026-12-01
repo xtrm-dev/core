@@ -10,7 +10,18 @@ manifest carries the verdicts (PR2 wires the gate).
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+
+# `verifier` is imported two ways: as a top-level module with `scripts/` on sys.path
+# (`python -m verifier`), and packaged as `service_knowledge.scripts.verifier`, where
+# `scripts/` is NOT on sys.path. The package modules import sibling helpers at top
+# level (`territory_glob`), so the packaged form fails at import time unless the
+# directory that holds them is importable. Insert it here, before the submodule
+# imports below run, exactly as the standalone scripts already do.
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
 from .claim_extractor import extract_claims
 from .diff_parser import parse_diff

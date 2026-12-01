@@ -13,6 +13,8 @@ cli/node_modules
 /vsync_repo
 .gitnexus
 .codegraph
+# verifier telemetry and other runtime state (appended to, never source)
+.xtrm/state/
 .dmux/
 
 # Dolt database files (added by bd init)
@@ -171,6 +173,10 @@ cli/.gemini/
 !.xtrm/skills/optional/**
 !.xtrm/skills/user/
 !.xtrm/skills/user/**
+# Runtime state inside a skill (e.g. the verifier's telemetry jsonl) is appended to by
+# its scripts, so it is never source. This must come AFTER the un-ignore rules above,
+# which would otherwise re-include it.
+.xtrm/skills/*/**/.xtrm/state/
 !.xtrm/skills/deferred/
 !.xtrm/skills/deferred/**
 

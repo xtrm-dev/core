@@ -10,6 +10,7 @@ from typing import Any, cast
 # bootstrap.py is a sibling in this consolidated scripts/ dir (no cross-skill hop).
 sys.path.insert(0, str(Path(__file__).parent))
 from bootstrap import RootResolutionError, _gitnexus_repo_name, find_service_for_path, get_project_root, get_registry_path, get_service, is_gitnexus_available, load_registry, run_gitnexus_json, save_registry  # type: ignore[import-not-found]  # noqa: E402
+from territory_glob import expand_globs  # noqa: E402
 
 # Hard cap on per-item gitnexus enrichment: beyond this many drifted candidates the scan
 # falls back to mtime instead of fanning out a gitnexus subprocess per file (which OOMs the
@@ -158,6 +159,48 @@ def _resolve_base_ref(base_ref: str | None, project_root: str) -> str | None:
     return candidate or None
 
 
+# Availability reasons come from bootstrap.is_gitnexus_available(); statuses are what a
+# drift item reports. Named because "the operator turned it off" and "the binary is not
+# installed" are different facts that used to collapse onto one string.
+REASON_DISABLED = "disabled by GITNEXUS_DISABLE"
+REASON_ABSENT = "absent"
+
+STATUS_OK = "ok"
+STATUS_DISABLED = "disabled"
+STATUS_ABSENT = "absent"
+STATUS_NO_REF = "no_ref"
+STATUS_CLI_ERROR = "cli_error"
+
+
+def graph_status_for(reason: str, last_sync_ref: str | None) -> str:
+    """Map an availability reason to the item's gitnexus_status.
+
+    Disabled and absent stay distinct: a reader must be able to tell an operator
+    decision from a missing binary. Anything else is either no ref to compare
+    against or a real CLI failure.
+    """
+    if reason == REASON_DISABLED:
+        return STATUS_DISABLED
+    if reason == REASON_ABSENT:
+        return STATUS_ABSENT
+    if not last_sync_ref:
+        return STATUS_NO_REF
+    return STATUS_CLI_ERROR
+
+
+def apply_graph_availability(item: dict, reason: str) -> dict:
+    """Stamp one drift item when the graph could not enrich it.
+
+    The single place that decides an item's graph status. `scan_drift` loops over
+    items and calls this; keeping the decision here means a test can guard the
+    wiring, not only the mapping.
+    """
+    item["gitnexus_status"] = graph_status_for(reason, item.get("last_sync_ref"))
+    item["tier_source"] = "mtime"
+    item["tier"] = "unknown"
+    return item
+
+
 def _gitnexus_compare(base_ref: str | None, repo_name: str, timeout: float = 2.0) -> tuple[str, list[str]]:
     if not base_ref:
         return "no_ref", []
@@ -177,7 +220,7 @@ def _enrich_item(item: dict, project_root: str, repo_name: str, base_ref: str | 
     if status == "ok" and changed_files and item["file_path"] in changed_files:
         processes.append("compare-range")
     item["gitnexus_status"] = status
-    item["tier_source"] = "gitnexus" if status == "ok" else "mtime"
+    item["tier_source"] = "gitnexus" if status == STATUS_OK else "mtime"
     item["symbols"] = list(dict.fromkeys(symbols))
     item["processes"] = list(dict.fromkeys(processes))
     item["cross_territory"] = _extract_cross_territory(item["file_path"], item["service_id"], project_root)
@@ -303,7 +346,7 @@ def territory_gitignore_report(project_root: str | None = None) -> list[dict]:
     report: list[dict] = []
     for service_id, service in registry.get("services", {}).items():
         for pattern in service.get("territory", []):
-            fs = [str(p.relative_to(root)) for p in root.glob(pattern) if p.is_file()]
+            fs = [str(p.relative_to(root)) for p in expand_globs(root, [pattern]) if p.is_file()]
             if not fs:
                 continue
             ignored = sorted(f for f in fs if f not in tracked)
@@ -348,7 +391,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
         if never_synced:
             floor = datetime.fromtimestamp(0, tz=timezone.utc)
             for pattern in territory:
-                for fp in root.glob(pattern):
+                for fp in expand_globs(root, [pattern]):
                     if fp.is_file() and datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc) > floor:
                         drifted.append({"service_id": service_id, "service_name": service.get("name", service_id), "file_path": str(fp.relative_to(root)), "last_sync": last_sync_str, "last_sync_ref": ref, "never_synced": True, "reason": REASON_INITIAL_SYNC})
             continue
@@ -374,7 +417,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
                     # uncommitted edits only (committed drift already covered by the ref).
                     floor = sync_time if sync_time is not None else datetime.fromtimestamp(0, tz=timezone.utc)
                     for pattern in territory:
-                        for fp in root.glob(pattern):
+                        for fp in expand_globs(root, [pattern]):
                             rel = str(fp.relative_to(root))
                             if rel in committed_set:
                                 continue
@@ -385,13 +428,13 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
             # marker never claims a precise ref range it could not compute.
             floor = sync_time if sync_time is not None else datetime.fromtimestamp(0, tz=timezone.utc)
             for pattern in territory:
-                for fp in root.glob(pattern):
+                for fp in expand_globs(root, [pattern]):
                     if fp.is_file() and datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc) > floor:
                         drifted.append({"service_id": service_id, "service_name": service.get("name", service_id), "file_path": str(fp.relative_to(root)), "last_sync": last_sync_str, "last_sync_ref": ref, "never_synced": False, "reason": REASON_RANGE_UNKNOWN})
             continue
         floor = sync_time if sync_time is not None else datetime.fromtimestamp(0, tz=timezone.utc)
         for pattern in territory:
-            for fp in root.glob(pattern):
+            for fp in expand_globs(root, [pattern]):
                 if fp.is_file() and datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc) > floor:
                     drifted.append({"service_id": service_id, "service_name": service.get("name", service_id), "file_path": str(fp.relative_to(root)), "last_sync": last_sync_str, "last_sync_ref": ref, "never_synced": False, "reason": REASON_MTIME})
     if not drifted:
@@ -421,16 +464,14 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
         use_gitnexus = False
     if not use_gitnexus:
         for item in drifted:
-            item["gitnexus_status"] = "disabled"
+            item["gitnexus_status"] = STATUS_DISABLED
             item["tier_source"] = "mtime"
             item["tier"] = "unknown"
         return drifted
     ok, reason = is_gitnexus_available(timeout=2.0)
     if not ok:
         for item in drifted:
-            item["gitnexus_status"] = "absent" if reason == "disabled by GITNEXUS_DISABLE" else ("no_ref" if item.get("last_sync_ref") is None else "cli_error")
-            item["tier_source"] = "mtime"
-            item["tier"] = "unknown"
+            apply_graph_availability(item, reason)
         print(f"gitnexus enrichment skipped: {reason}", file=sys.stderr)
         return drifted
     out = []
@@ -438,7 +479,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
         try:
             out.append(_enrich_item(item, project_root, _gitnexus_repo_name(project_root), item.get("last_sync_ref")))
         except Exception as exc:
-            item["gitnexus_status"] = "cli_error"
+            item["gitnexus_status"] = STATUS_CLI_ERROR
             item["tier_source"] = "mtime"
             item["tier"] = "unknown"
             print(f"gitnexus enrichment skipped for {item['file_path']}: {exc}", file=sys.stderr)

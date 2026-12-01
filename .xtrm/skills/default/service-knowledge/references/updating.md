@@ -76,8 +76,9 @@ Found 1 drifted service(s):
 - `tier_source=<graph> tier=cosmetic` → no semantic change; **fast-path to
   audited-and-unchanged**, just re-`sync`. Do not rewrite prose.
 - `tier=medium|high` → real change; proceed to triage below.
-- `tier_source=mtime` / `gitnexus_status=absent|no_ref|cli_error` → the graph could not
-  rule on it (no index / no `last_sync_ref` / CLI error). `tier=unknown` does **not** excuse
+- `tier_source=mtime` / `gitnexus_status=disabled|absent|no_ref|cli_error` → the graph could not
+  rule on it (`disabled` = the operator turned it off; `absent` = no binary; `no_ref` = nothing
+  to compare against; `cli_error` = the CLI failed). `tier=unknown` does **not** excuse
   semantic triage.
 
   **Migration note (read this before "fixing" the tier).** The scan's semantic tier is still

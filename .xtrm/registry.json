@@ -370,19 +370,15 @@
           "version": "0.15.3"
         },
         "service-knowledge/references/updating.md": {
-          "hash": "f77a4269566dba0e6b033175328baab98800180a8e05c7cc8a958ef587749179",
+          "hash": "65d6259eb5c5aa3862b5450c88e9fe6bc7dcea6b41b2ff1fbb0be8c17d72dbb7",
           "version": "0.15.3"
         },
         "service-knowledge/references/using.md": {
           "hash": "7427cacba8f306b9a3afffcc18d6fc8665a40017b8fefefb3c7adcab686ab6a1",
           "version": "0.15.3"
         },
-        "service-knowledge/scripts/.xtrm/state/service-knowledge/events.jsonl": {
-          "hash": "d62d1e5f2ca56af8c41298e7473aad0882b472a1b43f73c0a2beea821122b9e0",
-          "version": "0.15.3"
-        },
         "service-knowledge/scripts/bootstrap.py": {
-          "hash": "af140f3e237faad65184f61f69bb08a7d519ddf7b5603cd2ef6b18b4c6e7ac57",
+          "hash": "df19ae85325a0b3ae9965942351ed438e7873725620c543e6b8d33f9e3881db5",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/build_territory_index.py": {
@@ -430,7 +426,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/drift_detector.py": {
-          "hash": "b1e17eadc145238b447b881cad3f384e9aa450741fbd66171f5a2bec8dd5bcb5",
+          "hash": "b2a76ae6f2f4e34d1df659dacce120a3f5aeaf720cfb64467af1995fe49c8ec8",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/hook_prefilter.sh": {
@@ -446,7 +442,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/scaffolder.py": {
-          "hash": "c4d7f3c000122c6cdf0315ed9b7fa0a9e6196406fc9e23d9d44caa3243f480b4",
+          "hash": "1b16778a38ec3336006b3288f18bf303c8122955d343771d703bff488d10dba2",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/scope.py": {
@@ -461,16 +457,20 @@
           "hash": "dd506d14ae725b1b439670bce5a9cb1f7956e0446a2dc04aa8988a63d758637a",
           "version": "0.15.3"
         },
+        "service-knowledge/scripts/territory_glob.py": {
+          "hash": "a32a5fc58db13f1f8d1c58a3ca18a58ee17751d0f8798cde2a45f2edef4ec8f1",
+          "version": "0.15.3"
+        },
         "service-knowledge/scripts/umbrella_generator.py": {
-          "hash": "17dea0d8bbb3aaa687df5de69f6ada2656936c841e29708523c6c60e5bb369e3",
+          "hash": "96b2b788dfd41583b2581e85c4f2e931621108cd66a67cc90e9192a9477054bd",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/__init__.py": {
-          "hash": "94eb073bc4859185e6907e775840c7e58e5f164c013754d4542590a4d47d42b5",
+          "hash": "19f5d17580b74f71345b512c54376e5707fcacb779570d2b611f2aefef1bb90a",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/__main__.py": {
-          "hash": "02cdaae488ed21e89eacb0ea3546d2292c83854240df406b899384253ef304d8",
+          "hash": "db8f628564cc54a4cd4741d36b10a33935527787ef26ae1943fb5462ee4255e9",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/authority.py": {
@@ -494,7 +494,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/gate.py": {
-          "hash": "ab5604b0b63abcc01225ba8186519a24b06b508dec95b2f75ce9f0a40742ed7b",
+          "hash": "4b37306469c4a09b0cc3d25bb026d1b21da56ed44c600416999f838534b40d24",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/manifest.py": {
@@ -506,7 +506,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/source_corpus.py": {
-          "hash": "2a6f24c5ebddce1271937951886f4e853e831030aa9cc5cd68877d59aebab95d",
+          "hash": "68938f60db4e3fee8482ee7f3f23efdcf22a93de7b378d4e026ebc77b1992661",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/structural_validator.py": {
