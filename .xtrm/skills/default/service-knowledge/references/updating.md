@@ -70,13 +70,13 @@ engine, not to a tool choice:
 ```
 Found 1 drifted service(s):
   db-expert: src/db/users.ts (last sync: 2026-05-01T..Z)
-    gitnexus_status=ok tier_source=<graph> tier=high symbols=… processes=… cross_territory=…
+    graph_status=ok tier_source=<graph> tier=high symbols=… processes=… cross_territory=…
 ```
 
 - `tier_source=<graph> tier=cosmetic` → no semantic change; **fast-path to
   audited-and-unchanged**, just re-`sync`. Do not rewrite prose.
 - `tier=medium|high` → real change; proceed to triage below.
-- `tier_source=mtime` / `gitnexus_status=disabled|absent|no_ref|cli_error` → the graph could not
+- `tier_source=mtime` / `graph_status=disabled|absent|no_ref|cli_error` → the graph could not
   rule on it (`disabled` = the operator turned it off; `absent` = no binary; `no_ref` = nothing
   to compare against; `cli_error` = the CLI failed). `tier=unknown` does **not** excuse
   semantic triage.

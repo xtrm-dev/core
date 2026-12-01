@@ -370,7 +370,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/references/updating.md": {
-          "hash": "65d6259eb5c5aa3862b5450c88e9fe6bc7dcea6b41b2ff1fbb0be8c17d72dbb7",
+          "hash": "3a1a30f20a296bfb10f38dd521361eb3a79ba1b8a70d31adcc3f31c0e483616e",
           "version": "0.15.3"
         },
         "service-knowledge/references/using.md": {
@@ -426,7 +426,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/drift_detector.py": {
-          "hash": "b2a76ae6f2f4e34d1df659dacce120a3f5aeaf720cfb64467af1995fe49c8ec8",
+          "hash": "42c4d89f080bf15fa2062bfa99e87ad59517c9bdc73e848617c36e4ecb9b5db8",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/hook_prefilter.sh": {
@@ -438,7 +438,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/reconcile.py": {
-          "hash": "1dae04ab67c65cb268d63e4d84f9fe712d7a9706355403d4ca9865b6b67617cd",
+          "hash": "5a6a00ce94d4054596febcb547e9b6fe59ead0bdd526c57cb11b39a39bbc4d49",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/scaffolder.py": {
