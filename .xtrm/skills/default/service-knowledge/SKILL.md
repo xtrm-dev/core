@@ -4,7 +4,7 @@ description: >-
   Operational service-knowledge system for a project's services. One skill that
   creates, discovers, activates, updates, and scopes per-service expert skill
   packages (SKILL.md + diagnostic scripts + references), kept in sync with the
-  code via a GitNexus-aware drift engine. Use when onboarding to a service,
+  code via a drift engine with a semantic tier. Use when onboarding to a service,
   routing a task to the right expert, scaffolding a missing skill, or syncing a
   skill after the implementation drifted. Triggers: /service-knowledge,
   /creating-service-knowledge, /using-service-knowledge, /updating-service-knowledge,
@@ -110,16 +110,21 @@ Concept: `service-knowledge help verifier`. Standalone invocation:
 ## Navigate With the Graph, Not Just Globs
 
 The registry maps a service to its territory **globs** — enough to *find* the skill, not to
-understand cross-service reach. Once an expert is active, navigate with the **GitNexus** graph:
+understand cross-service reach. Once an expert is active, answer cross-cutting questions with
+**ast-grep** (code shapes, no index needed) and the **CodeGraph** CLI (call graph, fresh index only):
 
 | Question | Use |
 |---|---|
-| "What else breaks if I change this symbol?" | `gitnexus impact <symbol> --direction upstream` |
-| "Who calls / is called by this?" | `gitnexus context <symbol>` |
-| "Which service owns this execution flow?" | `gitnexus query "<concept>"` |
-| "Trace the full flow end to end" | `READ gitnexus://repo/<repo>/process/<name>` |
+| "What else breaks if I change this symbol?" | `codegraph impact <symbol> --depth 2` |
+| "Who calls / is called by this?" | `codegraph callers <symbol>` / `codegraph callees <symbol>` |
+| "Which service owns this execution flow?" | `codegraph explore "<concept>"` |
+| "Which tests does this change affect?" | `codegraph affected <files...>` |
 
-**Fallback:** with no GitNexus index, route by registry globs + `cross_territory` hints in drift
+**Gate:** `codegraph status --strict` must exit 0 before a graph-derived answer; otherwise run
+`codegraph sync` or answer without the graph. A missing or stale index means *unknown*, never
+"no callers".
+
+**Fallback:** with no code-graph index, route by registry globs + `cross_territory` hints in drift
 output. The graph is an enhancement, never a hard dependency.
 
 ---
@@ -147,10 +152,10 @@ All machinery scripts live together under `scripts/` (no cross-skill imports):
 
 | Script | Role |
 |---|---|
-| `bootstrap.py` | Path/registry resolvers (`get_project_root`, `get_pack_path`, `get_registry_path`), gitnexus helpers |
+| `bootstrap.py` | Path/registry resolvers (`get_project_root`, `get_pack_path`, `get_registry_path`), graph helpers |
 | `scaffolder.py` | Phase-1 skeleton from compose/Dockerfile/deps |
 | `deep_dive.py` | Service-type classification + Phase-2 research agenda |
-| `drift_detector.py` | GitNexus-aware drift scan / sync / `check-hook` |
+| `drift_detector.py` | Drift scan / sync / `check-hook`, with a semantic tier when a graph index exists |
 | `skill_migrator.py` | Upgrade a pre-devops SKILL.md to the current section contract (idempotent, SEMANTIC-preserving) |
 | `cataloger.py` | Session-start service catalog injection |
 | `skill_activator.py` | PreToolUse territory → load-skill enforcement |

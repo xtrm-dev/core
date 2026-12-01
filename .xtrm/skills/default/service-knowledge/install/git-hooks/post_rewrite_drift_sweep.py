@@ -17,7 +17,7 @@ Contract (XTRM-641 §3-§4, B2 touches gate carried over):
     territory glob. Tracked-only: ``git diff --name-only`` intersected with
     ``git ls-files`` — untracked agent scratch dirs (``.pi/``,
     ``.specialists/``) can never match.
-  - Marker-only: no index rebuild, no mtime/scan_detector scan, no gitnexus
+  - Marker-only: no index rebuild, no mtime/scan_detector scan, no graph call
     fan-out. The marker carries ``trigger, range, reason, services,
     timestamp``; an existing marker keeps its earliest range start.
   - Reasons: ``ref-range`` (resolved diff touched), ``initial-sync-needed``

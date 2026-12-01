@@ -56,39 +56,41 @@ Use '/updating-service-knowledge' to sync the Database Expert documentation.
 > proactive signal; these touches-gated sweeps are the guaranteed backstop so drift can no
 > longer accumulate silently.
 
-### Step 1 — Scan for all drift (gitnexus-default)
+### Step 1 — Scan for all drift (semantic tier when a graph index exists)
 
 ```bash
 python3 "$CLAUDE_PROJECT_DIR/.xtrm/skills/default/service-knowledge/scripts/drift_detector.py" scan
 ```
 
-`scan` uses **gitnexus by default**: a cheap mtime walk pre-filters candidates, then a
-committed-range gitnexus `compare` (`last_sync_ref..HEAD`) tiers each drift. Every line
-carries explicit provenance — **read the tier before doing any work**:
+`scan` pre-filters candidates with a cheap mtime walk, then asks the local code-graph CLI to
+tier the committed range (`last_sync_ref..HEAD`) semantically. Every line carries explicit
+provenance — **read the tier before doing any work**. Field names below are historical and
+belong to the engine, not to a tool choice:
 
 ```
 Found 1 drifted service(s):
   db-expert: src/db/users.ts (last sync: 2026-05-01T..Z)
-    gitnexus_status=ok tier_source=gitnexus tier=high symbols=… processes=… cross_territory=…
+    gitnexus_status=ok tier_source=<graph> tier=high symbols=… processes=… cross_territory=…
 ```
 
-- `tier_source=gitnexus tier=cosmetic` → no semantic change; **fast-path to
+- `tier_source=<graph> tier=cosmetic` → no semantic change; **fast-path to
   audited-and-unchanged**, just re-`sync`. Do not rewrite prose.
 - `tier=medium|high` → real change; proceed to triage below.
 - `tier_source=mtime` / `gitnexus_status=absent|no_ref|cli_error` → the graph could not
   rule on it (no index / no `last_sync_ref` / CLI error). `tier=unknown` does **not** excuse
-  semantic triage. **Repair gitnexus first**, then re-triage: `npx gitnexus analyze` to build
-  the index, and `xt update --apply` if the machinery/`last_sync_ref` is missing (a
+  semantic triage. **Repair the graph tier first**, then re-triage: `codegraph status --strict`
+  must exit 0 (`codegraph sync` when the index is behind), and `xt update --apply` if the machinery/`last_sync_ref` is missing (a
   `drift_detector not available` / `absent` signal almost always means the consumer is
-  un-updated, not that the audit may be downgraded — xtrm-0p7bp). Only if gitnexus genuinely
+  un-updated, not that the audit may be downgraded — xtrm-0p7bp). Only if the graph genuinely
   cannot run do you drop to manual reads — and a service triaged that way **cannot** be
   labelled `audited-and-unchanged` (see the verdict taxonomy below); it gets the weaker
-  `synced (string-level only)` verdict. The fallback is visible, never silent. (`--no-gitnexus`
+  `synced (string-level only)` verdict. The fallback is visible, never silent. (`--no-gitnexus`, the flag name the engine still uses,
   forces mtime-only and likewise forbids the strong verdict.)
 
 > **Hard rule — a tooling failure is not a license to skip semantics.** A failed/absent
-> `drift_detector` pre-script means *fall back to gitnexus directly* (`gitnexus_detect_changes`
-> / `gitnexus_impact`, or the CLI), **never** to grep-only string hunting. Grep is a secondary
+> `drift_detector` pre-script means *fall back to the graph CLI directly* (`git diff --name-only
+> <base>..HEAD | codegraph affected --stdin`, then `codegraph impact` on the changed symbols),
+> **never** to grep-only string hunting. Grep is a secondary
 > cross-check, never the basis for an "unchanged" verdict.
 
 ### Worktree gotchas (read before trusting any scan output)
@@ -165,15 +167,16 @@ python3 "$CLAUDE_PROJECT_DIR/.xtrm/skills/default/service-knowledge/scripts/skil
 It inserts missing canonical sections in contract order, preserves the
 `<!-- SEMANTIC_START/END -->` block byte-for-byte, and is idempotent.
 
-### Step 3 — Triage semantically with gitnexus first
+### Step 3 — Triage semantically with the graph first
 
 Lead with the graph, not raw file reads. Use the tier/symbols/processes from Step 1, then
-confirm with gitnexus and only drop to Serena for body-level detail:
+confirm with the graph and only drop to Serena for body-level detail:
 
 ```
-gitnexus detect_changes --scope compare --base-ref <last_sync_ref> --repo <name>   # what changed
-gitnexus impact <symbol> --direction upstream                                       # blast radius
-gitnexus context <symbol>                                                           # callers/callees/flows
+git diff --name-only <last_sync_ref>..HEAD | codegraph affected --stdin   # changed files -> affected tests
+codegraph impact <symbol> --depth 2                                       # blast radius
+codegraph callers <symbol>                                                # callers
+# a structural question about the change: ast-grep -p '<pattern>' -l <lang>
 # then, only if needed:
 serena find_symbol(<changed-function>, include_body=True)
 ```
@@ -184,7 +187,7 @@ verdict — either rewrite the affected section or justify leaving it (cite the 
 ### Step 4 — Update the skill documentation
 
 - Update the **Failure Modes** (symptom/cause/fix) table when new exception handlers appear.
-- Refresh **Data Flows** from the gitnexus process/query graph when producer→sink paths change.
+- Refresh **Data Flows** from `codegraph explore` / `codegraph node` when producer→sink paths change.
 - Update **Cross-Service Health Check** / **Deploy & Runbook** when ops surface changes.
 - Update log patterns in `scripts/log_hunter.py` if new log strings found.
 - Update `territory` / sync fields in `service-registry.json` if scope expanded.
@@ -264,13 +267,13 @@ never claim the stronger verdict on weaker evidence.
 
 | Verdict | Earned when | Forbidden when |
 |---|---|---|
-| `audited-and-unchanged` | gitnexus-backed triage ran and confirmed the SKILL.md's Architecture / Data-Flow / Failure-Mode symbols still exist with the documented signatures and no new flows/error-patterns appeared | gitnexus was unavailable, the index was stale and not rebuilt, or you only grepped for strings — **string-level evidence can never back an "unchanged" verdict** |
-| `updated` | gitnexus triage found real drift and you corrected the affected SKILL.md sections | — |
-| `synced (string-level only, no semantic verification)` | you could only do a string/path check (gitnexus genuinely unrunnable after a repair attempt) — paths/containers/env are correct but symbols/flows were NOT verified | you actually ran gitnexus (use the stronger label) |
+| `audited-and-unchanged` | graph-backed triage ran and confirmed the SKILL.md's Architecture / Data-Flow / Failure-Mode symbols still exist with the documented signatures and no new flows/error-patterns appeared | the graph was unavailable, the index was stale and not rebuilt, or you only grepped for strings — **string-level evidence can never back an "unchanged" verdict** |
+| `updated` | graph triage found real drift and you corrected the affected SKILL.md sections | — |
+| `synced (string-level only, no semantic verification)` | you could only do a string/path check (the graph genuinely unrunnable after a repair attempt) — paths/containers/env are correct but symbols/flows were NOT verified | you actually ran the graph (use the stronger label) |
 
-If gitnexus cannot run even after `npx gitnexus analyze` + `xt update --apply`, that is a
+If the graph cannot run even after a `codegraph sync`/`init` attempt + `xt update --apply`, that is a
 **blocker** for any "unchanged" claim: stamp the weaker `synced (string-level only)` verdict,
-record the gap, and leave the service flagged for a follow-up gitnexus pass. Do not stamp
+record the gap, and leave the service flagged for a follow-up graph pass. Do not stamp
 `last_sync_ref` as if a semantic audit happened.
 
 ---
@@ -279,7 +282,7 @@ record the gap, and leave the service flagged for a follow-up gitnexus pass. Do 
 
 ### New error pattern added to codebase
 
-1. `gitnexus detect_changes --scope compare --base-ref <last_sync_ref> --repo <name>` to see the changed symbols, then `gitnexus context <handler>` for the flow
+1. `git diff --name-only <last_sync_ref>..HEAD | codegraph affected --stdin` to see the changed files, then `codegraph node <handler>` for the flow
 2. Add to `scripts/log_hunter.py` PATTERNS list with correct severity
 3. Update the **Failure Modes** (symptom/cause/fix) table in SKILL.md
 
@@ -291,7 +294,7 @@ record the gap, and leave the service flagged for a follow-up gitnexus pass. Do 
 
 ### Major refactor changes conventions
 
-1. `gitnexus impact <symbol> --direction upstream` to scope the blast radius; `get_symbols_overview` only on the files it flags
+1. `codegraph impact <symbol> --depth 2` to scope the blast radius; `get_symbols_overview` only on the files it flags
 2. Rewrite the relevant SKILL.md sections (Architecture / Data Flows)
 3. Update health_probe.py if table structure or ports changed
 
@@ -314,8 +317,8 @@ Avoid:
 ```
 ✅ Skill Synced: `<service-id>`
 
-Verdict: updated   (or: audited-and-unchanged [gitnexus-backed] | synced (string-level only))
-Triage: gitnexus detect_changes/impact on <symbols>   (or: gitnexus UNAVAILABLE — string-level only)
+Verdict: updated   (or: audited-and-unchanged [graph-backed] | synced (string-level only))
+Triage: codegraph affected/impact on <symbols>   (or: GRAPH UNAVAILABLE — string-level only)
 
 Updated:
 - log_hunter.py: added 2 new patterns from exception handlers
@@ -326,7 +329,7 @@ Next sync: triggers on next modification to <territory-patterns>
 ```
 
 The `Verdict` and `Triage` lines are mandatory: the reviewer reads them to confirm an
-`audited-and-unchanged` claim is gitnexus-backed, not grep-inflated.
+`audited-and-unchanged` claim is graph-backed, not grep-inflated.
 
 ---
 

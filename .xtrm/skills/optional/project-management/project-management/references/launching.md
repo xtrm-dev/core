@@ -86,7 +86,7 @@ change. Check a worker's first journal entry after launch rather than trusting t
 - The worktree is made in the repo of the current directory. Another repo: `(cd ~/dev/<repo> && xt claude <name> --window --prompt '...')`. `xt codex`
   starts only from the main checkout.
 - `--prompt` starts the session; a leading `/<skill>` loads a skill on turn 1. Builder skills:
-  `/using-xtrm /multiplexing /engineering-quality /gitnexus`. Investigator: `/using-xtrm /multiplexing /service-knowledge /sre-ops`; add
+  `/using-xtrm /multiplexing /engineering-quality /code-graph`. Investigator: `/using-xtrm /multiplexing /service-knowledge /sre-ops`; add
   `/using-substrate` if the runtime lacks it.
 - A prompt names skills, the issue ref, "report with `SendMessage` and journal on your issue" and `/goal`:
   `xt claude <name> --window --prompt '<skills> Resume CORE-2401 and follow its contract. Report with SendMessage and journal on your issue. /goal ...'`
