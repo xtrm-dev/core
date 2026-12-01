@@ -457,7 +457,14 @@ def is_gitnexus_available(timeout: float = 2.0) -> tuple[bool, str]:
     # Resolve the binary before probing: `npx` resolves from the npm cache and a global
     # install even when the project has none, so a probe alone reported (True, "ok") on a
     # host where the tool is retired. Absent must be a fact, not an inference.
-    if shutil.which("gitnexus") is None:
+    #
+    # Check the same three places `npx --no-install` looks, in the same order: the project's
+    # own node_modules/.bin (normally NOT on PATH), then a global install on PATH.
+    candidates = [
+        Path.cwd() / "node_modules" / ".bin" / "gitnexus",
+        Path(__file__).resolve().parents[4] / "node_modules" / ".bin" / "gitnexus",
+    ]
+    if shutil.which("gitnexus") is None and not any(c.exists() for c in candidates):
         return False, "absent"
     try:
         probe = run_gitnexus_json(["detect_changes", "--scope", "unstaged"], timeout=timeout)
