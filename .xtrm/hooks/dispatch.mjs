@@ -4,7 +4,7 @@
 // Claude Code runs every registered hook command as its own process. The xt
 // template used to register up to five separate node/python processes per
 // tool call (boundary, agent guard, quality-check.cjs, quality-check.py,
-// gitnexus hook, tool logger). On a CPU-saturated host that interpreter
+// tool logger). On a CPU-saturated host that interpreter
 // fan-out alone costs ~0.6 s CPU per tool call (MMD-2235, CORE-2339).
 //
 // This dispatcher replaces the per-hook registrations for PreToolUse,
@@ -31,9 +31,6 @@
 //                                                worktree a live process or
 //                                                tmux pane is using)
 //   post    (all)                              → xtrm-tool-logger (in-process)
-//           Bash|Grep|Read|Glob + Serena tools → gitnexus enrichment (augment
-//                                                child only when a pattern is
-//                                                extracted and not cached)
 //           Edit|Write|MultiEdit|NotebookEdit  → quality check: in-process
 //                                                quality-check.cjs for JS/TS,
 //                                                quality-check.py child for
@@ -70,7 +67,7 @@
 //
 // Module loading is deliberately lazy per mode/branch: node's own startup is
 // the floor (~45 ms CPU on a loaded host), and pre-edit calls must not pay
-// for the sqlite native module or the gitnexus CJS bridge they never use.
+// for the sqlite native module they never use.
 
 import { spawn } from 'node:child_process';
 import { writeSync } from 'node:fs';
@@ -110,10 +107,9 @@ const DEADLINE_AT = Date.now() + WATCHDOG_MS;
 const MAX_STDIN_BYTES = 32 * 1024 * 1024;
 
 // Tool routing lives in hook-routing.mjs so it can be pinned by tests against the
-// policy matchers and the gitnexus hook's own tool names.
+// policy matchers.
 const EDIT_TOOLS = new Set(ROUTING.EDIT_TOOLS);
 const PRE_TOOLS = new Set(ROUTING.PRE_TOOLS);
-const GITNEXUS_TOOLS = new Set(ROUTING.GITNEXUS_TOOLS);
 const JS_EXTS = new Set(ROUTING.JS_EXTS);
 
 // Set when the watchdog may fire, so its exit can be made diagnosable.
@@ -287,17 +283,7 @@ async function runPost(input, rawPayload) {
     logToolCall(input);
   } catch { /* never affects behavior */ }
 
-  // 2. GitNexus enrichment — only for the tools the old matcher covered.
-  //    augment children spawn only when a pattern is extracted and uncached.
-  if (GITNEXUS_TOOLS.has(toolName)) {
-    try {
-      const { enrich } = require('./gitnexus/gitnexus-hook.cjs');
-      const out = enrich(input);
-      if (out) writeSync(1, out);
-    } catch { /* graceful failure — always exit 0, as before */ }
-  }
-
-  // 3. Quality check — at most one extra process, and only when the edited
+  // 2. Quality check — at most one extra process, and only when the edited
   //    file's language warrants it.
   if (EDIT_TOOLS.has(toolName)) {
     const plan = qualityPlan(input.tool_input);

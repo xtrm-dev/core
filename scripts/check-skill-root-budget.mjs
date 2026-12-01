@@ -20,7 +20,7 @@ const BUDGETS = {
   // Vendored tool package: root router plus references/, scripts/ and the
   // installer machinery its project-level consumers call by path.
   'service-knowledge':         240,
-  gitnexus:                     120,
+  'code-graph':                 120,
   'skill-creator':              180,
   'find-skills':                140,
   'goal-prompt':                180,

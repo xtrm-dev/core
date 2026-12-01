@@ -24,7 +24,7 @@ Measurement model:
     node/python wait on theirs). Fire-and-forget detached children are not
     waited and therefore not counted.
   - Process spawns are counted with PATH shims: every PATH-resolved
-    interpreter (node, python3, bash, sh, gitnexus, ...) is intercepted by a
+    interpreter (node, python3, bash, sh, ...) is intercepted by a
     counting shim that logs one line and execs the real binary. The bash -c
     shell itself is counted this way, matching one shell process per hook
     command. Bin binaries invoked by absolute path cannot be shimmed and are
@@ -68,7 +68,7 @@ EVENT_NAMES = {
 }
 
 # Interpreters that get counting shims that EXEC the real binary.
-COUNT_EXEC = ["node", "python3", "python", "bash", "sh", "gitnexus", "ruff", "mypy", "tsc", "eslint"]
+COUNT_EXEC = ["node", "python3", "python", "bash", "sh", "ruff", "mypy", "tsc", "eslint"]
 # Commands that are counted but never executed (side-effect safety).
 COUNT_ONLY = ["xt", "xtmux", "tmux"]
 

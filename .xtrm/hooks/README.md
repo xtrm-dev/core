@@ -15,7 +15,6 @@ the guard modules as the single source of truth for their decisions:
 - `xtrm-session-logger.mjs` → `logSessionStart(input)`
 - `quality-check-env.mjs` → `envCheck(input)`
 - `worktree-reap-sweep.mjs` → `reapSweep(input)`
-- `gitnexus/gitnexus-hook.cjs` → `enrich(input)`
 - `quality-check.cjs` → `main(input)` (in-process, JS/TS only)
 
 Each of those files still works standalone (same stdin/exit contract), so
@@ -42,15 +41,9 @@ Measure before/after with `scripts/hook-bench/bench.py` (see its README).
 
 Hooks intercept specific events in the Claude Code lifecycle. Following architecture decisions in v2.0.0+, the hook ecosystem is designed exclusively for Claude Code.
 
-*Note: In v2.1.15+, several older hooks (`skill-suggestion.py`, `skill-discovery.py`, `gitnexus-impact-reminder.py`, and `type-safety-enforcement.py`) were removed or superseded by native capabilities, CLI commands, and consolidated quality gates.*
+*Note: In v2.1.15+, several older hooks (`skill-suggestion.py`, `skill-discovery.py`, and `type-safety-enforcement.py`) were removed or superseded by native capabilities, CLI commands, and consolidated quality gates.*
 
 ## Project Hooks
-
-### gitnexus-hook.cjs
-
-**Purpose**: Enriches tool calls with knowledge graph context via `gitnexus augment`. Now supports Serena tools and uses a deduplication cache for efficiency.
-
-**Trigger**: PostToolUse (Grep|Glob|Bash|Serena edit tools)
 
 ### agent-host-reporter.mjs
 
