@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validate } from '@xtrm/contracts';
 
 import {
@@ -10,6 +10,8 @@ import {
     renderOutcomeArgv,
     sanitizeRuntimeVersion,
 } from '../core/launch-outcome.js';
+import { WORKERS_REQUIRES_SESSION } from '../utils/tmux-placement.js';
+import { launchWorktreeSession, outcomePlacement } from '../utils/worktree-session.js';
 
 describe('detached launch command outcome', () => {
     it.each(['pi', 'claude'] as const)('builds a valid %s outcome with exact next actions', (runtime) => {
@@ -177,10 +179,12 @@ describe('detached launch command outcome', () => {
         expect(checkStructuredLaunchOptions({ json: false, attach: true, reuse: true })).toEqual({ ok: true });
         expect(checkStructuredLaunchOptions({ json: true, attach: true, reuse: false })).toEqual({
             ok: false,
+            reasonCode: 'json_requires_no_attach',
             error: '--json requires --no-attach',
         });
         expect(checkStructuredLaunchOptions({ json: true, attach: false, reuse: true })).toEqual({
             ok: false,
+            reasonCode: 'json_reuse_conflict',
             error: '--json cannot be combined with --reuse',
         });
         expect(checkStructuredLaunchOptions({ json: true, attach: false, reuse: false })).toEqual({ ok: true });
@@ -191,6 +195,7 @@ describe('detached launch command outcome', () => {
             sessionSlug: `group/${'a'.repeat(251)}`,
         })).toEqual({
             ok: false,
+            reasonCode: 'invalid_session_slug',
             error: 'xtrm.command-outcome.v1: invalid sessionSlug',
         });
     });
@@ -203,6 +208,7 @@ describe('detached launch command outcome', () => {
             json: true, attach: false, reuse: false, role: true, insideTmux: true,
         })).toEqual({
             ok: false,
+            reasonCode: 'role_requires_new_session',
             error: '--no-attach requires --new-session for role launches inside tmux',
         });
         expect(checkStructuredLaunchOptions({
@@ -307,7 +313,7 @@ describe('detached launch command outcome', () => {
         const outcome = buildRefusedLaunchOutcome({
             runtime: 'claude',
             reasonCode: 'workers_requires_session',
-            summary: '--workers requires a tmux session: pass --session <name>, or set "session" in the launch config',
+            summary: WORKERS_REQUIRES_SESSION,
             placement: 'window',
         });
         expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
@@ -376,6 +382,92 @@ describe('detached launch command outcome', () => {
 
         expect(outcome.side_effects[0]?.id).toBe(sessionSlug);
         expect(outcome.side_effects.every((effect) => effect.id == null || effect.id.length <= 256)).toBe(true);
+        expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
+    });
+});
+
+describe('invalid layout refusal (CORE-2851)', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each(['pi', 'claude'] as const)('answers a --json %s launch with one invalid_layout outcome', async (runtime) => {
+        const previousCompat = process.env.XTRM_SKIP_RUNTIME_COMPAT;
+        process.env.XTRM_SKIP_RUNTIME_COMPAT = '1';
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => { stdout.push(String(chunk)); return true; }) as never);
+        vi.spyOn(console, 'error').mockImplementation(((message: string) => { stderr.push(String(message)); }) as never);
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`exit:${code}`);
+        }) as never);
+        try {
+            await expect(launchWorktreeSession({
+                runtime,
+                name: 'bad-layout',
+                json: true,
+                layout: 'bad layout',
+            })).rejects.toThrow('exit:1');
+        } finally {
+            if (previousCompat === undefined) delete process.env.XTRM_SKIP_RUNTIME_COMPAT;
+            else process.env.XTRM_SKIP_RUNTIME_COMPAT = previousCompat;
+        }
+
+        const lines = stdout.join('').split('\n').filter(Boolean);
+        expect(lines).toHaveLength(1);
+        const outcome = JSON.parse(lines[0]);
+        expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
+        expect(outcome).toMatchObject({
+            schema_version: 'xtrm.command-outcome.v1',
+            status: 'rejected',
+            reason_code: 'invalid_layout',
+            runtime: { name: runtime, version: null },
+        });
+        expect(outcome.summary).toContain("invalid tmux layout 'bad layout'");
+        expect(stderr.join(' ')).toContain("invalid tmux layout 'bad layout'");
+        expect(exitSpy).toHaveBeenCalledWith(1);
+    });
+
+    it.each(['pi', 'claude'] as const)('keeps the red stderr refusal for a plain %s launch', async (runtime) => {
+        const previousCompat = process.env.XTRM_SKIP_RUNTIME_COMPAT;
+        process.env.XTRM_SKIP_RUNTIME_COMPAT = '1';
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => { stdout.push(String(chunk)); return true; }) as never);
+        vi.spyOn(console, 'error').mockImplementation(((message: string) => { stderr.push(String(message)); }) as never);
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`exit:${code}`);
+        }) as never);
+        try {
+            await expect(launchWorktreeSession({
+                runtime,
+                name: 'bad-layout',
+                layout: 'bad layout',
+            })).rejects.toThrow('exit:1');
+        } finally {
+            if (previousCompat === undefined) delete process.env.XTRM_SKIP_RUNTIME_COMPAT;
+            else process.env.XTRM_SKIP_RUNTIME_COMPAT = previousCompat;
+        }
+
+        expect(stdout.join('')).toBe('');
+        expect(stderr.join(' ')).toContain("invalid tmux layout 'bad layout'");
+        expect(exitSpy).toHaveBeenCalledWith(1);
+    });
+});
+
+describe('named-window placement outcome (CORE-2851)', () => {
+    it('reports a named-window placement as a window, not a session', () => {
+        const placement = outcomePlacement('named-window');
+        expect(placement).toBe('window');
+
+        const outcome = buildRefusedLaunchOutcome({
+            runtime: 'pi',
+            reasonCode: 'launch_failed_after_provisioning',
+            summary: 'launch failed',
+            placement,
+        });
+        expect(outcome.authoritative_mutation).toEqual({
+            completed: false,
+            kind: 'interactive-session.window-created',
+        });
         expect(validate('xtrm.command-outcome.v1', outcome)).toMatchObject({ valid: true, errors: [] });
     });
 });

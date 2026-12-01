@@ -160,7 +160,7 @@ describe('xt/tmux launcher session-identity propagation', () => {
   // XTRM_SESSION_ID/NAME are here because an agent shell exports them: without
   // the delete, a direct launch inherits the caller's session and the
   // non-fabrication test fails for the environment, not for the product.
-  const DISPATCH_KEYS = ['SUBSTRATE_HOLDER', 'XTRM_AGENT_NAME', 'XTRM_DISPATCHER_NAME', 'XTRM_DISPATCHER_ADDRESS', 'XTRM_PARENT_SESSION_ID', 'XTRM_PARENT_PANE_ID', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME', 'TMUX_PANE'];
+  const DISPATCH_KEYS = ['SUBSTRATE_HOLDER', 'XTRM_AGENT_NAME', 'XTRM_DISPATCHER_NAME', 'XTRM_DISPATCHER_ADDRESS', 'XTRM_DISPATCHER_PARTICIPANT', 'XTRM_PARENT_SESSION_ID', 'XTRM_PARENT_PANE_ID', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME', 'TMUX_PANE'];
 
   // CORE-2390: the test worker's parent pid is a "Claude session" with a
   // socket, and the launching env carries a dispatcher's own holder.
@@ -175,8 +175,12 @@ describe('xt/tmux launcher session-identity propagation', () => {
 
   function expectDispatcher(env: Record<string, string> | null | undefined, holder: string): void {
     expect(env?.['SUBSTRATE_HOLDER']).toBe(holder);
-    expect(env?.['XTRM_DISPATCHER_NAME']).toBe('coord-1');
-    expect(env?.['XTRM_DISPATCHER_ADDRESS']).toBe('uds:/run/user/1000/cc-socks/77.sock');
+    // CORE-2831: the caller's own holder is the declared dispatcher; no live
+    // session carries that holder, so the display name is the participant and
+    // the address stays absent.
+    expect(env?.['XTRM_DISPATCHER_NAME']).toBe('coord-1-self');
+    expect(env?.['XTRM_DISPATCHER_PARTICIPANT']).toBe('coord-1-self');
+    expect(env?.['XTRM_DISPATCHER_ADDRESS']).toBeUndefined();
   }
 
   beforeEach(async () => {
@@ -785,22 +789,21 @@ describe('xt/tmux launcher session-identity propagation', () => {
       const command = args[args.length - 1] ?? '';
       const exported = envPairs(args);
       const absent = DISPATCHER_ENV_KEYS.filter((key) => (exported[key] ?? '').trim() === '');
-      // Only the keys this launch genuinely has no value for are unset; a resolved
-      // dispatcher's name/address are exported and never unset.
-      expect(exported['XTRM_DISPATCHER_NAME']).toBe('coord-1');
+      // Only the keys this launch genuinely has no value for are unset; the
+      // declared participant's name is exported, while its unknown address is
+      // cleared instead of being inherited from the pane's process.
+      expect(exported['XTRM_DISPATCHER_NAME']).toBe('coord-1-self');
       expect(command).not.toContain("-u 'XTRM_DISPATCHER_NAME'");
-      expect(command).not.toContain("-u 'XTRM_DISPATCHER_ADDRESS'");
+      expect(command).not.toContain("-u 'XTRM_DISPATCHER_PARTICIPANT'");
+      expect(command).toContain("-u 'XTRM_DISPATCHER_ADDRESS'");
       for (const key of absent) expect(command).toContain(`-u '${key}'`);
     });
 
-    it('no dispatcher: only the holder is exported, inherited holder never leaks', async () => {
+    it('CORE-2831: without a flag the caller holder is the declared dispatcher', async () => {
       process.env.SUBSTRATE_HOLDER = 'someone-else';
       installMock(h);
       const { launchWorktreeSession } = await import('../utils/worktree-session.js');
 
-      // CORE-2726 fix 4: the walk is pinned to an empty process table and an
-      // unreadable environment, so this stays deterministic instead of resolving
-      // whatever agent session the developer's own shell hangs under.
       await expect(launchWorktreeSession({
         runtime: 'pi',
         name: 'dwk7',
@@ -808,7 +811,8 @@ describe('xt/tmux launcher session-identity propagation', () => {
       })).rejects.toThrow('exit:0');
 
       expect(h.piSpawnEnv?.['SUBSTRATE_HOLDER']).toBe('dwk7');
-      expect(h.piSpawnEnv?.['XTRM_DISPATCHER_NAME']).toBeUndefined();
+      expect(h.piSpawnEnv?.['XTRM_DISPATCHER_NAME']).toBe('someone-else');
+      expect(h.piSpawnEnv?.['XTRM_DISPATCHER_PARTICIPANT']).toBe('someone-else');
       expect(h.piSpawnEnv?.['XTRM_DISPATCHER_ADDRESS']).toBeUndefined();
     });
   });

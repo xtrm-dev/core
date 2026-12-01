@@ -12,9 +12,9 @@ itself, `xt` resolves the dispatcher and exports to the worker, with no typing:
 | Variable | Value |
 |---|---|
 | `SUBSTRATE_HOLDER` | `<slug>`; overrides the coordinator's own value |
-| `XTRM_DISPATCHER_NAME` | the nearest ancestor session registered in `~/.claude/sessions/` (Claude Code, or Pi with pi-claude-link); display only |
-| `XTRM_DISPATCHER_PARTICIPANT` | that ancestor's own `SUBSTRATE_HOLDER`: the name a worker addresses by `SendMessage` and claims by; never a display name |
-| `XTRM_DISPATCHER_ADDRESS` | `uds:<messagingSocketPath>` of that session |
+| `XTRM_DISPATCHER_PARTICIPANT` | `--dispatcher <participant>` when given, else the caller's own `SUBSTRATE_HOLDER`: the name a worker addresses by `SendMessage` and claims by; never a display name and never an ancestor |
+| `XTRM_DISPATCHER_NAME` | display name of the live session holding that participant, else the participant itself |
+| `XTRM_DISPATCHER_ADDRESS` | `uds:<messagingSocketPath>` of that live session, when it publishes one |
 | `XTRM_PARENT_SESSION_ID`, `XTRM_PARENT_PANE_ID` | the coordinator's tmux session and pane |
 
 The launch also records the dispatcher on the Issue's ExecutionBinding (`sb provenance dispatch --dispatcher-participant/--dispatcher-session`), and remembers that binding's id in the worktree's `.xtrm/session-meta.json`. After a pause, `xt attach` restores the dispatcher from THAT binding, refreshed against the live sessions by participant: a restarted lead is found again, and an absent one leaves the keys absent. It never adopts the attacher's own dispatcher, and it does not fall back to "the newest binding on the Issue", so two workers on one Issue each get their own. A binding participant that is not a Substrate label, or a registry name carrying control characters, is omitted rather than exported (CORE-2740).
@@ -26,7 +26,7 @@ worker's own run identity is its runtime session id: `PI_SESSION_ID` for Pi, the
 Claude session id for Claude. A PR marker's `run=` takes that id, never
 `XTRM_SESSION_ID` (CORE-2619; the `gh` shim refuses a `$N` run=).
 
-Unknown values are absent. When no ancestor is registered, inherited `XTRM_DISPATCHER_*` is used.
+Without `--dispatcher` or a caller `SUBSTRATE_HOLDER`, every dispatcher value is absent: launch never inspects an ancestor process and never inherits `XTRM_DISPATCHER_*`. A host that started under `env -i` therefore cannot stamp a dispatcher it did not declare.
 The worker's session-start primer names the dispatcher and the reply address.
 
 **Manual recipe (no dispatcher identity).** The recipe below makes the tmux server, not the

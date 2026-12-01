@@ -395,7 +395,12 @@ async function runLaunch(h: LaunchHarness, opts: Record<string, unknown>): Promi
     return result;
 }
 
-beforeEach(() => mocked.spawnSync.mockReset());
+beforeEach(() => {
+    mocked.spawnSync.mockReset();
+    // The pane-unset contract below depends on the caller env; a developer shell
+    // exporting a launch identity must not turn into an extra unset or role.
+    for (const key of ['XTRM_ROLE', 'SPECIALISTS_JOB_ID', 'XTRM_SUPERVISOR_LAUNCH']) delete process.env[key];
+});
 afterEach(() => {
     vi.restoreAllMocks();
     process.chdir(originalCwd);
@@ -1236,6 +1241,7 @@ describe('launch records the dispatcher on the Substrate binding (CORE-2728)', (
             attach: false,
             skills: [],
             dispatcherDeps: dispatcherDeps(h),
+            dispatcherParticipant: 'g04z',
         });
         // The issue assignee probe fails in this hermetic harness; the launch itself succeeds.
         expect(r.error).toMatch(/exit:0/);
@@ -1292,6 +1298,7 @@ describe('launch records the dispatcher on the Substrate binding (CORE-2728)', (
             attach: false,
             skills: [],
             dispatcherDeps: dispatcherDeps(h),
+            dispatcherParticipant: 'g04z',
         });
         expect(r.error).toMatch(/exit:0/);
         expect(fs.readJsonSync(path.join(h.worktreePath, '.xtrm', 'session-meta.json'))).toMatchObject({
@@ -1323,6 +1330,7 @@ describe('launch records the dispatcher on the Substrate binding (CORE-2728)', (
                 attach: false,
                 skills: [],
                 dispatcherDeps: dispatcherDeps(h),
+                dispatcherParticipant: 'g04z',
             });
         } finally {
             stderrSpy.mockRestore();
@@ -1360,6 +1368,38 @@ describe('launch records the dispatcher on the Substrate binding (CORE-2728)', (
         expect(sbCalls[0].argv).toEqual(['provenance', 'dispatch', 'CORE-2728', '--workspace', h.worktreePath]);
         expect(sbCalls[0].argv).not.toContain('--dispatcher-participant');
         expect(sbCalls[0].argv).not.toContain('--dispatcher-session');
+    });
+
+    it('CORE-2831: env -i with only XTRM_SESSION_SOCKET leaves @agent_dispatcher unset', async () => {
+        const h = harnessOpts();
+        const r = await runLaunch(h, {
+            name: 'demo',
+            runtime: 'claude',
+            role: 'sync-role',
+            issue: 'CORE-2728',
+            newSession: true,
+            attach: false,
+            skills: [],
+            // The ancestor fixture still resolves: the old walk would stamp g04z.
+            // The launch env is exactly `env -i XTRM_SESSION_SOCKET=...`.
+            dispatcherDeps: dispatcherDeps(h, { env: { XTRM_SESSION_SOCKET: '/tmp/xtrm-private.sock' } }),
+        });
+        expect(r.error).toMatch(/exit:0/);
+        const newSession = r.callLog.find((c) => c.command === 'tmux' && c.argv[0] === 'new-session');
+        expect(newSession).toBeDefined();
+        const argv = newSession?.argv ?? [];
+        const exported = Object.fromEntries(argv.flatMap((arg, i) => (argv[i - 1] === '-e' ? [arg.split(/=(.*)/s, 2)] : [])));
+        expect(exported).not.toHaveProperty('XTRM_DISPATCHER_PARTICIPANT');
+        expect(exported).not.toHaveProperty('XTRM_DISPATCHER_NAME');
+        expect(exported).not.toHaveProperty('XTRM_DISPATCHER_ADDRESS');
+        const paneCalls = r.callLog.filter((c) => c.command === 'tmux' && c.argv[0] === 'set-option');
+        // A reused pane must not keep a stale dispatcher either: the launch unsets it.
+        expect(paneCalls.some((c) => c.argv.includes('@agent_dispatcher') && c.argv.includes('-u'))).toBe(true);
+        expect(paneCalls.some((c) => c.argv.includes('@agent_dispatcher') && !c.argv.includes('-u'))).toBe(false);
+        const dispatch = r.callLog.find((c) => c.command === 'sb' && c.argv[0] === 'provenance' && c.argv[1] === 'dispatch');
+        expect(dispatch?.argv).toEqual(['provenance', 'dispatch', 'CORE-2728', '--workspace', h.worktreePath]);
+        expect(dispatch?.argv).not.toContain('--dispatcher-participant');
+        expect(dispatch?.argv).not.toContain('--dispatcher-session');
     });
 
     it('a launch without --issue writes no binding', async () => {

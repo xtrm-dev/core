@@ -12,19 +12,21 @@ import { isSafeRuntimeLinkName } from '../core/skills-state.js';
 import { RESERVED_PACK_NAMES, resolveSkillsRoot, SKILL_FILE_NAME } from '../core/skills-layout.js';
 import { runPiLaunchPreflight } from '../core/pi-runtime.js';
 import { runtimeCompatibilityError } from '../core/runtime-compat.js';
-import { absentDispatcherEnvKeys, buildDispatcherEnv, buildDispatcherEnvWithResolution, findLaunchBindingId, XTRM_DISPATCHER_PARTICIPANT_VAR, XTRM_PARENT_PANE_ID_VAR, XTRM_PARENT_SESSION_ID_VAR, recordDispatcherBinding, stripDispatcherEnv, withRestoredDispatcher, type DispatcherIdentityDeps } from '../core/dispatcher-identity.js';
+import { absentDispatcherEnvKeys, buildDispatcherEnvWithResolution, findLaunchBindingId, XTRM_DISPATCHER_PARTICIPANT_VAR, XTRM_PARENT_PANE_ID_VAR, XTRM_PARENT_SESSION_ID_VAR, recordDispatcherBinding, stripDispatcherEnv, withRestoredDispatcher, type DispatcherIdentityDeps } from '../core/dispatcher-identity.js';
 import { panePath } from '../core/pane-path.js';
 import { preflightLaunchIdentity, resolveLaunchIdentity } from '../core/launch-identity.js';
 import { resolveGitEmail } from '../core/git-identity.js';
 import { setWorktreeIssue } from '../core/trailer-hooks.js';
+import { callerProcessIds, describeLiveness, worktreeInUse } from '../core/worktree-liveness.js';
 import {
     buildDetachedLaunchOutcome,
-    buildRefusedLaunchOutcome,
     checkStructuredLaunchPaths,
     checkStructuredLaunchOptions,
+    emitLaunchRefusal,
     LIVE_SESSION_LISTING_FORMAT,
     parseLiveTmuxSessionListing,
     sanitizeRuntimeVersion,
+    type LaunchPlacement,
 } from '../core/launch-outcome.js';
 import {
     buildSessionIdentityEnv,
@@ -241,18 +243,27 @@ export interface WorktreeSessionOptions {
     base?: string;
     /** Open the worker as a detached new window in the caller's tmux session (CORE-2390). */
     window?: boolean;
+    /** Name a window of the resolved session, created on demand (CORE-2843). */
     windowName?: string;
     pane?: string;
     workers?: boolean;
     session?: string;
     layout?: string;
+    /** Explicit `--no-follow`: never switch the client to the placed pane (CORE-2843). */
+    follow?: boolean;
     /**
      * Dispatcher-identity probing seam (CORE-2726). The launcher hands it to
-     * buildDispatcherEnv, so a launcher test pins its own process table and
-     * environment readers instead of depending on the host's real ancestors.
-     * Omitted in production: the module's /proc defaults apply.
+     * buildDispatcherEnv, so a launcher test pins its own environment and live
+     * session registry instead of depending on the host. Omitted in production:
+     * the module's /proc defaults apply.
      */
     dispatcherDeps?: DispatcherIdentityDeps;
+    /**
+     * CORE-2831: the Substrate participant this launch stamps as `@agent_dispatcher`
+     * (`--dispatcher`). When absent, the caller's own `SUBSTRATE_HOLDER` is its
+     * declared identity; a caller with neither leaves the dispatcher unset.
+     */
+    dispatcherParticipant?: string;
     /**
      * CORE-2775: start a FRESH runtime session in a worktree that already exists
      * (`xt attach --fresh`), through this same builder. Everything the launch
@@ -2276,6 +2287,25 @@ export function chooseAttachCommand(sessionName: string, insideTmux: boolean): s
         : ['attach-session', '-t', sessionName];
 }
 
+export interface FollowPlacedPaneOptions {
+    /** The resolved preference: launch config `follow`, or `--no-follow` when given. */
+    follow: boolean;
+    attach: boolean;
+    json: boolean;
+    insideTmux: boolean;
+    stdoutIsTty: boolean;
+}
+
+/**
+ * Whether a launch may move the operator's client to the pane it placed (CORE-2843).
+ * Only an interactive caller is followed: `--no-attach` belongs to a dispatcher, `--json`
+ * to the app host, and a non-TTY stdout to a script. Outside tmux there is no client to
+ * switch, only a new client to attach — that path keeps its existing behaviour.
+ */
+export function shouldFollowPlacedPane(options: FollowPlacedPaneOptions): boolean {
+    return options.follow && options.attach && !options.json && options.insideTmux && options.stdoutIsTty;
+}
+
 /** Options shared verbatim by the role and bare plan builders. */
 interface CommonTmuxPlanArgs {
     /** Which runtime binary this plan targets. */
@@ -2834,10 +2864,6 @@ function readRuntimeVersion(runtimeExecutable: string, cwd: string): string | nu
  * with newlines in it. A rejection summary is one line, so every control character becomes a
  * space (and runs of spaces collapse) before the length cap.
  */
-function outcomeSummaryText(text: string): string {
-    return text.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
 function createdPaneId(stdout: string | undefined): string {
     const lines = String(stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const last = lines.at(-1) ?? '';
@@ -2920,15 +2946,6 @@ function gitMainRepoRoot(cwd: string): string | null {
 }
 
 /**
- * Transactional rollback of a launcher-created worktree and — only when THIS
- * invocation created the branch (SEC-FINAL-01) — its branch. `git worktree
- * remove --force` removes the working tree but leaves the `xt/<slug>` branch;
- * a pre-existing reused branch/ref/commit must survive provisioning failure,
- * so `git branch -D` runs only for launcher-created branches. When the
- * worktree removal itself fails, report that the branch may remain. Exported
- * for unit testing.
- */
-/**
  * The refusal a launch gives when it cannot resolve the model, with the worktree cleaned up first.
  *
  * XTRM-970 put this refusal on a path that runs AFTER the worktree exists, while its comment claimed
@@ -2942,9 +2959,19 @@ function gitMainRepoRoot(cwd: string): string | null {
  */
 export function refuseModelAfterRollback(
     worktree: { mainRepoRoot: string; worktreePath: string; branchName: string; branchCreatedByLauncher: boolean },
+    refusal?: { structured: boolean; runtime: 'pi' | 'claude'; placement: LaunchPlacement },
 ): (message: string) => never {
     return (message) => {
         rollbackLauncherWorktree(worktree.mainRepoRoot, worktree.worktreePath, worktree.branchName, worktree.branchCreatedByLauncher);
+        if (refusal) {
+            emitLaunchRefusal({
+                structured: refusal.structured,
+                runtime: refusal.runtime,
+                reasonCode: 'model_unresolved',
+                summary: message,
+                placement: refusal.placement,
+            });
+        }
         process.stderr.write(message);
         process.exit(1);
     };
@@ -2956,7 +2983,56 @@ export function refuseModelAfterRollback(
  */
 class ProvisioningRefusal extends Error {}
 
-export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: string, branchName: string, deleteBranch: boolean): void {
+/**
+ * CORE-2851: validateLayout reports a bad --layout by throwing a bare Error, which escaped a
+ * --json launch as an uncaught exception. Return the human message so each caller can refuse
+ * through its own outcome helper (pi/claude rejections, codex `fail`) instead of throwing.
+ */
+export function invalidLayoutMessage(layout: string | undefined): string | null {
+    try {
+        validateLayout(layout);
+        return null;
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+}
+
+/** The placement a refusal or failure outcome reports for a resolved placement kind. */
+export function outcomePlacement(kind: PlacementKind): LaunchPlacement {
+    if (kind === 'pane') return 'pane';
+    if (kind === 'window' || kind === 'named-window' || kind === 'workers') return 'window';
+    return 'session';
+}
+
+/**
+ * Transactional rollback of a launcher-created worktree and — only when THIS
+ * invocation created the branch (SEC-FINAL-01) — its branch. `git worktree
+ * remove --force` removes the working tree but leaves the `xt/<slug>` branch;
+ * a pre-existing reused branch/ref/commit must survive provisioning failure,
+ * so `git branch -D` runs only for launcher-created branches. When the
+ * worktree removal itself fails, report that the branch may remain. Exported
+ * for unit testing.
+ *
+ * CORE-2820: the ledger can be stale, and the path it names may since have been
+ * reused by another session. The tree is therefore checked for live holders —
+ * this process chain exempt — immediately before the forced removal; a live
+ * tree is left alone and its holders are named. The outcome is returned so the
+ * caller's rollback summary never claims a removal that was refused.
+ */
+export function rollbackLauncherWorktree(
+    mainRepoRoot: string,
+    worktreePath: string,
+    branchName: string,
+    deleteBranch: boolean,
+): 'removed' | 'refused-live' | 'failed' {
+    const liveness = worktreeInUse(worktreePath, { exemptPids: callerProcessIds() });
+    if (liveness.live) {
+        process.stderr.write(kleur.yellow(
+            `  ⚠ provisioning failed but ${describeLiveness(liveness)}\n`
+            + `    Left '${worktreePath}' and branch '${branchName}' in place\n`,
+        ));
+        return 'refused-live';
+    }
     // Resolved before the directory goes: after removal realpath cannot answer, and
     // the ledger is keyed by the canonical path (CORE-2792 review, item 4).
     const ledgerPath = canonicalWorktreePath(worktreePath);
@@ -2969,10 +3045,10 @@ export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: str
             `  ⚠ provisioning failed and worktree removal did not succeed; branch '${branchName}' may remain. `
             + `Run 'xt worktree doctor'; manually 'git branch -D ${branchName}'\n`,
         ));
-        return;
+        return 'failed';
     }
     removeLaunchLedger(os.homedir(), ledgerPath);
-    if (!deleteBranch) return;
+    if (!deleteBranch) return 'removed';
     const branchRemoval = spawnSync('git', ['branch', '-D', branchName], {
         cwd: mainRepoRoot,
         stdio: 'pipe',
@@ -2982,6 +3058,7 @@ export function rollbackLauncherWorktree(mainRepoRoot: string, worktreePath: str
             `  ⚠ worktree removed but branch '${branchName}' could not be deleted; run 'git branch -D ${branchName}'\n`,
         ));
     }
+    return 'removed';
 }
 
 function ensureWorktreeSpecialists(worktreePath: string, mainRepoPath: string): void {
@@ -3361,6 +3438,10 @@ function currentPaneRole(): string {
 export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promise<void> {
     const { runtime, name, role: roleName, issue, prompt, model, thinking } = opts;
     const cwd = process.cwd();
+    const structuredOutput = Boolean(opts.json);
+    const refuseStructuredLaunch = (reasonCode: string, summary: string, placement?: LaunchPlacement): void => {
+        emitLaunchRefusal({ structured: structuredOutput, runtime, reasonCode, summary, ...(placement ? { placement } : {}) });
+    };
 
     // Runtime compatibility preflight (audit P1-06). First thing in the
     // launcher: reject an incompatible Core/Specialists/xtmux trio before any
@@ -3371,6 +3452,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // runtime-compat.ts.
     const compatError = runtimeCompatibilityError();
     if (compatError) {
+        refuseStructuredLaunch('runtime_incompatible', compatError);
         console.error(kleur.red(`\n  ✗ ${compatError}\n`));
         console.error(kleur.dim('  Refusing to create an interactive worktree against a runtime Core does not support.'));
         console.error(kleur.dim('\n  Remediation:'));
@@ -3395,6 +3477,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             insideTmux: Boolean(process.env.TMUX),
         });
         if (!subordinate.ok) {
+            refuseStructuredLaunch('subordinate_invalid', subordinate.error);
             console.error(kleur.red(`\n  ✗ ${subordinate.error}\n`));
             process.exit(1);
         }
@@ -3406,7 +3489,12 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // Validate placement configuration before creating or mutating a worktree. It runs
     // before the --window option check because that check needs the resolved session
     // (CORE-2802 review: a caller without $TMUX but with a known session may use --window).
-    validateLayout(opts.layout);
+    const layoutError = invalidLayoutMessage(opts.layout);
+    if (layoutError) {
+        refuseStructuredLaunch('invalid_layout', layoutError);
+        console.error(kleur.red(`\n  ✗ ${layoutError}\n`));
+        process.exit(1);
+    }
     const resolvedPlacement = resolvePlacement({
         role: roleName,
         pane: opts.pane,
@@ -3415,6 +3503,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         windowName: opts.windowName,
         session: opts.session,
         layout: opts.layout,
+        follow: opts.follow,
         newSession,
         insideTmux: Boolean(process.env.TMUX),
     });
@@ -3424,23 +3513,25 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // cannot combine with a new session. A caller without $TMUX still has a session when
     // the placement rule resolved one from its identity. CORE-2826: it does combine with
     // the JSON outcome — the app host launches with `--no-attach --json` and has no client.
-    const structuredOutput = Boolean(opts.json);
     // CORE-2826 review: a placement the resolver refuses has no target to place — the flag
     // named a window and no session resolved, so creating a session instead would be the
     // silent substitution this issue removed. It runs before the --window checks so one
     // refusal states itself once, with the JSON caller's reason code. Refused before
     // repository discovery, so it costs no worktree, branch or pane.
+    //
+    // It also runs before the `--json`/`--no-attach` rule, deliberately: on a `--window
+    // --json` launch without `--no-attach` the missing session is the blocker `--no-attach`
+    // cannot fix, so the refusal is the actionable answer and the one that still returns the
+    // JSON rejection the caller asked for. With a session resolved there is no refusal, and
+    // the flag rule answers instead.
     if (resolvedPlacement.refusal) {
-        if (structuredOutput) {
-            process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
-                runtime,
-                reasonCode: resolvedPlacement.refusal.reasonCode,
-                summary: resolvedPlacement.refusal.message,
-                // The placement the caller asked for, so a --workers refusal does not report
-                // itself as a pane placement (CORE-2826 review).
-                placement: resolvedPlacement.refusal.placement,
-            }))}\n`);
-        }
+        // The placement the caller asked for, so a --workers refusal does not report
+        // itself as a pane placement (CORE-2826 review).
+        refuseStructuredLaunch(
+            resolvedPlacement.refusal.reasonCode,
+            resolvedPlacement.refusal.message,
+            resolvedPlacement.refusal.placement,
+        );
         console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));
         process.exit(1);
     }
@@ -3450,6 +3541,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     if (opts.window) {
         const conflict = newSession ? '--window cannot combine with --new-session or --subordinate' : null;
         if (conflict) {
+            refuseStructuredLaunch('window_transport_conflict', conflict);
             console.error(kleur.red(`\n  ✗ ${conflict}\n`));
             process.exit(1);
         }
@@ -3465,9 +3557,13 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         newSession: Boolean(newSession),
         // CORE-2826: a pane or window target is the transport a caller without a client
         // asked for, so it needs no session of its own to be created.
-        targeted: resolvedPlacement.kind === 'pane' || resolvedPlacement.kind === 'window' || resolvedPlacement.kind === 'workers',
+        targeted: resolvedPlacement.kind === 'pane'
+            || resolvedPlacement.kind === 'window'
+            || resolvedPlacement.kind === 'named-window'
+            || resolvedPlacement.kind === 'workers',
     });
     if (!structuredCheck.ok) {
+        refuseStructuredLaunch(structuredCheck.reasonCode, structuredCheck.error);
         console.error(kleur.red(`\n  ✗ ${structuredCheck.error}\n`));
         process.exit(1);
     }
@@ -3477,6 +3573,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // here, before any resource exists — the same rule, one message, from the same string.
     if (roleName && !attach && Boolean(process.env.TMUX) && !opts.newSession
         && resolvedPlacement.kind === 'current') {
+        refuseStructuredLaunch('role_requires_new_session', '--no-attach requires --new-session for role launches inside tmux');
         console.error(kleur.red('\n  ✗ --no-attach requires --new-session for role launches inside tmux\n'));
         process.exit(1);
     }
@@ -3487,6 +3584,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // already made on other paths.
     const placementRefusal = placementTargetRefusal(resolvedPlacement);
     if (placementRefusal) {
+        refuseStructuredLaunch('placement_target_unavailable', placementRefusal);
         console.error(kleur.red(`\n  ✗ ${placementRefusal}\n`));
         process.exit(1);
     }
@@ -3499,6 +3597,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // metadata only (pane option + env + picker preview). A tag and a body
     // don't conflict. xtrm-3xgs5.
     if (roleName && issue && prompt && !opts.existingWorktree) {
+        refuseStructuredLaunch('issue_prompt_conflict', '--issue and --prompt are mutually exclusive; pick one');
         console.error(kleur.red('\n  ✗ --issue and --prompt are mutually exclusive; pick one\n'));
         process.exit(1);
     }
@@ -3516,6 +3615,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         ? selectedModel
         : undefined;
     if (foreignModel) {
+        refuseStructuredLaunch('foreign_model_unsupported', `--model '${foreignModel}' is a non-Anthropic provider model; claude would start and then die at turn 1`);
         console.error(kleur.red(`\n  ✗ --model '${foreignModel}' is a non-Anthropic provider model; claude would start and then die at turn 1\n`));
         console.error(kleur.dim('  Use a Claude id or alias: opus, sonnet, haiku, claude-opus-5, …\n'));
         process.exit(1);
@@ -3526,6 +3626,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     if (opts.passthrough && opts.passthrough.length > 0) {
         const guard = guardRolePassthrough(opts.passthrough);
         if (guard.guardedError) {
+            refuseStructuredLaunch('passthrough_refused', guard.guardedError);
             console.error(kleur.red(`\n  ✗ ${guard.guardedError}\n`));
             process.exit(1);
         }
@@ -3543,10 +3644,12 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     const currentRepoRoot = gitRepoRoot(cwd);
     const mainRepoRoot = gitMainRepoRoot(cwd);
     if (!currentRepoRoot || !mainRepoRoot) {
+        refuseStructuredLaunch('not_a_git_repository', 'Not inside a git repository');
         console.error(kleur.red('\n  ✗ Not inside a git repository\n'));
         process.exit(1);
     }
     if (currentRepoRoot !== mainRepoRoot && !opts.existingWorktree) {
+        refuseStructuredLaunch('nested_worktree', 'Refusing to create nested worktree from inside an existing worktree.');
         console.error(kleur.red('\n  ✗ Refusing to create nested worktree from inside an existing worktree.\n'));
         console.error(kleur.dim(`  current worktree: ${currentRepoRoot}`));
         console.error(kleur.dim(`  main repo root:  ${mainRepoRoot}`));
@@ -3738,6 +3841,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             if (!byteCheck.ok) throw new Error(byteCheck.error);
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
+            refuseStructuredLaunch('launch_composition_failed', msg);
             console.error(kleur.red(`\n  ✗ ${msg}\n`));
             process.exit(1);
         }
@@ -3780,6 +3884,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             if (!byteCheck.ok) throw new Error(byteCheck.error);
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
+            refuseStructuredLaunch('launch_composition_failed', msg);
             console.error(kleur.red(`\n  ✗ ${msg}\n`));
             process.exit(1);
         }
@@ -3829,6 +3934,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // its App must not leave a worktree and a branch behind.
     const identityPreflight = preflightLaunchIdentity({ roleName, cwd: mainRepoRoot });
     if (identityPreflight.refused) {
+        refuseStructuredLaunch('identity_refused', identityPreflight.refused);
         console.error(kleur.red(`\n  ✗ ${identityPreflight.refused}\n`));
         process.exit(1);
     }
@@ -3850,12 +3956,14 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             branchName,
         });
     if (!structuredPathCheck.ok) {
+        refuseStructuredLaunch('invalid_launch_path', structuredPathCheck.error);
         console.error(kleur.red(`\n  ✗ ${structuredPathCheck.error}\n`));
         process.exit(1);
     }
 
     const runtimeExecutable = structuredOutput ? resolveRuntimeExecutable(runtime) : runtime;
     if (!runtimeExecutable) {
+        refuseStructuredLaunch('runtime_not_found', `Could not resolve an absolute ${runtime} executable for structured launch`);
         console.error(kleur.red(`\n  ✗ Could not resolve an absolute ${runtime} executable for structured launch\n`));
         process.exit(1);
     }
@@ -3871,6 +3979,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     let metadataPersisted: boolean;
     if (existing) {
         if (!existsSync(worktreePath)) {
+            refuseStructuredLaunch('worktree_not_found', `Worktree ${worktreePath} does not exist; nothing to start a fresh session in.`);
             console.error(kleur.red(`\n  ✗ Worktree ${worktreePath} does not exist; nothing to start a fresh session in.\n`));
             process.exit(1);
         }
@@ -3888,6 +3997,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         // post-create .beads removal below is shared by both paths.
         // Flag surface untouched in this lane (XTRM-93 owns --issue).
         if (existsSync(worktreePath)) {
+            refuseStructuredLaunch('worktree_path_exists', 'Worktree path already exists. Refusing to reuse stale directory.');
             console.error(kleur.red('\n  ✗ Worktree path already exists. Refusing to reuse stale directory.\n'));
             console.error(kleur.dim(`  path: ${worktreePath}`));
             console.error(kleur.dim('\n  Remediation:'));
@@ -3903,6 +4013,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         if (opts.parent) {
             const resolved = resolveParentSession(opts.parent, resolvedPlacement.socketArgs);
             if (!resolved) {
+                refuseStructuredLaunch('parent_session_not_found', `--parent '${opts.parent}': tmux session not found`);
                 console.error(kleur.red(`\n  ✗ --parent '${opts.parent}': tmux session not found\n`));
                 process.exit(1);
             }
@@ -3923,6 +4034,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         // error — a wrong base produces wrong PR diffs.
         const base = fetchWorktreeBase(mainRepoRoot, opts.base);
         if (!base.ok) {
+            refuseStructuredLaunch('worktree_base_unresolved', `Could not resolve worktree base: ${base.error}`);
             console.error(kleur.red(`\n  ✗ Could not resolve worktree base: ${base.error}\n`));
             process.exit(1);
         }
@@ -3954,6 +4066,15 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
                     cwd: mainRepoRoot, stdio: 'pipe',
                 });
                 if (branchAtBase.error || branchAtBase.status !== 0) {
+                    // A branch that exists in the create window is a collision the caller can act
+                    // on, not a broken repository: name it (CORE-2828).
+                    const raced = /already exists/.test(String(branchAtBase.stderr ?? ''));
+                    refuseStructuredLaunch(
+                        raced ? 'branch_exists' : 'branch_create_failed',
+                        raced
+                            ? String(branchAtBase.stderr ?? '').trim().replace(/^fatal: /, '')
+                            : `Could not start branch ${branchName} at ${base.ref}`,
+                    );
                     console.error(kleur.red(`\n  ✗ Could not start branch ${branchName} at ${base.ref}\n`));
                     process.exit(1);
                 }
@@ -3962,6 +4083,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
                 cwd: mainRepoRoot, stdio: structuredOutput ? 'pipe' : 'inherit',
             });
             if (bdResult.error || bdResult.status !== 0) {
+                refuseStructuredLaunch('worktree_create_failed', `Failed to create worktree at ${worktreePath}`);
                 console.error(kleur.red(`\n  ✗ Failed to create worktree at ${worktreePath}\n`));
                 process.exit(1);
             }
@@ -4102,8 +4224,10 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         workers: opts.workers,
         session: opts.session,
         layout: opts.layout,
+        follow: opts.follow,
         hasInitialPrompt,
         dispatcherDeps: opts.dispatcherDeps,
+        dispatcherParticipant: opts.dispatcherParticipant,
         restoredDispatcher: existing?.dispatcher,
         placement: resolvedPlacement,
         identityEnv: opts.identityEnv,
@@ -4117,7 +4241,8 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     const carriesLaunchState = Boolean(prompt) || Boolean(issue) || Boolean(model)
         || Boolean(thinking) || explicitSkillPaths.length > 0
         || guardedPassthrough.length > 0 || !attach || Boolean(newSession) || Boolean(opts.window) || Boolean(existing)
-        || Boolean(opts.pane) || Boolean(opts.workers) || Boolean(opts.session) || Boolean(opts.windowName) || Boolean(opts.layout);
+        || Boolean(opts.pane) || Boolean(opts.workers) || Boolean(opts.session) || Boolean(opts.windowName)
+        || Boolean(opts.layout) || opts.follow === false;
     if (carriesLaunchState) {
         await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: 'bare' });
         return;
@@ -4146,6 +4271,16 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // and an installation for the repo owner. Otherwise the launch keeps the
     // operator identity (no XTRM_ROLE, no transport rewrite).
     const directIdentity = resolveLaunchIdentity({ holder: slug, roleName, cwd: worktreePath, env: opts.identityEnv });
+    // CORE-2831: the same explicit-only dispatcher as the tmux path. `identityEnv`
+    // is the stripped environment a nested launcher (`xt attach --fresh`) passes,
+    // so its attacher identity never becomes the dispatcher.
+    const directDispatcher = buildDispatcherEnvWithResolution(slug, {
+        ...opts.dispatcherDeps,
+        dispatcherParticipant: opts.dispatcherParticipant ?? opts.dispatcherDeps?.dispatcherParticipant,
+        env: opts.dispatcherDeps?.env ?? opts.identityEnv,
+        gitEmail: resolveGitEmail({ cwd: worktreePath }),
+        agentName: path.basename(worktreePath),
+    });
     // CORE-2816: the direct path is a real launch, so it publishes the same
     // identity the tmux plan does. Without this a plain `xt pi` wrote no pane
     // option and exported no XTMUX_AGENT_*, and the pi extension labelled the
@@ -4158,6 +4293,9 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         ...(roleName ? [{ key: '@agent_role', value: roleName }] : []),
         ...(issue ? [{ key: '@agent_issue', value: issue }] : []),
         { key: '@agent_holder', value: slug },
+        ...(directDispatcher.resolution.participant
+            ? [{ key: '@agent_dispatcher', value: directDispatcher.resolution.participant }]
+            : []),
     ];
     const directAgentEnv = buildAgentEnv(directPaneOptions);
     const directPane = callerPaneId();
@@ -4165,7 +4303,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     const launchResult = spawnSync(runtimeCmd, runtimeArgs, {
         cwd: worktreePath,
         stdio: 'inherit',
-        env: { ...stripInheritedLaunchEnv(stripDispatcherEnv(opts.identityEnv ?? process.env)), ...launcherModelResolution(runtime, runtimeArgs, { worktreePath, mainRepoRoot, env: process.env, refuse: refuseModelAfterRollback({ mainRepoRoot, worktreePath, branchName, branchCreatedByLauncher }) }), ...claudeMcpEnv(runtime), ...directSessionEnv, ...directAgentEnv, ...buildDispatcherEnv(slug, { ...opts.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: path.basename(worktreePath) }), ...directIdentity.env, ...piInitialPromptEnv(runtime, hasInitialPrompt), PWD: worktreePath },
+        env: { ...stripInheritedLaunchEnv(stripDispatcherEnv(opts.identityEnv ?? process.env)), ...launcherModelResolution(runtime, runtimeArgs, { worktreePath, mainRepoRoot, env: process.env, refuse: refuseModelAfterRollback({ mainRepoRoot, worktreePath, branchName, branchCreatedByLauncher }) }), ...claudeMcpEnv(runtime), ...directSessionEnv, ...directAgentEnv, ...directDispatcher.env, ...directIdentity.env, ...piInitialPromptEnv(runtime, hasInitialPrompt), PWD: worktreePath },
     });
 
     process.exit(launchResult.status ?? 0);
@@ -4266,10 +4404,14 @@ type TmuxLaunchArgs = {
     workers?: boolean;
     session?: string;
     layout?: string;
+    /** CORE-2843: whether an interactive targeted launch may switch the client. */
+    follow?: boolean;
     /** True when the launch carries an initial user prompt (--prompt, or --issue with --role). */
     hasInitialPrompt?: boolean;
     /** CORE-2726: dispatcher-identity probing seam, forwarded from WorktreeSessionOptions. */
     dispatcherDeps?: DispatcherIdentityDeps;
+    /** CORE-2831: explicit dispatcher participant (`--dispatcher`); absent means the caller's own SUBSTRATE_HOLDER. */
+    dispatcherParticipant?: string;
     /** CORE-2775: the dispatcher restored from the worktree's binding (fresh session); absent for a first launch. */
     restoredDispatcher?: Record<string, string>;
     placement?: ResolvedPlacement;
@@ -4290,18 +4432,23 @@ type TmuxLaunchArgs = {
 async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     const {
         runtime, runtimeExecutable, sessionDisplayName, sessionSlug, issue, attach, worktreePath, branchName, metadataPersisted, modelOverride, thinkingOverride, turn1Body, explicitSkillPaths = [], passthrough,
-        newSession, parent, child, reuse, json: structuredOutput = false, window = false, windowName, pane, workers, session, layout, hasInitialPrompt = false,
+        newSession, parent, child, reuse, json: structuredOutput = false, window = false, windowName, pane, workers, session, layout, follow, hasInitialPrompt = false,
     } = args;
 
     const insideTmux = Boolean(process.env.TMUX);
-    validateLayout(layout);
-    const placement = args.placement ?? resolvePlacement({ role: args.mode === 'role' ? args.requestedRole ?? args.role.name : undefined, pane, workers, window, windowName, session, layout, newSession, insideTmux });
+    const layoutError = invalidLayoutMessage(layout);
+    if (layoutError) {
+        emitLaunchRefusal({ structured: structuredOutput, runtime, reasonCode: 'invalid_layout', summary: layoutError });
+        console.error(kleur.red(`\n  ✗ ${layoutError}\n`));
+        process.exit(1);
+    }
+    const placement = args.placement ?? resolvePlacement({ role: args.mode === 'role' ? args.requestedRole ?? args.role.name : undefined, pane, workers, window, windowName, session, layout, follow, newSession, insideTmux });
     // The socket the placement decided on (CORE-2802 review): every tmux call for this seat
     // uses it — the create verb, the pane options, the identity publish and the cleanup.
     const seatSocket = placement.socketArgs;
     const placementKind: PlacementKind = placement.kind;
-    const placementWindow = placementKind === 'window' || placementKind === 'workers';
-    const placementTargeted = placementKind === 'pane' || placementKind === 'workers';
+    const placementWindow = placementKind === 'window' || placementKind === 'named-window' || placementKind === 'workers';
+    const placementTargeted = placementKind === 'pane' || placementKind === 'named-window' || placementKind === 'workers';
     const effectiveWindow = window || placementWindow;
     let runtimeBuffer: string | null = null;
     let windowPaneId = '';
@@ -4348,10 +4495,18 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         }
         discardLaunch();
         if (args.worktreeCreatedByLauncher && args.repoRoot) {
-            actions.push(args.branchCreatedByLauncher
-                ? `removed worktree ${worktreePath} and branch ${branchName}`
-                : `removed worktree ${worktreePath} and kept branch ${branchName}, which existed before this launch`);
-            rollbackLauncherWorktree(args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher));
+            const outcome = rollbackLauncherWorktree(
+                args.repoRoot, worktreePath, branchName, Boolean(args.branchCreatedByLauncher),
+            );
+            if (outcome === 'refused-live') {
+                actions.push(`kept worktree ${worktreePath} and branch ${branchName} (a live holder is using it)`);
+            } else if (outcome === 'failed') {
+                actions.push(`could not remove worktree ${worktreePath}, so branch ${branchName} may remain`);
+            } else {
+                actions.push(args.branchCreatedByLauncher
+                    ? `removed worktree ${worktreePath} and branch ${branchName}`
+                    : `removed worktree ${worktreePath} and kept branch ${branchName}, which existed before this launch`);
+            }
         }
         announceRollback(actions);
         return actions;
@@ -4450,7 +4605,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             worktreePath,
             branchName,
             branchCreatedByLauncher: args.branchCreatedByLauncher ?? false,
-        }),
+        }, { structured: structuredOutput, runtime, placement: outcomePlacement(placementKind) }),
     });
     // CORE-2792 review (item 2): in current-pane mode the runtime inherits this
     // object, so `process.env` is the spawn base. `xt attach` hands the launcher a
@@ -4463,7 +4618,13 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     // CORE-2390: who dispatched this worker and its Substrate participant name.
     // CORE-2728: the same resolution is persisted on the launch binding, so
     // `xt attach` can restore the ORIGINAL dispatcher later.
-    const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, { ...args.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: path.basename(worktreePath) });
+    const dispatcher = buildDispatcherEnvWithResolution(sessionSlug, {
+        ...args.dispatcherDeps,
+        dispatcherParticipant: args.dispatcherParticipant ?? args.dispatcherDeps?.dispatcherParticipant,
+        env: args.dispatcherDeps?.env ?? args.identityEnv,
+        gitEmail: resolveGitEmail({ cwd: worktreePath }),
+        agentName: path.basename(worktreePath),
+    });
     // CORE-2775: a fresh session in an existing worktree keeps its ORIGINAL dispatcher
     // (the worktree's binding), never the caller's, and writes no second binding.
     const dispatcherEnv = args.restoredDispatcher
@@ -4868,10 +5029,20 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     }
     if (issue) await assignIssueToRuntime(issue, runtime, paneId, worktreePath, { readyAfterMs });
 
+    // CORE-2836: a targeted placement creates no session of its own, so plan.sessionName
+    // names a session this launch never made. The pane is the postcondition and it names the
+    // session it landed in; read that back once, for the event and the JSON outcome alike.
+    const placedIdentity = (effectiveWindow || placementTargeted)
+        ? resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity
+        : null;
+    const launchedSessionName = (effectiveWindow || placementTargeted)
+        ? placedIdentity?.sessionName ?? placement.session ?? ''
+        : plan.sessionName;
+
     if (args.mode === 'role') {
         emitAgentRoleLaunched({
             pane: paneId,
-            session: plan.sessionName,
+            session: launchedSessionName,
             bead: issue ?? '',
             role: args.role.name,
             parent: parentSessionId,
@@ -4888,10 +5059,8 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (structuredOutput) {
             // CORE-2826: this path answered only the shell line, so `--json` silently lost the
             // outcome — and the caller that most needs it (the app host) has no client and
-            // always asks for JSON. The identity is read back from the placed pane: the
-            // session exists already, and plan.sessionName names a session this launch never
-            // created.
-            const placedIdentity = resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity;
+            // always asks for JSON. `placedIdentity` was read back from the placed pane above,
+            // so the session reported is the one that holds it, not a session never created.
             if (!paneId || !placedIdentity?.sessionName) {
                 throw new ProvisioningRefusal('Could not resolve the placed pane and its session');
             }
@@ -4908,10 +5077,10 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
                 insideTmux,
                 placement: placementKind === 'pane'
                     ? 'pane'
-                    : placementKind === 'workers' && placement.existingWindow ? 'pane' : 'window',
+                    : (placementKind === 'workers' || placementKind === 'named-window') && placement.existingWindow ? 'pane' : 'window',
                 // CORE-2826 review: a window placement's side effect names the window it
                 // created; the pane stays in the identity block.
-                windowId: placementKind === 'pane' || (placementKind === 'workers' && placement.existingWindow)
+                windowId: placementKind === 'pane' || ((placementKind === 'workers' || placementKind === 'named-window') && placement.existingWindow)
                     ? null
                     : resolvePaneWindowId(paneId, seatSocket),
                 hookWarning: createHookWarning || null,
@@ -4921,7 +5090,21 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         }
         // One line, same shape as --no-attach: <caller session>:<pane_id>. CORE-2802: the
         // resolved session may be an id ($N), so the observed name is what the caller reads.
-        process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ''}:${paneId}\n`);
+        const placedSession = windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? '';
+        process.stdout.write(`${placedSession}:${paneId}\n`);
+        // CORE-2843: an interactive targeted launch leaves the operator on the placed pane.
+        // switch-client takes a session target, so the window and pane are selected after it.
+        if (placedSession && shouldFollowPlacedPane({
+            follow: placement.follow,
+            attach,
+            json: structuredOutput,
+            insideTmux,
+            stdoutIsTty: Boolean(process.stdout.isTTY),
+        })) {
+            spawnSync('tmux', [...seatSocket, 'switch-client', '-t', placedSession], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-window', '-t', paneId], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-pane', '-t', paneId], { stdio: 'pipe' });
+        }
         process.exit(0);
     }
 
@@ -4975,21 +5158,17 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         if (runtimeBuffer) deleteRuntimeBuffer(runtimeBuffer, seatSocket);
         const rolledBack = rollbackLaunch();
         process.stderr.write(kleur.red(`\n  ✗ ${error.message}\n`));
-        if (structuredOutput) {
-            // CORE-2827 review: a rolled-back --json launch answers in the same contract as a
-            // pre-provisioning refusal, and says what it took back.
-            const outcome = buildRefusedLaunchOutcome({
-                runtime,
-                reasonCode: 'launch_failed_after_provisioning',
-                summary: outcomeSummaryText(`${error.message}; ${rolledBack.length
-                    ? `rolled back ${rolledBack.join('; ')}`
-                    : 'nothing to roll back'}`).slice(0, 240),
-                placement: placementKind === 'pane'
-                    ? 'pane'
-                    : placementKind === 'window' || placementKind === 'workers' ? 'window' : 'session',
-            });
-            process.stdout.write(`${JSON.stringify(outcome)}\n`);
-        }
+        // CORE-2827 review: a rolled-back --json launch answers in the same contract as a
+        // pre-provisioning refusal, and says what it took back.
+        emitLaunchRefusal({
+            structured: structuredOutput,
+            runtime,
+            reasonCode: 'launch_failed_after_provisioning',
+            summary: `${error.message}; ${rolledBack.length
+                ? `rolled back ${rolledBack.join('; ')}`
+                : 'nothing to roll back'}`,
+            placement: outcomePlacement(placementKind),
+        });
         process.exit(1);
     }
 }

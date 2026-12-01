@@ -24,8 +24,10 @@ import { preflightLaunchIdentity, resolveLaunchIdentity } from '../core/launch-i
 import { resolveGitEmail } from '../core/git-identity.js';
 import { buildSessionIdentityEnv, resolveCurrentTmuxSessionIdentity, type TmuxSessionIdentity } from '../core/session-identity.js';
 import {
+    buildRefusedLaunchOutcome,
     checkStructuredLaunchOptions,
     checkStructuredLaunchPaths,
+    emitLaunchRefusal,
     LIVE_SESSION_LISTING_FORMAT,
     parseLiveTmuxSessionListing,
     sanitizeRuntimeVersion,
@@ -34,20 +36,27 @@ import {
     buildAgentEnv,
     chooseAttachCommand,
     compactLaunchMeta,
+    invalidLayoutMessage,
     isProjectPackSkillPath,
     parseSpecialistJson,
     projectPackSkillName,
     resolveRequestedSkills,
     shellQuote,
+    shouldFollowPlacedPane,
     withPaneUnsets,
 } from './worktree-session.js';
 import { canonicalWorktreePath, removeLaunchLedger, taskForRole, writeLaunchLedger } from '../core/session-launch.js';
+import { callerProcessIds, describeLiveness, worktreeInUse } from '../core/worktree-liveness.js';
 import type { ExistingWorktree } from './worktree-session.js';
 import { applyPaneOptions, relationshipPaneOptions } from './worktree-session.js';
 import { withRestoredDispatcher } from '../core/dispatcher-identity.js';
 import { ensureAgentsSkillsSymlink } from '../core/skills-scaffold.js';
 import { fetchWorktreeBase } from './worktree-base.js';
-import { resolvePlacement, WINDOW_REQUIRES_SESSION } from './tmux-placement.js';
+import {
+    placementCreateArgs,
+    placementTargetRefusal,
+    resolvePlacement,
+} from './tmux-placement.js';
 
 export interface CodexWorktreeSessionOptions {
     name?: string;
@@ -64,12 +73,32 @@ export interface CodexWorktreeSessionOptions {
     base?: string;
     /** Open as a detached new window in the caller's tmux session (CORE-2390). */
     window?: boolean;
+    /** Force a fresh detached tmux session (CORE-2829). */
+    newSession?: boolean;
+    /** Split into an existing tmux window: session:window, window name, or pane id (CORE-2829). */
+    pane?: string;
+    /** Place in window <name> of the resolved session, creating it when missing (CORE-2843, CORE-2847). */
+    windowName?: string;
+    /** Do not switch the client to the placed pane (CORE-2851); default: an interactive targeted launch follows. */
+    follow?: boolean;
+    /** Place in the first workers* window with capacity, or create the next workers window (CORE-2829). */
+    workers?: boolean;
+    /** Tmux session used as the placement target (CORE-2829). */
+    session?: string;
+    /** Tmux layout for --pane/--workers (CORE-2829). */
+    layout?: string;
     /**
      * Dispatcher-identity probing seam (CORE-2726), as in WorktreeSessionOptions:
      * a launcher test pins its own process table and environment readers instead
      * of depending on the host's real ancestors. Omitted in production.
      */
     dispatcherDeps?: DispatcherIdentityDeps;
+    /**
+     * CORE-2831: the Substrate participant this launch stamps as `@agent_dispatcher`
+     * (`--dispatcher`). When absent, the caller's own `SUBSTRATE_HOLDER` is its
+     * declared identity; a caller with neither leaves the dispatcher unset.
+     */
+    dispatcherParticipant?: string;
     /** CORE-2775: start a FRESH Codex session in this existing worktree (`xt attach --fresh`); nothing is created or removed. */
     existingWorktree?: ExistingWorktree;
     /** CORE-2792: the environment the identity resolver reads; see WorktreeSessionOptions.identityEnv. */
@@ -134,6 +163,22 @@ function callerSessionIdentity(session: string | undefined, socketArgs: string[]
     return current.sessionId ? { ...current, socket: socket[1] ?? null } : { sessionId: null, sessionName: null };
 }
 
+function createdPaneId(stdout: string | undefined): string {
+    const lines = String(stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const last = lines.at(-1) ?? '';
+    return /^%\d+$/.test(last) ? last : '';
+}
+
+/** The window a placed pane belongs to (CORE-2829). Null when tmux cannot answer. */
+function resolvePaneWindowId(paneId: string, socketArgs: string[]): string | null {
+    if (!/^%\d+$/.test(paneId)) return null;
+    const result = spawnSync('tmux', [...socketArgs, 'display-message', '-p', '-t', paneId, '#{window_id}'], {
+        encoding: 'utf8', stdio: 'pipe',
+    });
+    const windowId = (result.stdout ?? '').trim();
+    return result.status === 0 && /^@\d+$/.test(windowId) ? windowId : null;
+}
+
 function codexBufferCommand(buffer: string): string {
     const script = [
         "const { execFileSync, spawnSync } = require('node:child_process')",
@@ -196,11 +241,29 @@ export function cleanupCreatedLaunch(
     // CORE-2827 review: a branch this launch did not create is not this launch's to delete,
     // the same rule the pi/claude cleanup applies.
     deleteBranch = true,
+    // CORE-2829: a targeted launch removes the one pane it placed, never the session hosting it.
+    paneId: string | null = null,
 ): void {
     // Cleanup runs on the server the seat was created on (CORE-2802 review): an unbound
     // kill-session would end a same-named session on the default server instead.
     if (buffer) spawnSync('tmux', [...socketArgs, 'delete-buffer', '-b', buffer], { stdio: 'ignore' });
-    spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
+    if (paneId === null) {
+        spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
+    } else if (paneId) {
+        spawnSync('tmux', [...socketArgs, 'kill-pane', '-t', paneId], { stdio: 'ignore' });
+    }
+    // CORE-2820: the ledger can be stale, and the path it names may since have been
+    // reused by another session. Never force-remove a tree that still has a live
+    // holder; this launch chain is exempt, everyone else is named and left in place.
+    // The tree, its branch and its trust profile all stay: whoever holds the tree owns them.
+    const liveness = worktreeInUse(worktreePath, { exemptPids: callerProcessIds() });
+    if (liveness.live) {
+        process.stderr.write(kleur.yellow(
+            `  ⚠ codex launch cleanup refused; ${describeLiveness(liveness)}\n`
+            + `    Left '${worktreePath}' and branch '${branchName}' in place\n`,
+        ));
+        return;
+    }
     // Resolved before the directory goes (CORE-2792 review, item 4): the ledger is
     // keyed by the canonical path, which realpath cannot answer for a removed dir.
     const ledgerPath = canonicalWorktreePath(worktreePath);
@@ -208,11 +271,6 @@ export function cleanupCreatedLaunch(
     if (removal.status === 0 || !existsSync(worktreePath)) removeLaunchLedger(os.homedir(), ledgerPath);
     if (deleteBranch) spawnSync('git', ['branch', '-D', branchName], { cwd: mainRoot, stdio: 'pipe' });
     if (profile) removeCodexTrustProfile(profile, worktreePath);
-}
-
-function fail(message: string): never {
-    console.error(kleur.red(`\n  ✗ ${message}\n`));
-    process.exit(1);
 }
 
 async function waitForCodexSession(sessionsRoot: string, cwd: string, launchedAfterMs: number) {
@@ -231,11 +289,24 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     // A fresh session's branch is created below by this launch (a pre-existing one is refused);
     // a reused worktree keeps the branch it already had.
     const branchCreatedByLauncher = !existing;
+    // CORE-2829: a targeted launch owns one pane, not the whole session hosting it. Cleanup
+    // therefore kills the pane it created once that pane exists; only an untargeted launch
+    // rolls back by killing the session it created.
+    let createdPaneForCleanup: string | null = null;
+    const killCreatedTarget = (sessionName: string, socketArgs: string[]): void => {
+        if (createdPaneForCleanup === null) {
+            spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
+            return;
+        }
+        if (createdPaneForCleanup) {
+            spawnSync('tmux', [...socketArgs, 'kill-pane', '-t', createdPaneForCleanup], { stdio: 'ignore' });
+        }
+    };
     // A fresh session never created its worktree, branch or trust profile, so a failed start removes none of them.
     const cleanupLaunch = existing
         ? (_mainRoot: string, _worktreePath: string, _branchName: string, sessionName: string, socketArgs: string[], buffer?: string): void => {
             if (buffer) spawnSync('tmux', [...socketArgs, 'delete-buffer', '-b', buffer], { stdio: 'ignore' });
-            spawnSync('tmux', [...socketArgs, 'kill-session', '-t', `=${sessionName}`], { stdio: 'ignore' });
+            killCreatedTarget(sessionName, socketArgs);
         }
         : (
             mainRoot: string,
@@ -247,37 +318,91 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             profile?: CodexTrustProfile,
         ): void => cleanupCreatedLaunch(
             mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile, branchCreatedByLauncher,
+            createdPaneForCleanup,
         );
     const structured = Boolean(opts.json);
+    const fail: (reasonCode: string, message: string) => never = (reasonCode, message) => {
+        emitLaunchRefusal({ structured, runtime: 'codex', reasonCode, summary: message });
+        console.error(kleur.red(`\n  ✗ ${message}\n`));
+        process.exit(1);
+    };
     const optionCheck = checkStructuredLaunchOptions({
         json: structured,
         attach,
         reuse: false,
         sessionSlug: opts.name,
     });
-    if (!optionCheck.ok) fail(optionCheck.error);
-    if (opts.role && opts.issue && opts.prompt) fail('--issue and --prompt are mutually exclusive with --role');
+    if (!optionCheck.ok) fail(optionCheck.reasonCode, optionCheck.error);
+    if (opts.role && opts.issue && opts.prompt) fail('issue_prompt_conflict', '--issue and --prompt are mutually exclusive with --role');
+    const layoutError = invalidLayoutMessage(opts.layout);
+    if (layoutError) fail('invalid_layout', layoutError);
     const window = Boolean(opts.window);
+    if (window && opts.newSession) fail('window_new_session_conflict', '--window cannot combine with --new-session');
     // CORE-2802: one placement rule (docs/tmux-placement.md). The target session comes from the
     // flag, the caller's own identity, then the configured default — the same order, and the
     // same function, as pi and claude. The socket that decision was made on is part of the
     // result, so every later call for this seat uses that server.
-    const placement = resolvePlacement({ role: opts.role, window, insideTmux: Boolean(process.env.TMUX) });
+    const resolvedPlacement = resolvePlacement({
+        role: opts.role,
+        pane: opts.pane,
+        workers: opts.workers,
+        window,
+        windowName: opts.windowName,
+        session: opts.session,
+        layout: opts.layout,
+        follow: opts.follow,
+        newSession: opts.newSession,
+        insideTmux: Boolean(process.env.TMUX),
+    });
+    // CORE-2826 review: a placement the resolver refuses has no target to place. It runs
+    // before repository discovery, so it costs no worktree, branch or pane.
+    if (resolvedPlacement.refusal) {
+        if (structured) {
+            process.stdout.write(`${JSON.stringify(buildRefusedLaunchOutcome({
+                runtime: 'codex',
+                reasonCode: resolvedPlacement.refusal.reasonCode,
+                summary: resolvedPlacement.refusal.message,
+                placement: resolvedPlacement.refusal.placement,
+            }))}\n`);
+        }
+        console.error(kleur.red(`\n  ✗ ${resolvedPlacement.refusal.message}\n`));
+        process.exit(1);
+    }
+    const placementRefusal = placementTargetRefusal(resolvedPlacement);
+    const refusalCode = resolvedPlacement.kind === 'pane'
+        ? 'placement_target_unavailable'
+        : 'placement_requires_session';
+    if (placementRefusal) fail(refusalCode, placementRefusal);
+    // Codex keeps its historical default: inside tmux a bare launch still opens its own
+    // session. A current-pane placement therefore maps to a new session; the explicit
+    // placement flags are unaffected.
+    const placement = resolvedPlacement.kind === 'current'
+        ? { ...resolvedPlacement, kind: 'session' as const }
+        : resolvedPlacement;
+    // CORE-2843: a named-window placement is the workers semantics on a caller-chosen
+    // window, so codex treats it as window + targeted exactly like 'workers'.
+    const placementWindow = placement.kind === 'window' || placement.kind === 'workers' || placement.kind === 'named-window';
+    const placementTargeted = placement.kind === 'pane' || placement.kind === 'workers' || placement.kind === 'named-window';
+    const effectiveWindow = window || placementWindow;
+    const createsSession = placement.kind === 'session';
+    // A targeted launch starts with no pane to remove and must never roll back by killing a
+    // session it did not create; the empty string is the "pane not placed yet" state.
+    createdPaneForCleanup = createsSession ? null : '';
     const seatSocket = placement.socketArgs;
     const callerSession = placement.session;
-    if (window && !callerSession) fail(WINDOW_REQUIRES_SESSION);
-    if (window && structured) fail('--window cannot combine with --json');
+    // CORE-2826: the missing-session refusal (window_requires_session) and the placed-pane
+    // outcome both live in the placement resolver, so neither is re-decided here.
 
     const passthrough = checkCodexPassthrough(opts.passthrough ?? []);
-    if (!passthrough.ok) fail(passthrough.error);
+    if (!passthrough.ok) fail('passthrough_refused', passthrough.error);
     const executable = resolveCodexExecutable();
-    if (!executable) fail('Could not resolve an absolute Codex executable');
+    if (!executable) fail('runtime_not_found', 'Could not resolve an absolute Codex executable');
 
     const cwd = process.cwd();
     const currentRoot = gitRoot(cwd);
     const mainRoot = mainGitRoot(cwd);
-    if (!currentRoot || !mainRoot) fail('Not inside a git repository');
-    if (currentRoot !== mainRoot && !existing) fail('Refusing to create a nested worktree from an existing worktree');
+    if (!currentRoot || !mainRoot) fail('not_a_git_repository', 'Not inside a git repository');
+    if (currentRoot !== mainRoot && !existing) fail('nested_worktree', 'Refusing to create a nested worktree from an existing worktree');
 
     const slug = existing?.slug ?? opts.name ?? randomBytes(2).toString('hex');
     const branchName = existing ? existing.branch : `xt/${slug}`;
@@ -287,26 +412,26 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
     const trustProfile = codexTrustProfile(codexHome, worktreePath);
     const pathCheck = existing ? { ok: true as const } : checkStructuredLaunchPaths({ json: structured, worktreePath, branchName });
-    if (!pathCheck.ok) fail(pathCheck.error);
+    if (!pathCheck.ok) fail('invalid_launch_path', pathCheck.error);
     const refCheck = spawnSync('git', ['check-ref-format', '--branch', branchName], { cwd: mainRoot, stdio: 'pipe' });
-    if (refCheck.status !== 0) fail(`invalid worktree branch '${branchName}'`);
+    if (refCheck.status !== 0) fail('invalid_branch_name', `invalid worktree branch '${branchName}'`);
     const existingBranch = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], {
         cwd: mainRoot,
         stdio: 'pipe',
     });
     if (existing) {
-        if (!existsSync(worktreePath)) fail(`Worktree ${worktreePath} does not exist; nothing to start a fresh session in`);
+        if (!existsSync(worktreePath)) fail('worktree_not_found', `Worktree ${worktreePath} does not exist; nothing to start a fresh session in`);
     } else {
-        if (existingBranch.status === 0) fail(`Worktree branch already exists: ${branchName}`);
-        if (existingBranch.status !== 1) fail(`Could not verify worktree branch ownership: ${branchName}`);
-        if (existsSync(worktreePath)) fail(`Worktree path already exists: ${worktreePath}`);
+        if (existingBranch.status === 0) fail('branch_exists', `Worktree branch already exists: ${branchName}`);
+        if (existingBranch.status !== 1) fail('branch_probe_failed', `Could not verify worktree branch ownership: ${branchName}`);
+        if (existsSync(worktreePath)) fail('worktree_path_exists', `Worktree path already exists: ${worktreePath}`);
     }
 
     // CORE-2528: decide BEFORE the worktree and branch are created, and before
     // `sp view` runs: an invalid role name, an unmapped supervisor activation or
     // an explicit reviewer without its App must not leave state behind.
     const identityPreflight = preflightLaunchIdentity({ roleName: opts.role, cwd: mainRoot });
-    if (identityPreflight.refused) fail(identityPreflight.refused);
+    if (identityPreflight.refused) fail('identity_refused', identityPreflight.refused);
     if (identityPreflight.warning) process.stderr.write(`xt: ${identityPreflight.warning}\n`);
 
     let roleName: string | undefined;
@@ -351,12 +476,13 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         if (unsupported) {
             const name = projectPackSkillName(mainRoot, unsupported) ?? path.basename(unsupported);
             fail(
+                'project_pack_skill_unsupported',
                 `skill '${name}' resolves to a project pack under .xtrm/skills, which codex launches do not support. `
                 + 'Enable it as a global skill or pass a global skill path.',
             );
         }
     } catch (error) {
-        fail(error instanceof Error ? error.message : String(error));
+        fail('launch_composition_failed', error instanceof Error ? error.message : String(error));
     }
 
     const runtimePlan = buildCodexRuntimeArgs({
@@ -371,8 +497,8 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     const sessionName = roleName
         ? `role-codex-${slugify(roleName)}${opts.issue ? `-${slugify(opts.issue)}` : ''}`
         : `codex-${slugify(slug)}`;
-    if (!window && spawnSync('tmux', [...seatSocket, 'has-session', '-t', `=${sessionName}`], { stdio: 'pipe' }).status === 0) {
-        fail(`tmux session already exists: ${sessionName}`);
+    if (createsSession && spawnSync('tmux', [...seatSocket, 'has-session', '-t', `=${sessionName}`], { stdio: 'pipe' }).status === 0) {
+        fail('session_exists', `tmux session already exists: ${sessionName}`);
     }
 
     if (!structured) {
@@ -390,7 +516,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         // error — a wrong base produces wrong PR diffs. Resolved here, after all
         // prelaunch validation, so rejection paths never touch the network.
         const base = fetchWorktreeBase(mainRoot, opts.base);
-        if (!base.ok) fail(`Could not resolve worktree base: ${base.error}`);
+        if (!base.ok) fail('worktree_base_unresolved', `Could not resolve worktree base: ${base.error}`);
         // Git-first worktree create (CORE-2307): `git worktree add` is the
         // primary path — codex launches must not require bd. bd is attempted
         // as a FALLBACK only if git itself failed; observable behavior is
@@ -407,7 +533,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             ).status === 0;
             if (existsSync(worktreePath) || partialBranch) {
                 cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
-                fail(`git worktree creation left partial state at ${worktreePath}`);
+                fail('launch_failed_after_provisioning', `git worktree creation left partial state at ${worktreePath}`);
             }
             // bd's --branch takes no start point; pre-create the branch at the
             // resolved base so the fallback reuses it (or fails loudly) instead of
@@ -418,7 +544,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             });
             if (branchAtBase.error || branchAtBase.status !== 0) {
                 cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
-                fail(`Could not start branch ${branchName} at ${base.ref}`);
+                fail('launch_failed_after_provisioning', `Could not start branch ${branchName} at ${base.ref}`);
             }
             const bdFallback = spawnSync('bd', ['worktree', 'create', worktreePath, '--branch', branchName], {
                 cwd: mainRoot, stdio: structured ? 'pipe' : 'inherit',
@@ -428,13 +554,13 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
                 cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
             }
         }
-        if (!created) fail(`Failed to create worktree at ${worktreePath}`);
+        if (!created) fail('launch_failed_after_provisioning', `Failed to create worktree at ${worktreePath}`);
 
         try {
             ensureCodexTrustProfile(codexHome, worktreePath);
         } catch (error) {
             cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer, trustProfile);
-            fail(error instanceof Error ? error.message : String(error));
+            fail('launch_failed_after_provisioning', error instanceof Error ? error.message : String(error));
         }
 
         try {
@@ -454,7 +580,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
 
     const launchedAfterMs = Date.now() - 1_000;
     // CORE-2802: the caller's session comes from its identity, not only from $TMUX.
-    const parentSession = callerSession ?? '';
+    let parentSession = callerSession ?? '';
     const paneOptions: Array<{ key: string; value: string }> = [
         { key: '@agent_parent_session', value: parentSession },
         { key: '@agent_task', value: roleName ? taskForRole(roleName) : `session:${slug}` },
@@ -464,13 +590,23 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         ...(opts.issue ? [{ key: '@agent_issue', value: opts.issue }] : []),
         ...(roleName ? [{ key: '@agent_role', value: roleName }] : []),
     ];
-    // CORE-2390: dispatcher identity; a --window worker also carries the
-    // caller session's identity, since that is the session it runs in.
-    const windowIdentity = window ? callerSessionIdentity(callerSession, seatSocket) : null;
+    // CORE-2390/CORE-2829: a targeted worker carries the identity of the session it
+    // lands in — the pane target's session when it names one, otherwise the resolved one.
+    const identityTarget = placement.kind === 'pane' && placement.target ? placement.target : callerSession;
+    const targetSessionIdentity = identityTarget ? callerSessionIdentity(identityTarget, seatSocket) : null;
+    const windowIdentity = effectiveWindow || placement.kind === 'pane'
+        ? targetSessionIdentity ?? resolveCurrentTmuxSessionIdentity()
+        : null;
     // CORE-2528: role App identity when this host has the App and its installation
     // covers the repo owner; otherwise the operator identity, as before.
     const launchIdentity = resolveLaunchIdentity({ holder: slug, roleName, cwd: worktreePath, forwardInherited: true, env: opts.identityEnv });
-    const dispatcher = buildDispatcherEnvWithResolution(slug, { ...opts.dispatcherDeps, gitEmail: resolveGitEmail({ cwd: worktreePath }), agentName: path.basename(worktreePath) });
+    const dispatcher = buildDispatcherEnvWithResolution(slug, {
+        ...opts.dispatcherDeps,
+        dispatcherParticipant: opts.dispatcherParticipant ?? opts.dispatcherDeps?.dispatcherParticipant,
+        env: opts.dispatcherDeps?.env ?? opts.identityEnv,
+        gitEmail: resolveGitEmail({ cwd: worktreePath }),
+        agentName: path.basename(worktreePath),
+    });
     const dispatcherEnv = existing ? withRestoredDispatcher(dispatcher.env, existing.dispatcher) : dispatcher.env;
     if (opts.issue && !existing) {
         // CORE-2728: persist who dispatched this Codex worker before it starts, from
@@ -488,6 +624,20 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     if (parentFromDispatcher) {
         const entry = paneOptions.find(option => option.key === '@agent_parent_session');
         if (entry) entry.value = parentFromDispatcher;
+    }
+    // CORE-2826: a pane target can name its session (`--pane <session>:<window>`) and
+    // `--window --session <name>` names it the same way, so the name is resolved to the
+    // id the option records. Empty when the server does not answer for it: never invented.
+    if (!/^\$\d+$/.test(parentSession) && placement.session) {
+        const placementParentSessionId = /^\$\d+$/.test(placement.session)
+            ? placement.session
+            : callerSessionIdentity(placement.session, seatSocket).sessionId ?? '';
+        if (placementParentSessionId) {
+            parentSession = placementParentSessionId;
+            const entry = paneOptions.find(option => option.key === '@agent_parent_session');
+            if (entry) entry.value = parentSession;
+            dispatcherEnv.XTRM_PARENT_SESSION_ID = parentSession;
+        }
     }
     paneOptions.push(...relationshipPaneOptions({ holder: slug, dispatcherEnv }));
     const agentEnv = {
@@ -526,7 +676,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         removeSignalCleanup();
         killWindow();
         cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer, trustProfile);
-        return fail(message);
+        return fail('launch_failed_after_provisioning', message);
     };
     process.once('SIGINT', cleanupOnSignal);
     process.once('SIGTERM', cleanupOnSignal);
@@ -536,17 +686,39 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     } catch (error) {
         cleanupAndFail(error instanceof Error ? error.message : String(error));
     }
-    const socket = seatSocket;
-    const createArgs = window
-        ? [...socket, 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', `${parentSession}:`, '-n', sessionName, '-c', worktreePath]
-        : [...socket, 'new-session', '-d', '-s', sessionName, '-c', worktreePath];
+    const createArgs = placementCreateArgs(placement, {
+        targetSession: placement.session ?? (parentSession || sessionName),
+        windowName: sessionName,
+        worktreePath,
+        newSessionName: sessionName,
+    });
     // D7 (CORE-2727): `-e` only sets, so every dispatcher key this launch has no
     // value for is cleared in front of the pane command instead of left to
     // whatever the tmux server's environment still holds.
     const paneCommand = withPaneUnsets(codexBufferCommand(buffer), paneEnv);
+    const expectedPlacementSessionId = (effectiveWindow || placementTargeted) ? windowIdentity?.sessionId ?? null : null;
+    const placedPaneExists = (candidate: string): boolean => {
+        if (!/^%\d+$/.test(candidate)) return false;
+        const identity = callerSessionIdentity(candidate, seatSocket);
+        if (!identity.sessionId) return false;
+        return !expectedPlacementSessionId || identity.sessionId === expectedPlacementSessionId;
+    };
+    const noteHookOnlyFailure = (status: number | null, stderr: string | undefined, candidate: string): string => {
+        if (status === 0 || !candidate) return '';
+        const reason = (stderr ?? '').trim() || `exit ${status ?? 'unknown'}`;
+        process.stderr.write(`warning: tmux reported '${reason}' after creating ${candidate}; the pane is at the requested target, so the launch continues\n`);
+        return `tmux reported '${reason}' after creating ${candidate}`;
+    };
     const launched = spawnSync('tmux', [...createArgs, ...envArgs, paneCommand], { stdio: 'pipe', encoding: 'utf8' });
-    if (launched.status !== 0) cleanupAndFail((launched.stderr ?? '').trim() || `tmux ${createArgs[0]} failed`);
-    if (window) windowPaneId = (launched.stdout ?? '').trim();
+    const placedPane = (effectiveWindow || placementTargeted) ? createdPaneId(launched.stdout) : '';
+    if (launched.status !== 0 && !placedPaneExists(placedPane)) {
+        cleanupAndFail((launched.stderr ?? '').trim() || `tmux ${createArgs[0]} failed`);
+    }
+    const createHookWarning = noteHookOnlyFailure(launched.status, launched.stderr, placedPane);
+    if (effectiveWindow || placementTargeted) {
+        windowPaneId = placedPane;
+        createdPaneForCleanup = placedPane;
+    }
 
     const consumer = spawnSync('tmux', [...seatSocket, 'wait-for', `${buffer}-consumer-ready`], {
         stdio: 'pipe', encoding: 'utf8', timeout: 5_000, killSignal: 'SIGTERM',
@@ -562,13 +734,16 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         : null;
     if (loaded.status !== 0 || signaled?.status !== 0) cleanupAndFail('Codex prompt transport failed');
 
-    const paneId = window
+    const paneId = (effectiveWindow || placementTargeted)
         ? windowPaneId
         : (spawnSync('tmux', [...seatSocket, 'list-panes', '-t', sessionName, '-F', '#{pane_id}'], {
             stdio: 'pipe', encoding: 'utf8',
         }).stdout ?? '').trim().split(/\r?\n/, 1)[0] ?? '';
     if (!/^%[0-9]+$/.test(paneId)) cleanupAndFail('Could not resolve Codex pane id');
     applyPaneOptions(paneId, paneOptions, (command, argv) => spawnSync(command, [...seatSocket, ...argv], { stdio: 'pipe' }), { mainRoot });
+    if ((effectiveWindow || placementTargeted) && placement.layout) {
+        spawnSync('tmux', [...seatSocket, 'select-layout', '-t', paneId, placement.layout], { stdio: 'pipe' });
+    }
 
     // Codex only writes a rollout record once a thread opens, which does not
     // happen until the first turn. A bare launch therefore has nothing to
@@ -608,9 +783,53 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     // own copy (CORE-2792 review, trust). Fail-soft.
     writeLaunchLedger(os.homedir(), worktreePath, 'codex', launchRecord);
 
-    if (window) {
+    if (effectiveWindow || placementTargeted) {
         removeSignalCleanup();
-        process.stdout.write(`${windowIdentity?.sessionName ?? parentSession}:${paneId}\n`);
+        const placedIdentity = callerSessionIdentity(paneId, seatSocket);
+        const followSession = placedIdentity.sessionName ?? windowIdentity?.sessionName ?? placement.session ?? '';
+        if (structured) {
+            if (!followSession) cleanupAndFail('Could not resolve placed tmux session identity');
+            const placementKind = placement.kind === 'pane'
+                ? 'pane'
+                : (placement.kind === 'workers' || placement.kind === 'named-window') && placement.existingWindow
+                    ? 'pane'
+                    : 'window';
+            const version = spawnSync(executable, ['--version'], {
+                cwd: worktreePath, stdio: 'pipe', encoding: 'utf8', timeout: 5_000,
+            });
+            const outcome = buildCodexDetachedOutcome({
+                runtimeVersion: version.status === 0 ? sanitizeRuntimeVersion((version.stdout ?? '').trim()) : null,
+                threadId: session?.threadId ?? null,
+                sessionSlug: slug,
+                sessionName: followSession,
+                tmuxSessionId: placedIdentity.sessionId ?? null,
+                paneId,
+                worktreePath,
+                branchName,
+                safetyProfile: runtimePlan.safetyProfile,
+                profileName: trustProfile.name,
+                insideTmux: Boolean(process.env.TMUX),
+                placement: placementKind,
+                windowId: placementKind === 'pane' ? null : resolvePaneWindowId(paneId, seatSocket),
+                hookWarning: createHookWarning || null,
+            });
+            process.stdout.write(`${JSON.stringify(outcome)}\n`);
+        } else {
+            process.stdout.write(`${windowIdentity?.sessionName ?? placement.session ?? windowIdentity?.sessionId ?? ''}:${paneId}\n`);
+        }
+        // CORE-2851: a targeted codex launch follows the placed pane exactly like pi/claude
+        // (CORE-2843); --no-attach, --json, --no-follow and a non-TTY caller suppress it.
+        if (followSession && shouldFollowPlacedPane({
+            follow: placement.follow,
+            attach,
+            json: structured,
+            insideTmux: Boolean(process.env.TMUX),
+            stdoutIsTty: Boolean(process.stdout.isTTY),
+        })) {
+            spawnSync('tmux', [...seatSocket, 'switch-client', '-t', followSession], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-window', '-t', paneId], { stdio: 'pipe' });
+            spawnSync('tmux', [...seatSocket, 'select-pane', '-t', paneId], { stdio: 'pipe' });
+        }
         process.exit(0);
     }
 

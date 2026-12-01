@@ -153,15 +153,19 @@ export function buildCodexDetachedOutcome(input: {
     threadId: string | null;
     sessionSlug: string;
     sessionName: string;
-    tmuxSessionId: string;
+    tmuxSessionId: string | null;
     paneId: string;
     worktreePath: string;
     branchName: string;
     safetyProfile: CodexSafetyProfile;
     profileName: string;
     insideTmux: boolean;
+    placement?: 'session' | 'window' | 'pane';
+    windowId?: string | null;
+    hookWarning?: string | null;
 }): CommandOutcomeV1 {
     const threadId = input.threadId;
+    const placement = input.placement ?? 'session';
     return {
         schema_version: 'xtrm.command-outcome.v1',
         status: threadId ? 'ok' : 'degraded',
@@ -169,8 +173,8 @@ export function buildCodexDetachedOutcome(input: {
             ? 'session_created_readiness_unverified'
             : 'session_created_thread_id_unresolved',
         summary: threadId
-            ? 'Detached codex session created with an explicit persisted thread id.'
-            : 'Detached codex session created, but Codex has not opened a thread yet, so no exact resume handle exists.',
+            ? `Detached codex ${placement} created with an explicit persisted thread id.`
+            : `Detached codex ${placement} created, but Codex has not opened a thread yet, so no exact resume handle exists.`,
         runtime: { name: 'codex', version: input.runtimeVersion },
         identity: {
             thread_id: threadId,
@@ -182,10 +186,28 @@ export function buildCodexDetachedOutcome(input: {
         readiness: { status: 'unverified', source: 'tmux-pane' },
         safety_profile: input.safetyProfile,
         persistence: { completed: Boolean(threadId), kind: 'worktree.session-metadata' },
-        authoritative_mutation: { completed: true, kind: 'interactive-session.created' },
+        authoritative_mutation: {
+            completed: true,
+            kind: placement === 'session'
+                ? 'interactive-session.created'
+                : placement === 'window'
+                    ? 'interactive-session.window-created'
+                    : 'interactive-session.pane-placed',
+        },
         side_effects: [
             { kind: 'worktree.created', status: 'ok', id: input.sessionSlug },
-            { kind: 'tmux.session.created', status: 'ok', id: input.tmuxSessionId },
+            {
+                kind: `tmux.${placement}.created`,
+                status: 'ok',
+                id: placement === 'session'
+                    ? input.tmuxSessionId
+                    : placement === 'window'
+                        ? input.windowId ?? input.paneId
+                        : input.paneId,
+            },
+            ...(input.hookWarning
+                ? [{ kind: 'tmux.create.hook-reported-failure', status: 'degraded' as const, id: input.paneId }]
+                : []),
             { kind: 'runtime.readiness', status: 'skipped', id: null },
         ],
         next_actions: [

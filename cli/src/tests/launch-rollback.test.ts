@@ -37,6 +37,8 @@ interface Script {
     sessionExists?: boolean;
     /** The runtime spawn itself throws, after the seat pane is live (CORE-2827 review). */
     runtimeSpawnThrows?: boolean;
+    /** A branch of this name appears between the existence check and its creation. */
+    branchRace?: boolean;
 }
 
 describe('launch rollback after a failed placement (CORE-2827)', () => {
@@ -46,7 +48,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
     let previousCwd = '';
     let previousEnv: Record<string, string | undefined> = {};
     const savedEnvKeys = [
-        'TMUX', 'TMUX_PANE', 'XTRM_SESSION_SOCKET', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME',
+        'TMUX', 'TMUX_PANE', 'TMUX_TMPDIR', 'XTRM_SESSION_SOCKET', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME',
         'XTRM_LAUNCH_CONFIG', 'PI_AGENT_DIR', 'PI_CODING_AGENT_DIR',
     ] as const;
     let tmuxCalls: TmuxCall[] = [];
@@ -57,7 +59,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
 
     function tmuxFake(script: Script, argv: string[]): { status: number; stdout: string; stderr: string } {
         tmuxCalls.push({ argv });
-        const verb = argv[0];
+        const verb = argv[0] === '-S' ? argv[2] : argv[0];
         if (verb === 'list-panes') {
             return script.targetMissing
                 ? { status: 1, stdout: '', stderr: "can't find window: missing" }
@@ -94,9 +96,15 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
                 // `worktree add [-b <ref>] <path> <start>`: the path is the token after the
                 // optional branch flag.
                 if (args[0] === 'worktree' && args[1] === 'add') {
+                    if (script.branchRace) {
+                        return { status: 128, stdout: '', stderr: "fatal: a branch named 'xt/roll' already exists\n" };
+                    }
                     addedWorktreePath = args[2] === '-b' ? args[4] ?? '' : args[2] ?? '';
                     fs.ensureDirSync(addedWorktreePath);
                     return { status: 0, stdout: '', stderr: '' };
+                }
+                if (script.branchRace && args[0] === 'branch' && args[1] === 'xt/roll') {
+                    return { status: 128, stdout: '', stderr: "fatal: a branch named 'xt/roll' already exists\n" };
                 }
             }
             // Anything the launcher runs that is not tmux, git, a shell, xt or bd is the
@@ -162,6 +170,72 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         return gitCalls.map((args) => args.slice(0, 2).join(' '));
     }
 
+    function restoreStdoutTty(): () => void {
+        const own = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+        Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+        return () => {
+            if (own) Object.defineProperty(process.stdout, 'isTTY', own);
+            else delete (process.stdout as { isTTY?: boolean }).isTTY;
+        };
+    }
+
+    function switchArgv(): string[][] {
+        return tmuxCalls.map((call) => call.argv).filter((argv) => argv.includes('switch-client'));
+    }
+
+    it('follows an interactive targeted launch on the launch socket (CORE-2843)', async () => {
+        installMock({});
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        const restore = restoreStdoutTty();
+        try {
+            const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+            await expect(launchWorktreeSession({
+                runtime: 'pi',
+                name: 'follow',
+                prompt: 'echo hi',
+                workers: true,
+                session: 'operator',
+            })).rejects.toThrow('exit:0');
+        } finally {
+            restore();
+        }
+
+        expect(switchArgv()).toEqual([
+            ['-S', '/tmp/seat.sock', 'switch-client', '-t', 'operator'],
+        ]);
+        expect(tmuxCalls.map((call) => call.argv)).toContainEqual(['-S', '/tmp/seat.sock', 'select-window', '-t', '%9']);
+        expect(tmuxCalls.map((call) => call.argv)).toContainEqual(['-S', '/tmp/seat.sock', 'select-pane', '-t', '%9']);
+    });
+
+    it('does not follow with --no-attach, --json or --no-follow (CORE-2843)', async () => {
+        process.env.TMUX = '/tmp/seat.sock,4242,0';
+        const restore = restoreStdoutTty();
+        const cases: Array<{ name: string; options: Record<string, unknown> }> = [
+            { name: 'noattach', options: { attach: false } },
+            { name: 'json', options: { attach: false, json: true } },
+            { name: 'nofollow', options: { follow: false } },
+        ];
+        try {
+            const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+            for (const testCase of cases) {
+                installMock({});
+                tmuxCalls = [];
+                stdoutChunks = [];
+                await expect(launchWorktreeSession({
+                    runtime: 'pi',
+                    name: testCase.name,
+                    prompt: 'echo hi',
+                    workers: true,
+                    session: 'operator',
+                    ...testCase.options,
+                } as never)).rejects.toThrow('exit:0');
+                expect(switchArgv()).toEqual([]);
+            }
+        } finally {
+            restore();
+        }
+    });
+
     it('a refused placement target creates no worktree and no branch', async () => {
         installMock({ targetMissing: true });
         const { launchWorktreeSession } = await import('../utils/worktree-session.js');
@@ -175,7 +249,7 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
             pane: 'missing:0',
         })).rejects.toThrow('exit:1');
 
-        expect(stderrChunks.join('')).toContain("does not exist on the default tmux server; nothing was created");
+        expect(stderrChunks.join('')).toMatch(/does not exist on the tmux server at .+; nothing was created/);
         // Nothing was created, so nothing had to be taken back.
         expect(gitVerbPairs()).not.toContain('worktree add');
         expect(gitVerbPairs()).not.toContain('worktree remove');
@@ -183,6 +257,59 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
         expect(tmuxCalls.filter((call) => ['new-window', 'split-window', 'new-session'].includes(call.argv[0] ?? ''))).toEqual([]);
         // The probe is the only tmux call: the target was refused before any mutation.
         expect(tmuxCalls.map((call) => call.argv[0])).toEqual(['list-panes']);
+    });
+
+    it('a branch that appears mid-launch under --json is reported as branch_exists', async () => {
+        // CORE-2828: the launcher checks for the branch, then creates it. A branch that lands
+        // in that window used to surface as a generic worktree failure, so a host caller
+        // could not tell a branch collision from a broken git.
+        installMock({ branchRace: true });
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            newSession: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(stdoutChunks).toHaveLength(1);
+        const outcome = JSON.parse(stdoutChunks[0] ?? '');
+        expect(outcome.schema_version).toBe('xtrm.command-outcome.v1');
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.reason_code).toBe('branch_exists');
+        expect(outcome.summary).toContain("a branch named 'xt/roll' already exists");
+        expect(stderrChunks.join('')).toContain('Could not start branch xt/roll');
+    });
+
+    it('a pre-existing worktree path under --json emits one outcome with its reason code', async () => {
+        installMock({});
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+        const stalePath = path.join(repoRoot, '.xtrm', 'worktrees', `${path.basename(repoRoot)}-xt-pi-roll`);
+        await fs.ensureDir(stalePath);
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'roll',
+            prompt: 'echo hi',
+            attach: false,
+            json: true,
+            newSession: true,
+        })).rejects.toThrow('exit:1');
+
+        expect(stdoutChunks).toHaveLength(1);
+        const outcome = JSON.parse(stdoutChunks[0] ?? '');
+        expect(outcome.schema_version).toBe('xtrm.command-outcome.v1');
+        expect(outcome.status).toBe('rejected');
+        expect(outcome.reason_code).toBe('worktree_path_exists');
+        expect(outcome.summary).toContain('Worktree path already exists');
+        expect(outcome.runtime).toEqual({ name: 'pi', version: null });
+        expect(outcome.authoritative_mutation.completed).toBe(false);
+        expect(stderrChunks.join('')).toContain('Worktree path already exists');
+        expect(gitVerbPairs()).not.toContain('worktree add');
+        expect(gitVerbPairs()).not.toContain('worktree remove');
     });
 
     it('a failed window create removes the worktree and the branch this launch made', async () => {

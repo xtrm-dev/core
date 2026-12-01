@@ -165,6 +165,7 @@ describe('recordDispatcherBinding: the launch writes who dispatched it (CORE-272
         // worker xt (pid 300) <- shell 200 <- claude dispatcher 100
         const resolutionDeps: DispatcherIdentityDeps = {
             ...deps,
+            dispatcherParticipant: 'g04z',
             startPid: 300,
             readProcess: (pid: number): ProcessInfo | null => ({
                 300: { ppid: 200 },

@@ -430,6 +430,37 @@ describe('broken checkouts', () => {
         expect(applied?.problems.some((problem) => problem.startsWith('xtmux:'))).toBe(true);
         expect(fs.existsSync(path.join(dir, '.git', 'HEAD'))).toBe(false);
     });
+
+    it('reports an unborn HEAD as not-a-git-checkout, not a clean checkout', () => {
+        // The second shape a killed clone leaves: HEAD exists but points at a
+        // branch that was never created. `rev-parse --git-dir` succeeds, so
+        // only the `--verify HEAD` check separates this from a real checkout;
+        // without it the repo reads as clean with no branch and no commit.
+        const base = tmp('xt-checkouts-unborn-');
+        const dir = path.join(base, 'xtmux');
+        fs.mkdirSync(dir, { recursive: true });
+        git(dir, 'init', '--initial-branch=main');
+        expect(fs.existsSync(path.join(dir, '.git', 'HEAD'))).toBe(true);
+
+        const home = path.join(base, 'home');
+        fs.mkdirSync(home, { recursive: true });
+        writeConfig(home, {
+            ...idleRepos(home, ['core', 'xtrm', 'specialists']),
+            xtmux: { dir, remote: 'https://example.invalid/xtmux.git', links: [] },
+        });
+
+        const report = phase(home, { check: true });
+        const state = report?.repos.find((repo) => repo.name === 'xtmux');
+        expect(state?.isRepo).toBe(true);
+        expect(state?.status).toBe('not-a-git-checkout');
+        expect(state?.detail).toMatch(/no resolvable HEAD/);
+        expect(report?.drift.some((item) => item.repo === 'xtmux' && item.kind === 'not-a-git-checkout')).toBe(true);
+
+        // An apply run must report it and must not try to clone over it.
+        const applied = phase(home);
+        expect(applied?.repos.find((repo) => repo.name === 'xtmux')?.status).toBe('not-a-git-checkout');
+        expect(applied?.problems.some((problem) => problem.startsWith('xtmux:'))).toBe(true);
+    });
 });
 
 describe('bin inspection', () => {
@@ -495,6 +526,15 @@ describe('report redaction', () => {
         expect(wrapped).not.toContain('dXNlcjpzM2NyZXQ=');
         expect(wrapped).toContain('Authorization: Basic');
         expect(wrapped.split('\n')[0]).toBe('GET /r.git');
+    });
+
+    it('redacts plural and synonym secret names and keeps the benign names', () => {
+        const plural = redactText('?passwords=p1&tokens=t2&secrets=s3&credentials=c4&apikeys=k5');
+        expect(plural).toBe('?passwords=[redacted]&tokens=[redacted]&secrets=[redacted]&credentials=[redacted]&apikeys=[redacted]');
+
+        // The false-positive set from the first review stays readable.
+        const benign = '?version=1.0&page=2&sort=asc&passage=3&keyboard=us&oauth=none&author=me&tokenizer=bpe&service=x&tab=1&monkey=2';
+        expect(redactText(benign)).toBe(benign);
     });
 
     it('redacts the live log lines as well as the report', () => {

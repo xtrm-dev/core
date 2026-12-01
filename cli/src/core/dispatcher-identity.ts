@@ -6,14 +6,17 @@
  *
  * - `SUBSTRATE_HOLDER` — the worker's own name (the launch slug). Always the
  *   worker's, never the dispatcher's inherited value.
- * - `XTRM_DISPATCHER_NAME` / `XTRM_DISPATCHER_ADDRESS` — the nearest ancestor
- *   session in `~/.claude/sessions/<pid>.json` carrying a `messagingSocketPath`
- *   (Claude Code, or Pi via the first-party intercom Claude transport, which
- *   writes the same registry);
- *   the address is `uds:<messagingSocketPath>`, the
- *   form SendMessage accepts. Inherited `XTRM_DISPATCHER_*` is the fallback
- *   only when no ancestor resolves, so nested dispatch names the nearest
- *   dispatcher.
+ * - `XTRM_DISPATCHER_NAME` / `XTRM_DISPATCHER_ADDRESS` /
+ *   `XTRM_DISPATCHER_PARTICIPANT` — the session that dispatched this launch.
+ *   CORE-2831: a LAUNCH takes it only from explicit input — the `--dispatcher`
+ *   participant, else the caller's own `SUBSTRATE_HOLDER` — and never from
+ *   ancestor discovery or inherited `XTRM_DISPATCHER_*`. A host process under
+ *   `env -i` names no dispatcher, so the keys stay absent instead of naming a
+ *   session that did not dispatch. Name and address come from the live
+ *   registry entry whose process carries that participant; the address is
+ *   `uds:<messagingSocketPath>`, the form SendMessage accepts.
+ *   `xt identity dispatcher` keeps the ancestor walk for callers outside a
+ *   launch.
  * - `XTRM_PARENT_PANE_ID` / `XTRM_PARENT_SESSION_ID` — the tmux pane xt ran
  *   in and its session, when tmux can answer.
  *
@@ -118,6 +121,12 @@ export interface DispatcherIdentityDeps {
      * belongs to someone else and must not be read.
      */
     inherit?: boolean;
+    /**
+     * CORE-2831: the dispatcher a LAUNCH was explicitly told to stamp (`--dispatcher`).
+     * When absent, the launch falls back to the caller's own `SUBSTRATE_HOLDER` and
+     * otherwise leaves the dispatcher absent. Launch resolution never walks ancestors.
+     */
+    dispatcherParticipant?: string | null;
 }
 
 export interface DispatcherIdentity {
@@ -423,6 +432,40 @@ export function resolveDispatcherResolution(deps: DispatcherIdentityDeps = {}): 
     return resolution;
 }
 
+/**
+ * The dispatcher a LAUNCH stamps (CORE-2831): explicit input only.
+ *
+ * The `--dispatcher` participant wins; without it the caller's own
+ * `SUBSTRATE_HOLDER` is its declared identity. Ancestor discovery is NOT used:
+ * a host process such as the threads app can start under `env -i` with only
+ * `XTRM_SESSION_SOCKET`, and the nearest agent ancestor would name a session
+ * that did not dispatch this one. Unknown stays absent.
+ */
+function resolveLaunchDispatcher(deps: DispatcherIdentityDeps): DispatcherResolution {
+    const env = deps.env ?? process.env;
+    const participant = clean(deps.dispatcherParticipant) ?? clean(env[SUBSTRATE_HOLDER_VAR]);
+    if (!participant || !isDispatcherLabel(participant)) {
+        return { source: 'none', procStartChecked: false, skipped: [] };
+    }
+    const resolution: DispatcherResolution = {
+        participant,
+        name: participant,
+        source: 'explicit',
+        procStartChecked: false,
+        skipped: [],
+    };
+    // The participant was named explicitly; this only enriches the display name,
+    // address and session id from a live process that carries that same holder.
+    const live = findLiveDispatchersByHolder(participant, deps);
+    const hit = live.length === 1 ? live[0] : null;
+    if (!hit) return resolution;
+    const name = cleanAgentName(hit.name);
+    if (name) resolution.name = name;
+    if (isDispatcherSocketAddress(hit.address)) resolution.address = hit.address;
+    if (hit.sessionId) resolution.sessionId = hit.sessionId;
+    return resolution;
+}
+
 /** The dispatcher's own SUBSTRATE_HOLDER, when that process's env is readable. */
 function holderOf(readEnviron: (pid: number) => NodeJS.ProcessEnv | null, pid: number): string | null {
     try {
@@ -531,7 +574,8 @@ export function buildDispatcherEnvWithResolution(
     // CORE-2727: the participant is the dispatcher's Substrate identity, taken from
     // the same resolution the display name comes from, so the two can never name
     // different sessions. Unknown stays absent.
-    const dispatcher = resolveDispatcherResolution(deps);
+    // CORE-2831: a launch uses explicit input only (see resolveLaunchDispatcher).
+    const dispatcher = resolveLaunchDispatcher(deps);
     if (dispatcher.name) out[XTRM_DISPATCHER_NAME_VAR] = dispatcher.name;
     if (dispatcher.address) out[XTRM_DISPATCHER_ADDRESS_VAR] = dispatcher.address;
     if (dispatcher.participant) out[XTRM_DISPATCHER_PARTICIPANT_VAR] = dispatcher.participant;

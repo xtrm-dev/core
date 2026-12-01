@@ -21,6 +21,8 @@ const tmuxAvailable = actualCp.spawnSync('tmux', ['-V'], { stdio: 'ignore' }).st
 const mocked = vi.hoisted(() => ({
     spawnSync: vi.fn(),
     ensureAgentsSkillsSymlink: vi.fn(async () => undefined),
+    getRepoRoot: vi.fn(),
+    listXtWorktrees: vi.fn(),
 }));
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -30,6 +32,13 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 vi.mock('../core/skills-scaffold.js', () => ({
     ensureAgentsSkillsSymlink: mocked.ensureAgentsSkillsSymlink,
+}));
+
+// `xt attach` reads the worktree list from git; this test supplies one worktree so the
+// real command, launcher and tmux placement run without inventing a repository history.
+vi.mock('../commands/worktree.js', () => ({
+    getRepoRoot: mocked.getRepoRoot,
+    listXtWorktrees: mocked.listXtWorktrees,
 }));
 
 async function waitForFile(file: string, timeoutMs = 5_000): Promise<string> {
@@ -96,6 +105,8 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         mocked.spawnSync.mockReset();
         mocked.ensureAgentsSkillsSymlink.mockReset();
         mocked.ensureAgentsSkillsSymlink.mockResolvedValue(undefined);
+        mocked.getRepoRoot.mockReset();
+        mocked.listXtWorktrees.mockReset();
         vi.resetModules();
         stderrChunks = [];
         consoleErrors = [];
@@ -365,6 +376,37 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         expect(paneIds()).toEqual(before);
     });
 
+    // CORE-2826 review: `--window --json` without `--no-attach` has two problems, and the
+    // placement refusal answers first — deliberately. Without a session the window cannot be
+    // placed at all, so `--no-attach` alone would not make the launch valid; the refusal is
+    // the actionable answer and it is the one that returns the JSON rejection.
+    it('answers a --window --json launch without --no-attach with the placement refusal', async () => {
+        exitSpy();
+        const { launchWorktreeSession } = await import('../utils/worktree-session.js');
+        const before = paneIds();
+
+        await expect(launchWorktreeSession({
+            runtime: 'pi',
+            name: 'refwinjson',
+            prompt: 'echo hi',
+            attach: true,
+            json: true,
+            window: true,
+        })).rejects.toThrow('exit:1');
+
+        const diagnostics = [...consoleErrors, ...stderrChunks].join('');
+        expect(diagnostics).toMatch(/--window requires a tmux session/);
+        expect(diagnostics).not.toMatch(/--json requires --no-attach/);
+        const outcome = JSON.parse(String(stdoutSpy.mock.calls.at(-1)?.[0] ?? '{}'));
+        expect(outcome).toMatchObject({
+            status: 'rejected',
+            reason_code: 'window_requires_session',
+            side_effects: [],
+        });
+        expect(worktreeAdds()).toEqual([]);
+        expect(paneIds()).toEqual(before);
+    });
+
     // CORE-2826 review: --workers names a window of a session, so it is refused with its own
     // reason code when no session resolves — never a silent new session reported as ok.
     it('refuses --workers with no session, and reports it under --json', async () => {
@@ -439,5 +481,43 @@ describe.skipIf(!tmuxAvailable)('placement flags without a tmux client (CORE-282
         expect([...consoleErrors, ...stderrChunks].join('')).toMatch(/--json requires --no-attach/);
         expect(worktreeAdds()).toEqual([]);
         expect(paneIds()).toEqual(before);
+    });
+
+    it('places xt attach --fresh --no-attach --json without a client and prints one outcome', async () => {
+        exitSpy();
+        const repoRoot = path.join(dir, 'repo');
+        const worktreePath = path.join(repoRoot, '.xtrm', 'worktrees', 'repo-xt-pi-demo');
+        await fs.ensureDir(path.join(worktreePath, '.xtrm'));
+        await fs.writeJson(path.join(worktreePath, '.xtrm', 'session-meta.json'), {
+            runtime: 'pi',
+            launchedAt: new Date().toISOString(),
+        });
+        mocked.getRepoRoot.mockReturnValue(repoRoot);
+        mocked.listXtWorktrees.mockReturnValue([{
+            path: worktreePath,
+            branch: 'refs/heads/xt/demo',
+            head: 'deadbeef',
+            runtime: 'pi',
+            launchedAt: new Date().toISOString(),
+        }]);
+        const { createAttachCommand } = await import('../commands/attach.js');
+
+        await expect(createAttachCommand().parseAsync(
+            ['node', 'xt', 'demo', '--fresh', '--no-attach', '--json', '--workers', '--session', 'operator'],
+        )).rejects.toThrow('exit:0');
+
+        expect(stdoutSpy).toHaveBeenCalledTimes(1);
+        const outcome = JSON.parse(String(stdoutSpy.mock.calls[0][0]));
+        const sessionId = tmux(['display-message', '-p', '-t', 'operator', '#{session_id}']).stdout;
+        expect(outcome).toMatchObject({
+            schema_version: 'xtrm.command-outcome.v1',
+            status: 'ok',
+            identity: { session_name: 'operator', tmux_session_id: sessionId },
+            worktree: { path: worktreePath, branch: 'xt/demo' },
+        });
+        expect(outcome.identity.pane_id).toMatch(/^%\d+$/);
+        // The placement flag was honored in the caller's session, not replaced by a new one.
+        expect(tmux(['display-message', '-p', '-t', outcome.identity.pane_id, '#{session_name}']).stdout).toBe('operator');
+        expect(tmux(['list-sessions', '-F', '#{session_name}']).stdout.split('\n')).toEqual(['operator']);
     });
 });

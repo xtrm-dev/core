@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { releaseLogPath } from '../core/worktree-release.js';
 import { escapePromptText, readPaneInfo, releasePane } from '../core/worktree-release-pane.js';
@@ -763,5 +763,46 @@ describe.skipIf(!hasTmux())('releasePane — confirmed removal', () => {
             }
         }
     }, 120_000);
+});
+
+// CORE-2851: the refusals that run before the predicate used to notify the pane and write
+// a ledger row even under --dry-run. Neither needs a tmux server: both refuse before the
+// server is resolved, so this suite runs on a host without tmux.
+describe('releasePane dry-run refusals (CORE-2851)', () => {
+    const originalTmux = process.env.TMUX;
+
+    afterEach(() => {
+        if (originalTmux === undefined) delete process.env.TMUX;
+        else process.env.TMUX = originalTmux;
+        vi.restoreAllMocks();
+    });
+
+    it('writes no ledger row and notifies nobody for an invalid pane id or actor under --dry-run', async () => {
+        delete process.env.TMUX;
+        const before = ledgerLines().length;
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        const invalidPane = await releasePane({ paneId: 'not-a-pane', dryRun: true });
+        const invalidActor = await releasePane({ paneId: '%1', confirmedBy: 'bad actor', dryRun: true });
+
+        expect(invalidPane.action).toBe('refused');
+        expect(invalidActor.action).toBe('refused');
+        expect(ledgerLines().length).toBe(before);
+        expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it('still logs and notifies the same refusals without --dry-run', async () => {
+        delete process.env.TMUX;
+        const before = ledgerLines().length;
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        await releasePane({ paneId: 'not-a-pane', dryRun: false });
+        await releasePane({ paneId: '%1', confirmedBy: 'bad actor', dryRun: false });
+
+        const rows = ledgerLines().slice(before);
+        expect(rows).toHaveLength(2);
+        expect(rows.every(row => row.includes('refused'))).toBe(true);
+        expect(errorSpy).toHaveBeenCalledTimes(2);
+    });
 });
 

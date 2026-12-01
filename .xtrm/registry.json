@@ -63,7 +63,7 @@
           "version": "0.15.3"
         },
         "worktree-guard.mjs": {
-          "hash": "05534c71eea0d0214182a18f642f35a7ecb5e1463cb48213bca4f167c6adff3e",
+          "hash": "fae614edf9dd2fbd34d5975d2043e41872ca9a0ebf55b4183adaa783625a0d41",
           "version": "0.15.3"
         },
         "worktree-liveness.mjs": {
@@ -218,7 +218,7 @@
           "version": "0.15.3"
         },
         "multiplexing/references/fleet-window-dispatch.md": {
-          "hash": "0900301885c363e0f93346d77a51e3454f9d88baa4bf575a0ede5529a0f82ae8",
+          "hash": "d2d0ceb0172463228c2518b8c88e5cd582a244bff7284f2c74b355cff6e01815",
           "version": "0.15.3"
         },
         "multiplexing/references/handoff.md": {
@@ -1053,7 +1053,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/launching.md": {
-          "hash": "e5a30121e967290f01687435e4d4d4946b387f71aa33cd709565593c001297ce",
+          "hash": "6702adcec9fdf1a4e3e6e881eaa3737666a174e94f0d52618fd4c81d521a2b26",
           "version": "0.15.3"
         },
         "project-management/project-management/references/lead.md": {
@@ -1133,7 +1133,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/SKILL.md": {
-          "hash": "44ac6c6c48a95fcd8bb7e4bd71c20ccd28e7dbc57610a6b7df99ca7d24d78e8e",
+          "hash": "7aff0449b581902356fe737fd7a53d341ca6209b0da300e8291f265e6ada2fb5",
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/references/integration.md": {

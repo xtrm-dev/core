@@ -16,8 +16,17 @@ export function createCodexCommand(): Command {
         .option('--json', 'With --no-attach: emit one xtrm.command-outcome.v1 JSON object')
         .option('--yolo', 'Disable sandboxing and approval prompts (default)', true)
         .option('--no-yolo', 'Use workspace-write sandboxing with on-request approval')
+        .option('--new-session', 'Open the worker in a fresh detached tmux session (default outside $TMUX)')
+        .option('--ns', 'Alias for --new-session')
         .option('--window', 'Open the worker as a detached new window in the caller\'s tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>')
+        .option('--window-name <name>', 'Place in window <name> of the resolved session, creating it when missing')
+        .option('--pane <target>', 'Split into an existing tmux window (session:window, window name, or pane id)')
+        .option('--workers', 'Place in the first workers* window with capacity, or create the next workers window')
+        .option('--no-follow', 'Do not switch the client to the placed pane (default: an interactive targeted launch follows)')
+        .option('--session <name>', 'Tmux session used as the placement target')
+        .option('--layout <name>', 'Tmux layout for --pane/--workers (default: tiled)')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
+        .option('--dispatcher <participant>', 'Substrate participant to stamp as @agent_dispatcher. Default: this caller\'s SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)')
         .allowExcessArguments(true)
         .allowUnknownOption(true)
         .addHelpText('after', `
@@ -40,7 +49,16 @@ Status:
             json?: boolean;
             yolo?: boolean;
             base?: string;
+            newSession?: boolean;
+            ns?: boolean;
             window?: boolean;
+            pane?: string;
+            workers?: boolean;
+            windowName?: string;
+            session?: string;
+            layout?: string;
+            follow?: boolean;
+            dispatcher?: string;
         }, command: Command) => {
             const passthrough = command.args.slice(name === undefined ? 0 : 1);
             await launchCodexWorktreeSession({
@@ -54,7 +72,15 @@ Status:
                 json: Boolean(opts.json),
                 yolo: opts.yolo !== false,
                 base: opts.base,
+                newSession: Boolean(opts.newSession || opts.ns),
                 window: opts.window,
+                pane: opts.pane,
+                workers: opts.workers,
+                windowName: opts.windowName,
+                session: opts.session,
+                layout: opts.layout,
+                follow: opts.follow === false ? false : undefined,
+                dispatcherParticipant: opts.dispatcher,
                 passthrough,
             });
         });
