@@ -69,8 +69,10 @@ shape, `rg '<symbol>'` for prose and literals.
 - **Compare the affected set with reality before declaring a diff safe**: the files actually
   changed, the tests actually run.
 - A LOW impact result is evidence, not permission to skip tests.
-- Cost is the reason for the order. One structural query costs milliseconds and a few MB; a
-  graph claims nothing when the index is behind, and rebuilding costs minutes and GB.
+- ast-grep comes first for symbol questions because it needs no index and is never stale, not
+  because the graph is expensive: measured 2026-12-01, ast-grep is 18 ms and `codegraph impact`
+  is 68 ms. Use the graph freely for topology; gate it because a stale index answers
+  confidently from the wrong commit. A cold build is 12–15 s and ~2.9 GB.
 
 ## Skills
 

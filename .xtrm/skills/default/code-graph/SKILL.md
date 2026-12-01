@@ -31,10 +31,28 @@ Two tools, one order. ast-grep answers "what code has this shape"; CodeGraph ans
 | Which tests are affected by these files | `codegraph affected <files...>` |
 | What does this diff touch | `codegraph affected` on the changed files plus `codegraph impact` on the changed symbols |
 
-Cost is the reason for the order: ast-grep runs one structural query in 18 ms at 23 MB and
-grep in 3 ms at 3 MB (measured 2026-12-01), while a graph backend loads a persisted index
-through a fresh process per call — on `market-data` that is a 201 MB sqlite database
-(measured 2026-12-01). Reserve that for the questions ast-grep and grep cannot answer.
+## Cost (measured 2026-12-01, market-data)
+
+| Command | Time |
+|---|---|
+| `rg` | 3 ms |
+| ast-grep, one structural query | 18 ms |
+| `codegraph query` | 63 ms |
+| `codegraph impact` | 68 ms |
+| `codegraph callers` | 69 ms |
+| `codegraph affected` | 69 ms |
+| `codegraph cycles` | 80 ms |
+| `codegraph node` | 81 ms |
+| `codegraph status` — the gate | 218 ms |
+| cold build (`codegraph init` / `index`) | 12–15 s, ~2.9 GB |
+
+CodeGraph is cheap enough to run whenever the question is topological: roughly 3–4× one
+ast-grep call, not 30×. Do not treat it as an expensive last resort, and do not skip it to save
+time. Gate it for **correctness**: a stale index answers confidently from the wrong commit, and
+its index on market-data is 201 MB of sqlite that can be days behind.
+
+ast-grep stays first for symbol-shaped questions for two reasons that are not cost: it needs no
+index, and it is never stale.
 
 ## Index gate — required before any graph claim
 
