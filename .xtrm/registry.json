@@ -626,7 +626,7 @@
           "version": "0.15.3"
         },
         "using-specialists/references/monitoring.md": {
-          "hash": "47ead8b37be8dc75fe8334f44249c1de1bd0dc135df173b83467c556a8cd6043",
+          "hash": "d4db7ef9e5b2d1f54d38c865270ea3b6b8bc32bc2d2279c15da80c31b8aaa9af",
           "version": "0.15.3"
         },
         "using-specialists/references/nodes.md": {
@@ -642,7 +642,7 @@
           "version": "0.15.3"
         },
         "using-specialists/references/specialist-definitions.md": {
-          "hash": "e8656980a7a35f6173d25dc2a109e4a03a1fe2cafc57ed6ff94d23e41c076755",
+          "hash": "860a8ce70d56be1875eb41b9257299e5bface6acc3d51e961b2f2b509490d3de",
           "version": "0.15.3"
         },
         "using-specialists/scripts/specialist-definitions/audit-spec-uniformity.mjs": {
@@ -662,7 +662,7 @@
           "version": "0.15.3"
         },
         "using-specialists/SKILL.md": {
-          "hash": "31457ae1ba06e8201dcda0bc22e4807d07632e32cb822f76c9fc7a50dbb2e15d",
+          "hash": "74e8ef13756555cd4eb976d008f789d1368dea080b3d1ba785aebd8cb1c46091",
           "version": "0.15.3"
         },
         "using-xtrm/references/agent-identities.md": {
@@ -1690,9 +1690,9 @@
     "version": 2,
     "digest": "git-blob-sha1",
     "source": {
-      "kind": "repo",
-      "ref": "346eea1d6a758e3386fe53b8384d8d83aeb41b01",
-      "resolved_sha": "346eea1d6a758e3386fe53b8384d8d83aeb41b01",
+      "kind": "ref",
+      "ref": "1f35f4e1793e30195a2de92c1d1f4a398bb29ff6",
+      "resolved_sha": "1f35f4e1793e30195a2de92c1d1f4a398bb29ff6",
       "repo_path": "../specialists",
       "source_path": "config/skills"
     },
@@ -1712,16 +1712,16 @@
         "references/issue-contracts.md": "635cd6930d0aee03656108d24f278782123844b5",
         "references/kpi.md": "93caf443c4f3d19f824b4ebbec133a902addb520",
         "references/merge-and-integration.md": "730f8e3bb85754ee14e1ea1d1c48cb24f7650ce7",
-        "references/monitoring.md": "d89916dcc6c4c796b571a8913e8f1e43bc173969",
+        "references/monitoring.md": "8d469dbcba9f2686c9a03d7376d8a3724a9fe5c8",
         "references/nodes.md": "8f1ada01a2940601fe758757d0ab1bfe0a7b6e60",
         "references/registry-and-locations.md": "2eda7aae1c140d63d94d02d403604d2fbfef4d4f",
         "references/script-class.md": "243b58d36f26d2f775a63905763fb10d06b3b99a",
-        "references/specialist-definitions.md": "9da12390a2e779618854ed75f6326e0a84593b8b",
+        "references/specialist-definitions.md": "5ad80c935b4cff03f3aa87649f2406c1ec894de3",
         "scripts/specialist-definitions/audit-spec-uniformity.mjs": "72bc5772d8fc4f8afdd323668bac6db5ed75582c",
         "scripts/specialist-definitions/resolve-specialists-root.mjs": "6bd6a3593e4ce89f39a3024d35f7033e78858397",
         "scripts/specialist-definitions/scaffold-specialist.ts": "e993d46432492429b72ccac5ac498813026013af",
         "scripts/specialist-definitions/validate-specialist.ts": "19f298eae0e0dbc809d0fa6ac282bf204cec1d4c",
-        "SKILL.md": "183e4840ac8f645a3b9d439bab37ea2afba785a1"
+        "SKILL.md": "5d9a11a73e9d5879dffa94cc629bbdf570b3ee3d"
       }
     }
   }
