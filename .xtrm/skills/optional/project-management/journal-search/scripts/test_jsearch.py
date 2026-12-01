@@ -109,29 +109,39 @@ class RemoteSnapshot(unittest.TestCase):
         self.script = HERE / "jsearch.py"
 
     def run_search(self, *extra, remote=True, env_home=True):
-        cfg = {"remote": "ssh:server"} if remote else {"remote": None}
+        cfg = ({"remote": "ssh:server", "remoteSb": "/opt/sb",
+                "checkouts": {"c": {"projectId": "prj_demo"}}}
+               if remote else {"remote": None})
         (self.home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps(cfg), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        fake = bindir / "ssh"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "sys.stdout.write(json.dumps({'ok': True, 'data': {'entries': [], 'nextCursor': None}}))\n",
+            encoding="utf-8")
+        fake.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
         env["XDG_CACHE_HOME"] = str(self.root / "cache")
+        env["PATH"] = f"{bindir}:{os.environ['PATH']}"
         if env_home:
             env["HOME"] = str(self.home)
         return subprocess.run([sys.executable, str(self.script), "Drift", *extra],
                               capture_output=True, text=True, env=env, check=False)
 
-    def test_refuses_a_snapshot_when_a_remote_is_configured(self):
+    def test_a_remote_configuration_is_read_live_not_from_the_snapshot(self):
+        """The refusal this class used to assert became a remote read once the remote path
+        existed; what must never happen is answering from the snapshot without saying so."""
         proc = self.run_search()
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("local snapshot", proc.stderr)
-        self.assertIn("ssh:server", proc.stderr)
-        self.assertIn("--allow-stale", proc.stderr)
-        self.assertEqual(proc.stdout, "")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("local snapshot", proc.stderr)
 
-    def test_allow_stale_searches_it_but_warns(self):
+    def test_allow_stale_searches_the_snapshot_and_says_so(self):
         proc = self.run_search("--allow-stale")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("PROJ-120 seq1 finding", proc.stdout)
-        self.assertIn("1 hit(s)", proc.stdout)
-        self.assertIn("--allow-stale given", proc.stderr)
+        self.assertIn("local snapshot", proc.stderr)
 
     def test_a_local_store_is_not_blocked(self):
         proc = self.run_search(remote=False)
@@ -147,6 +157,95 @@ class RemoteSnapshot(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("PROJ-120 seq1 finding", proc.stdout)
         self.assertIn("1 hit(s)", proc.stdout)
+
+
+class RemoteFeed(unittest.TestCase):
+    """A remote-configured host must be searched through the live store over ssh.
+
+    `sb` is a thin ssh wrapper there, and `sb journal feed` is project-scoped and
+    cursor-paginated — the same call the search makes. `ssh` is faked on PATH so the
+    test asserts the argv the tool builds, not a live server.
+    """
+
+    FAKE_SSH = """#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+with open(os.environ["FAKE_SSH_LOG"], "a") as log:
+    log.write(" ".join(argv) + chr(10))
+entries = json.loads(os.environ["FAKE_SSH_ENTRIES"])
+if "--before" in argv:
+    entries = []
+next_cursor = "cursor-1" if entries else None
+sys.stdout.write(json.dumps({"schema": "substrate-cli/v1", "ok": True,
+                             "data": {"entries": entries, "nextCursor": next_cursor}}))
+"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        home = self.root / "home"
+        (home / ".xtrm" / "config").mkdir(parents=True)
+        (home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps({
+            "remote": "ssh:server",
+            "remoteSb": "/opt/sb",
+            "checkouts": {"c": {"projectId": "prj_demo"}},
+        }), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        fake = bindir / "ssh"
+        fake.write_text(self.FAKE_SSH, encoding="utf-8")
+        fake.chmod(0o755)
+        self.log = self.root / "ssh.log"
+        self.entries = [{
+            "issueRef": "DEMO-7", "id": "jrn_1", "sequence": 3, "kind": "finding",
+            "participantId": "alpha-lead", "createdAt": 1_790_000_000_000,
+            "semantic": {"summary": "The rollback window was approved by the operator"},
+        }]
+        self.env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
+        self.env.update({
+            "HOME": str(home),
+            "PATH": f"{bindir}:{os.environ['PATH']}",
+            "XDG_CACHE_HOME": str(self.root / "cache"),
+            "FAKE_SSH_LOG": str(self.log),
+            "FAKE_SSH_ENTRIES": json.dumps(self.entries),
+        })
+        self.script = HERE / "jsearch.py"
+
+    def run_search(self, *extra):
+        return subprocess.run([sys.executable, str(self.script), "rollback", *extra],
+                              capture_output=True, text=True, env=self.env, check=False)
+
+    def test_remote_is_read_over_ssh_and_indexed(self):
+        proc = self.run_search()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("DEMO-7 seq3 finding", proc.stdout)
+        calls = self.log.read_text(encoding="utf-8").strip().splitlines()
+        self.assertTrue(calls, "no ssh call was made")
+        self.assertIn("server /opt/sb journal feed --project prj_demo", calls[0])
+        self.assertNotIn("--since", calls[0], "a first sync must not filter by time")
+
+    def test_a_second_sync_resumes_from_the_last_timestamp(self):
+        first = self.run_search()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self.run_search()
+        self.assertEqual(second.returncode, 0, second.stderr)
+        calls = self.log.read_text(encoding="utf-8").strip().splitlines()
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertTrue(any("--since" in c for c in calls),
+                        f"an incremental sync must ask only for new entries, saw: {calls}")
+        self.assertIn("0 new", second.stdout, "a re-read boundary entry must not be duplicated")
+
+    def test_remote_mode_is_not_blocked_by_the_snapshot_guard(self):
+        proc = self.run_search()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("local snapshot", proc.stderr + proc.stdout)
+
+    def test_allow_stale_still_selects_the_local_snapshot(self):
+        store = self.root / "home" / ".xtrm" / "state.db"
+        make_store(store, [(1, "finding", "alpha", 1_790_000_000_000, "Snapshot-only finding")])
+        proc = self.run_search("--allow-stale")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(self.log.exists(), "no ssh call may happen when the snapshot is chosen")
 
 
 if __name__ == "__main__":

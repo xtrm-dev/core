@@ -18,7 +18,9 @@ python3 <pack>/journal-search/scripts/jsearch.py "<query>" [filters]
 `$SUBSTRATE_DB`, else `~/.xtrm/state.db` — which is NOT always the store `sb` uses. On a host whose
 `~/.xtrm/config/substrate.json` declares a `remote` (for example `"ssh:server"`), `sb` reads the server and the
 local `state.db` is a snapshot that can be days stale; the search refuses it instead of answering "no hits", and
-`--allow-stale` searches the snapshot deliberately. Use `sb journal latest|show` when you need the live store.
+`--allow-stale` searches the snapshot deliberately. When a remote is configured the search reads the live store
+itself, the way `sb` does: one `ssh <host> <remoteSb> journal feed --project <id> --json` per page, indexed locally and
+resumed from the last indexed timestamp.
 
 Each call first syncs the index (only entries newer than the last one indexed, about 0.1 s), then searches.
 Output per hit: `<REF> seq<N> <kind> <MM-DD HH:MMZ> <participant> (<score>)` and one snippet with the matched words in `[brackets]`.
