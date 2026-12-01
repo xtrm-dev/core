@@ -32,7 +32,7 @@ XTRM-Tools is a **dual-runtime workflow system** — a Claude Code plugin and a 
 | **Beads Gates** | both | Issue tracking gates — edit, commit, stop, memory gates |
 | **Session Flow** | both | Claim sync, stop gate, `xt end` reminder in worktrees |
 | **Quality Gates** | both | Automatic linting and type checking on file edits |
-| **GitNexus** | Claude | Knowledge graph context for code exploration and impact analysis |
+| **CodeGraph** | Claude | Call-graph context for code exploration and impact analysis (fresh index only) |
 | **Service Skills** | Pi | Docker service expertise with territory-based skill activation |
 
 ---
@@ -67,7 +67,7 @@ XTRM-Tools is a **dual-runtime workflow system** — a Claude Code plugin and a 
 # One-time global installation
 npm install -g github:Jaggerxtrm/xtrm-tools@latest
 
-# Set up xtrm in your project (plugin, Pi, skills, beads, GitNexus)
+# Set up xtrm in your project (plugin, Pi, skills, beads, code graph)
 xtrm init
 
 # Verify installation
@@ -91,8 +91,8 @@ xtrm init
 
 This runs:
 - `bd init` — Initializes beads issue tracking
-- `gitnexus analyze` (when needed) — indexes or refreshes code graph
-- Project MCP server sync for GitNexus
+- `codegraph init` / `codegraph sync` (when needed) — builds or refreshes the code graph
+- Project MCP server sync for the configured servers
 - Project-type detection (TypeScript / Python / Docker)
 - `service-registry.json` scaffold/update when Docker services are detected
 
@@ -146,10 +146,10 @@ Policies are the **single source of truth** for all enforcement rules.
 
 | Policy | Runtime | Order | Purpose |
 |--------|---------|-------|---------|
-| `hook-dispatcher.json` | claude | 10 | One process per Claude Code event: boundary guard, agent guard, quality gates, GitNexus enrichment, debug loggers (CORE-2339), agent host presence reporter and Stop inbox reminder (XTRM-592) |
+| `hook-dispatcher.json` | claude | 10 | One process per Claude Code event: boundary guard, agent guard, quality gates, debug loggers (CORE-2339), agent host presence reporter and Stop inbox reminder (XTRM-592) |
 | `service-skills.json` | pi | 40 | Territory-based skill activation |
 
-The former `worktree-boundary`, `specialists-agent-guard`, `gitnexus`,
+The former `worktree-boundary`, `specialists-agent-guard`, and graph-enrichment hook,
 `quality-gates-env`, `xtrm-debug-logger` and `worktree-reap` Claude policies were
 superseded by `hook-dispatcher` in CORE-2339 (and `agent-host-reporter` and
 `inbox-reminder` in XTRM-592): their checks still run, but inside
@@ -202,9 +202,9 @@ node scripts/compile-policies.mjs --check   # CI drift check
 2. Work in the claimed branch/worktree (created manually or via `xt claude`/`xt pi`)
 3. Run `xt end` from within the worktree to complete closure lifecycle (commit/push/pr/merge/cleanup)
 
-### GitNexus Hook
+### Removed: graph-enrichment hook
 
-Enriches tool output with knowledge graph context via `gitnexus augment`.
+The PostToolUse enrichment hook was removed with GitNexus. Nothing hooks tool output any more; ask the graph explicitly with `codegraph` when you need it.
 
 ---
 
@@ -265,10 +265,7 @@ Enable with `xt skills enable <pack-name>`.
 | `senior-security` | Security engineering |
 | `docker-expert` | Docker containerization |
 | `obsidian-cli` | Obsidian vault CLI integration |
-| `gitnexus-debugging` | Debug with knowledge graph |
-| `gitnexus-exploring` | Navigate code with knowledge graph |
-| `gitnexus-impact-analysis` | Blast radius analysis |
-| `gitnexus-refactoring` | Safe refactor planning |
+| `code-graph` | Structural (ast-grep) and call-graph (CodeGraph) evidence, one router |
 
 ### Project Data (`xtrm init` provisions this per repository)
 
@@ -276,7 +273,7 @@ Enable with `xt skills enable <pack-name>`.
 |------|---------|
 | `.beads/` | Beads issue DB and claim-state backing store |
 | `service-registry.json` | Service metadata used by global service-skills routing |
-| GitNexus index | Project code graph for context/impact analysis |
+| CodeGraph index | Project call graph for context/impact analysis (`codegraph status --strict`) |
 
 ---
 
@@ -285,7 +282,7 @@ Enable with `xt skills enable <pack-name>`.
 | Command | Description |
 |---------|-------------|
 | `install` | Install plugin + skills + hooks + MCP servers |
-| `init` | Initialize project data (bd, gitnexus, service-registry) |
+| `init` | Initialize project data (bd, code graph, service-registry) |
 | `status` | Read-only diff view |
 | `clean` | Remove orphaned hooks |
 | `reset` | Clear preferences |
@@ -337,7 +334,7 @@ For the docs command suite, use:
 | `context7` | Documentation lookup |
 | `github-grep` | Code search |
 | `deepwiki` | Technical documentation |
-| `gitnexus` | Knowledge graph |
+| `code-graph` | Structural and call-graph evidence |
 
 ---
 
@@ -389,7 +386,7 @@ bd status
 
 | Version | Date | Highlights |
 |---------|------|------------|
-| 0.7.19 | 2026-05-14 | `xt init` now cleans stray GitNexus skills dirt after bootstrap; fresh-repo smoke restores clean active skills state |
+| 0.7.19 | 2026-05-14 | `xt init` now cleans stray third-party skills dirt after bootstrap; fresh-repo smoke restores clean active skills state |
 | 0.7.18 | 2026-05-14 | Security baseline pipeline added: gitleaks, semgrep, osv-scanner, plus pre-commit/pre-push mirrors and payload hygiene gates |
 | 0.7.17 | 2026-05-05 | Vendored `using-specialists-v3`; install/update now ship canonical specialists skill list |
 | 0.7.16 | 2026-05-05 | `xt update` and `xt install` repair broken `.xtrm/skills/default` symlinks before registry install |

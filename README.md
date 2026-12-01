@@ -176,7 +176,7 @@ See [docs/pi-extensions.md](docs/pi-extensions.md) for the extension model and [
 It uses deterministic rules first and queries Jev (Typesafe System One Choice and Noul classifiers) when semantic judgment is required. It automatically binds to the current Substrate issue from in-session tool calls and recent activity without requiring environment variables. Beyond issue duties, `substrate-suggest` includes:
 - **Wait-guard:** detects when an agent declares it will wait for an external event (like CI or builds) without setting a monitor, treating the wait as a potential blocker.
 - **Service knowledge:** points agents toward relevant service skills defined in `.xtrm/skills/<pack>/service-knowledge/service-registry.json`.
-- **Tool nudges:** gently steers recursive `grep` and ad-hoc `python3` invocations toward faster, indexed alternatives (`ast-grep`, `GitNexus`, and `python-kernel`).
+- **Tool nudges:** gently steers recursive `grep` and ad-hoc `python3` invocations toward faster alternatives (`ast-grep`, `CodeGraph`, and `python-kernel`).
 
 Suggestions appear as house cards: a dim purple box (`#8d7fe8`) with a `(● suggestion)` title, italic interior, and magenta-bold highlights on the tokens you act on (issue refs, `sb`/`SendMessage`/`BashBackground` calls, file paths). Every injected block carries `<xtrm_context>` provenance so injected doctrine never blurs with the operator's own words. Suggestions are purely advisory, fail open, enforce per-scope cooldowns, log decisions to `~/.xtrm/substrate-suggest/log.jsonl`, and can be disabled with `--no-substrate-suggest` or `SUBSTRATE_SUGGEST=off`.
 
@@ -201,7 +201,6 @@ The managed set includes code intelligence, guardrails, goals and tasks, XTRM ex
 Representative packages include:
 
 ```text
-pi-gitnexus
 @aliou/pi-guardrails
 @narumitw/pi-goal
 @tintinweb/pi-tasks
@@ -222,7 +221,7 @@ The live managed registry in Core is authority for exact install selectors. Loca
 
 XTRM treats codebase understanding as part of execution rather than optional browsing.
 
-GitNexus is a default code-intelligence dependency and skill surface for graph exploration, blast-radius analysis, debugging, refactoring, and review. `pi-ast-grep` adds structural code search to the Pi environment. Normal text/CLI/repository search remains available where it is the better primitive.
+`pi-ast-grep` adds structural code search to the Pi environment, and the `codegraph` CLI answers call-graph questions (blast radius, callers, affected tests) from a local index. Normal text and repository search remains available where it is the better primitive. GitNexus is retired: its MCP tools are removed and its CLI is not used.
 
 For regressions, `engineering-quality` requires causal reconstruction rather than speculative patching:
 
@@ -252,7 +251,7 @@ XTRM currently uses deterministic runtime machinery for things such as:
 - quality checks;
 - claim/compact/session restoration;
 - Specialist execution boundaries;
-- GitNexus enrichment;
+- code-graph context (explicit `codegraph` / `ast-grep`, no automatic enrichment);
 - pending coordination/reply reminders;
 - debug/runtime event logging.
 
@@ -271,7 +270,7 @@ The always-active skill surface is intentionally small:
 | `planning` | contracts, decomposition, board triage, tests, premortem |
 | `engineering-quality` | causal debugging, review, testing, verification, reduction |
 | `using-specialists` | Specialists execution plus advanced Specialist references/assets |
-| `gitnexus` | code-graph exploration, impact, debugging, refactoring, review |
+| `code-graph` | structural and call-graph evidence: exploration, impact, debugging, refactoring, review |
 | `skill-creator` | skill authoring, scripts, evals and promotion discipline |
 | `find-skills` | governed discovery/import of additional skills |
 
