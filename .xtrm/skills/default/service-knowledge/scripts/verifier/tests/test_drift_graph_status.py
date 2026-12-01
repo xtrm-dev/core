@@ -46,3 +46,23 @@ def test_every_reason_maps_to_a_documented_failure_status(reason):
     status = graph_status_for(reason, "a" * 40)
     assert status in {STATUS_DISABLED, STATUS_ABSENT, STATUS_NO_REF, STATUS_CLI_ERROR}
     assert status != STATUS_OK
+
+
+def test_call_site_stamps_the_item_through_the_helper():
+    """The wiring, not just the mapping: a re-inlined ternary at the call site failed
+    this test when the mapping lived in `scan_drift` (mutation B from the #1023 review)."""
+    from drift_detector import apply_graph_availability
+
+    item = {"file_path": "svc/a.py", "last_sync_ref": "a" * 40}
+    apply_graph_availability(item, REASON_ABSENT)
+    assert item["gitnexus_status"] == STATUS_ABSENT
+    assert item["tier_source"] == "mtime"
+    assert item["tier"] == "unknown"
+
+
+def test_call_site_keeps_a_cli_failure_distinct():
+    from drift_detector import apply_graph_availability
+
+    item = {"file_path": "svc/a.py", "last_sync_ref": "a" * 40}
+    apply_graph_availability(item, "cli_error")
+    assert item["gitnexus_status"] == STATUS_CLI_ERROR

@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verifier import SourceCorpus, compute_gate, verify_candidate  # noqa: E402
 from verifier.evidence_report import render_json, render_markdown  # noqa: E402
 from verifier.gate import GateDecision  # noqa: E402
+from verifier.glob_expand import expand_globs  # noqa: E402
 
 
 def _parse_refs(refs: str | None) -> str:
@@ -62,19 +63,18 @@ def _load_corpus(globs: list[str], source_root: Path | None, candidate: Path, cu
     for base in base_dirs:
         if not base.is_dir():
             continue
-        for pattern in globs:
-            for path in sorted(base.glob(pattern)):
-                if not path.is_file():
-                    continue
-                resolved = path.resolve()
-                if resolved in excluded or resolved in seen:
-                    continue
-                seen.add(resolved)
-                rel = path.relative_to(base).as_posix()
-                text = path.read_text(encoding="utf-8", errors="ignore")
-                merged.files[rel] = text
-                if path.name.lower() in ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"):
-                    merged._absorb_compose(rel, text)  # noqa: SLF001 — same-package reuse
+        for path in expand_globs(base, globs):
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if resolved in excluded or resolved in seen:
+                continue
+            seen.add(resolved)
+            rel = path.relative_to(base).as_posix()
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            merged.files[rel] = text
+            if path.name.lower() in ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"):
+                merged._absorb_compose(rel, text)  # noqa: SLF001 — same-package reuse
     return merged
 
 

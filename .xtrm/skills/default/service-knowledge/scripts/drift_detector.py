@@ -187,6 +187,19 @@ def graph_status_for(reason: str, last_sync_ref: str | None) -> str:
     return STATUS_CLI_ERROR
 
 
+def apply_graph_availability(item: dict, reason: str) -> dict:
+    """Stamp one drift item when the graph could not enrich it.
+
+    The single place that decides an item's graph status. `scan_drift` loops over
+    items and calls this; keeping the decision here means a test can guard the
+    wiring, not only the mapping.
+    """
+    item["gitnexus_status"] = graph_status_for(reason, item.get("last_sync_ref"))
+    item["tier_source"] = "mtime"
+    item["tier"] = "unknown"
+    return item
+
+
 def _gitnexus_compare(base_ref: str | None, repo_name: str, timeout: float = 2.0) -> tuple[str, list[str]]:
     if not base_ref:
         return "no_ref", []
@@ -457,9 +470,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
     ok, reason = is_gitnexus_available(timeout=2.0)
     if not ok:
         for item in drifted:
-            item["gitnexus_status"] = graph_status_for(reason, item.get("last_sync_ref"))
-            item["tier_source"] = "mtime"
-            item["tier"] = "unknown"
+            apply_graph_availability(item, reason)
         print(f"gitnexus enrichment skipped: {reason}", file=sys.stderr)
         return drifted
     out = []
