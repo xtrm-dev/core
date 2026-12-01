@@ -204,7 +204,7 @@ node scripts/compile-policies.mjs --check   # CI drift check
 
 ### Removed: graph-enrichment hook
 
-The PostToolUse enrichment hook was removed with GitNexus. Nothing hooks tool output any more; ask the graph explicitly with `codegraph` when you need it.
+The PostToolUse enrichment hook was removed with GitNexus. No hook enriches tool output any more; the dispatcher's post path still runs the tool logger and the in-process quality check. Ask the graph explicitly with `codegraph` when you need it.
 
 ---
 

@@ -428,7 +428,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
     ok, reason = is_gitnexus_available(timeout=2.0)
     if not ok:
         for item in drifted:
-            item["gitnexus_status"] = "absent" if reason == "disabled by GITNEXUS_DISABLE" else ("no_ref" if item.get("last_sync_ref") is None else "cli_error")
+            item["gitnexus_status"] = "absent" if reason in ("disabled by GITNEXUS_DISABLE", "absent") else ("no_ref" if item.get("last_sync_ref") is None else "cli_error")
             item["tier_source"] = "mtime"
             item["tier"] = "unknown"
         print(f"gitnexus enrichment skipped: {reason}", file=sys.stderr)

@@ -430,7 +430,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/drift_detector.py": {
-          "hash": "b1e17eadc145238b447b881cad3f384e9aa450741fbd66171f5a2bec8dd5bcb5",
+          "hash": "ab957e9cf9eb202b520318a311b0eb372a35d8ccdb320bcc5217a0c707d96374",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/hook_prefilter.sh": {
@@ -446,7 +446,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/scaffolder.py": {
-          "hash": "c4d7f3c000122c6cdf0315ed9b7fa0a9e6196406fc9e23d9d44caa3243f480b4",
+          "hash": "1b16778a38ec3336006b3288f18bf303c8122955d343771d703bff488d10dba2",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/scope.py": {
@@ -462,7 +462,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/umbrella_generator.py": {
-          "hash": "17dea0d8bbb3aaa687df5de69f6ada2656936c841e29708523c6c60e5bb369e3",
+          "hash": "96b2b788dfd41583b2581e85c4f2e931621108cd66a67cc90e9192a9477054bd",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/__init__.py": {
