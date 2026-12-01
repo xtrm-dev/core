@@ -67,7 +67,7 @@ XTRM-Tools is a **dual-runtime workflow system** — a Claude Code plugin and a 
 # One-time global installation
 npm install -g github:Jaggerxtrm/xtrm-tools@latest
 
-# Set up xtrm in your project (plugin, Pi, skills, beads, code graph)
+# Set up xtrm in your project (plugin, Pi, skills, beads, legacy code index)
 xtrm init
 
 # Verify installation
@@ -273,7 +273,7 @@ Enable with `xt skills enable <pack-name>`.
 |------|---------|
 | `.beads/` | Beads issue DB and claim-state backing store |
 | `service-registry.json` | Service metadata used by global service-skills routing |
-| CodeGraph index | Project call graph for context/impact analysis (`codegraph status --strict`) |
+| Legacy graph index | `xt init` still runs `gitnexus status/analyze`; the CodeGraph migration is pending |
 
 ---
 
@@ -282,7 +282,7 @@ Enable with `xt skills enable <pack-name>`.
 | Command | Description |
 |---------|-------------|
 | `install` | Install plugin + skills + hooks + MCP servers |
-| `init` | Initialize project data (bd, code graph, service-registry) |
+| `init` | Initialize project data (bd, legacy graph index, service-registry) |
 | `status` | Read-only diff view |
 | `clean` | Remove orphaned hooks |
 | `reset` | Clear preferences |

@@ -11,7 +11,7 @@ Both runs MUST pass `--filter`, or the comparison is not apples-to-apples: the
 before config carries every third-party hook and the after config carries only
 xt, so an unfiltered delta mixes "xt fan-out removed" with "third-party hooks no
 longer measured". Use a distinct `--session-id` per run so neither side inherits
-the other's GitNexus dedup cache.
+the other's tool-output dedup cache.
 
 ```bash
 # BEFORE — xt-managed commands from the live installed configuration.

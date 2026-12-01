@@ -3,7 +3,7 @@ name: code-graph
 description: >
   Structural and call-graph evidence for a repository: ast-grep first for code shapes,
   grep for prose and literals, and the CodeGraph CLI only for four questions (blast radius
-  ranked by depth, cross-language mirrors, execution flows, change-vs-base impact). Every
+  ranked by depth, call paths, change-vs-base impact). Every
   graph claim is gated on a fresh index. This is the single XTRM code-graph router.
 ---
 

@@ -19,8 +19,7 @@ repository with no `.codegraph/` is not indexed — say so and work without the 
    It parses syntax, needs no index, and cannot be stale.
 3. **Prose, config, docs, literal strings** — `rg '<text>'`.
 4. **CodeGraph only for four questions**, and only with a fresh index:
-   blast radius ranked by depth, cross-language mirrors, execution flows, change-vs-base
-   impact.
+   blast radius ranked by depth, call paths, change-vs-base impact.
 
 | Need | Command |
 |------|---------|

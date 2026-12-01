@@ -12,3 +12,5 @@ calls its tools or CLI.
 
 Use the **code-graph-workflow** block instead: ast-grep for code shapes, `rg` for prose and
 literals, and the `codegraph` CLI for topology, always gated on `codegraph status --strict`.
+Add it with `xt claude-sync --add code-graph-workflow`, then remove this block once the
+claude-sync cleanup for retired fragments exists.

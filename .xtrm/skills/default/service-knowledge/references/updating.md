@@ -85,12 +85,13 @@ Found 1 drifted service(s):
   nothing you can sync that will clear a `cli_error` on a host without that CLI. `xt update
   --apply` is still worth running when the machinery or `last_sync_ref` is missing (a
   `drift_detector not available` / `absent` signal usually means the consumer is un-updated —
-  xtrm-0p7bp). If the tier genuinely cannot run, triage with `codegraph status --strict` plus
-  source reads, and accept the weaker verdict: such a service **cannot** be labelled
-  `audited-and-unchanged` (see the taxonomy below), it gets `synced (string-level only)`. The
-  fallback is visible, never silent. (`--no-gitnexus`, the flag name the engine still uses,
-  forces mtime-only and likewise forbids the strong verdict.) Replacing the engine with
-  `codegraph` is a tracked follow-up; do not edit the scripts from this doc.
+  xtrm-0p7bp). If the tier genuinely cannot run, you can still earn the strong verdict by
+  triage **by hand**: `codegraph status --strict` must exit 0 first, then `codegraph impact` and
+  `codegraph callers` on the symbols the diff names. Manual graph triage with a fresh index is
+  graph-backed evidence; mtime-only is not. With no usable index (including `--no-gitnexus`, the
+  flag name the engine still uses) the verdict is `synced (string-level only)`. The fallback is
+  visible, never silent. Replacing the engine with `codegraph` is a tracked follow-up; do not
+  edit the scripts from this doc.
 
 > **Hard rule — a tooling failure is not a license to skip semantics.** A failed/absent
 > `drift_detector` pre-script means *fall back to the graph directly*: `git diff --stat
@@ -277,7 +278,7 @@ never claim the stronger verdict on weaker evidence.
 
 | Verdict | Earned when | Forbidden when |
 |---|---|---|
-| `audited-and-unchanged` | graph-backed triage ran and confirmed the SKILL.md's Architecture / Data-Flow / Failure-Mode symbols still exist with the documented signatures and no new flows/error-patterns appeared | the graph was unavailable, the index was stale and not rebuilt, or you only grepped for strings — **string-level evidence can never back an "unchanged" verdict** |
+| `audited-and-unchanged` | graph-backed triage ran — the engine tier, or a manual pass gated on `codegraph status --strict` exit 0 with `impact`/`callers` — and confirmed the SKILL.md's Architecture / Data-Flow / Failure-Mode symbols still exist with the documented signatures and no new flows/error-patterns appeared | the graph was unavailable, the index was stale and not rebuilt, or you only grepped for strings — **string-level evidence can never back an "unchanged" verdict** |
 | `updated` | graph triage found real drift and you corrected the affected SKILL.md sections | — |
 | `synced (string-level only, no semantic verification)` | you could only do a string/path check (the graph genuinely unrunnable after a repair attempt) — paths/containers/env are correct but symbols/flows were NOT verified | you actually ran the graph (use the stronger label) |
 
@@ -328,7 +329,7 @@ Avoid:
 ✅ Skill Synced: `<service-id>`
 
 Verdict: updated   (or: audited-and-unchanged [graph-backed] | synced (string-level only))
-Triage: codegraph affected/impact on <symbols>   (or: GRAPH UNAVAILABLE — string-level only)
+Triage: codegraph impact/callers on <symbols>   (or: GRAPH UNAVAILABLE — string-level only)
 
 Updated:
 - log_hunter.py: added 2 new patterns from exception handlers

@@ -114,7 +114,7 @@
           "version": "0.15.3"
         },
         "code-graph/SKILL.md": {
-          "hash": "1ad2f4f4da68c577a38334a49efe1ad948dc57a8ab7514684dc0bc5c29164531",
+          "hash": "6b9b1ee930a60881a691b8d35d7920d6d9d50043d077ac826a7fc971882d051e",
           "version": "0.15.3"
         },
         "codemode/references/kernel-mechanics.md": {
@@ -370,7 +370,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/references/updating.md": {
-          "hash": "ba139c9eb847c65f2481e5149d9bcaa8343a56202948a923700088f07d471d98",
+          "hash": "f77a4269566dba0e6b033175328baab98800180a8e05c7cc8a958ef587749179",
           "version": "0.15.3"
         },
         "service-knowledge/references/using.md": {
@@ -1632,15 +1632,15 @@
           "version": "0.15.3"
         },
         "instructions/agent-contract.md": {
-          "hash": "de775add86c678138b9ce869fbcbe62c4c0876d237d8c26510600c6e725cf8c0",
+          "hash": "7ff6ec23267012c94751d628c0aef72c1c9c372bc487493c0d274fcaa1e3fb1d",
           "version": "0.15.3"
         },
         "instructions/agents-top.md": {
-          "hash": "5e323c7143763c21ee1a06aaeb7473a85fef7c6d0d51299f517247d75db748ed",
+          "hash": "1786b9e4b2523aa021e43390ea0fa245b22ddf5f8febc5f3d219f9adcb391988",
           "version": "0.15.3"
         },
         "instructions/claude-top.md": {
-          "hash": "104d9feca4e4a47303e92f631a5a34c5ce1dfd83065506285ec37aa64b27402b",
+          "hash": "31048f092934d7f53084eed9380687e217b6fe29237cee4bc9a8ce51a008446a",
           "version": "0.15.3"
         },
         "instructions/global-system-prompt.md": {

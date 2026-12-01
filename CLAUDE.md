@@ -32,7 +32,7 @@
 ## Operating rules
 
 - Release authority on completion: close the claimed Issue through Substrate with a real outcome (`sb issue close --outcome …`), citing validation and Journal evidence; the claim/edit/commit gates still guard edits and commits (`sb help --json` for current syntax).
-- Tool order for code questions: ast-grep first for code shapes, `rg` for prose and literals, CodeGraph only for blast radius, cross-language mirrors, execution flows and change-vs-base impact. Gate every CodeGraph claim on `codegraph status --strict` exiting 0, and state index freshness in the claim. Establish blast radius before editing a shared symbol; never rename a symbol by find-and-replace.
+- Tool order for code questions: ast-grep first for code shapes, `rg` for prose and literals, CodeGraph only for topology: blast radius ranked by depth, call paths, and change-vs-base impact. Gate every CodeGraph claim on `codegraph status --strict` exiting 0, and state index freshness in the claim. Establish blast radius before editing a shared symbol; never rename a symbol by find-and-replace.
 - Ask before destructive, irreversible, production-impacting, or history-rewriting actions; skip repetitive "Proceed?" confirmations once scope is clear.
 - Run targeted tests/build/typecheck for changed files; fix quality failures before commit.
 - Use the smallest correct change; never simplify away validation, security, accessibility, rollback, or required failure handling.
