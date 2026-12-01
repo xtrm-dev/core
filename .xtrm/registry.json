@@ -430,7 +430,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/drift_detector.py": {
-          "hash": "ab957e9cf9eb202b520318a311b0eb372a35d8ccdb320bcc5217a0c707d96374",
+          "hash": "8c35369835a1ec4cb0067a8778bdd86ca9c589322c3d6baa31290cdac376dfc0",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/hook_prefilter.sh": {

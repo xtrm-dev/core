@@ -66,6 +66,15 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install pytest ruff==0.17.6
+        # Import-time dependencies of the vendored service-knowledge verifier suite.
+        pip install pyyaml markdown-it-py jsonschema
+
+    # The suite existed but nothing ran it: pytest was installed and never invoked,
+    # so a test that exists was never a test that runs. Scope is the verifier suite
+    # only; widening it is a separate job.
+    - name: Run Python tests
+      run: |
+        python -m pytest .xtrm/skills/default/service-knowledge/scripts/verifier/tests -q
 
     - name: Run Linting
       run: |
