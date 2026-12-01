@@ -32,7 +32,6 @@ describe('config schema integrity', () => {
 
         it('contains all expected canonical packages and excludes retired Serena tooling', () => {
             const expected = [
-                'npm:pi-gitnexus',
                 'npm:pi-ast-grep',
                 'npm:@parcha/agentrun-pi@beta',
                 'npm:billion-context',

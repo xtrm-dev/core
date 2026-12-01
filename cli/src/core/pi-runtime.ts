@@ -301,7 +301,6 @@ export function satisfiesNodeFloor(
 }
 
 const MANAGED_PACKAGES: ManagedPackage[] = [
-    { id: 'npm:pi-gitnexus', displayName: 'pi-gitnexus', required: true },
     { id: 'npm:@aliou/pi-guardrails', displayName: 'pi-guardrails', required: false },
     { id: 'npm:@narumitw/pi-goal', displayName: 'pi-goal', required: false },
     { id: 'npm:@tintinweb/pi-tasks', displayName: 'pi-tasks', required: false },

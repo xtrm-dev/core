@@ -110,7 +110,7 @@ function normaliseCommand(command, projectDir) {
 }
 
 // The project hook file a command invokes, if any. Used for the hash check.
-// Commands look like: node "/repo/.xtrm/hooks/gitnexus/gitnexus-hook.cjs"
+// Commands look like: node "/repo/.xtrm/hooks/quality-check.cjs"
 function referencedHookFile(command, projectDir) {
   const prefix = `${path.join(projectDir, '.xtrm', 'hooks')}${path.sep}`;
   const start = command.indexOf(prefix);

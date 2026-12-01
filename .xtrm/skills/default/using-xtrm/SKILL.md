@@ -144,7 +144,7 @@ lead, never authority. Confirm actionable claims live, and re-derive irreversibl
 
 Do not duplicate deterministic runtime gates in prose or manually simulate them.
 Depending on the installed runtime, XTRM may enforce or inject claim/edit/commit gates, worktree
-boundaries, memory doctrine, compact restore, quality checks, GitNexus context, inbox reminders,
+boundaries, memory doctrine, compact restore, quality checks, code-graph context, inbox reminders,
 logging, and other lifecycle behavior.
 
 Inspect the current runtime when exact behavior matters. Hooks/extensions are the
@@ -210,7 +210,7 @@ at the head; `[skill-suggest]` may name a skill per turn (`references/agent-iden
 | Build/promote contracts, decompose work, triage/test-plan | `/planning` |
 | Debug regressions, review, test, verify, reduce complexity | `/engineering-quality` |
 | Use supervised Specialist roles/jobs | `/using-specialists` |
-| Explore code graph, callers/processes, blast radius | `/gitnexus` |
+| Explore code graph, callers/processes, blast radius | `/code-graph` |
 | Create or improve skills | `/skill-creator` |
 | Find/import additional governed skills | `/find-skills` |
 | Production/SRE investigation when pack is enabled | `/sre-ops` |

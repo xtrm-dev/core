@@ -22,17 +22,6 @@
         "description": "Exa semantic web research, source retrieval, advanced search, and authenticated multi-step research",
         "auth": "OAuth preferred; anonymous search/fetch may be rate-limited; never commit the API key"
       }
-    },
-    "gitnexus": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "gitnexus", "mcp"],
-      "env": {},
-      "_notes": {
-        "description": "Code intelligence MCP - provides graph queries for impact analysis, execution flows, symbol context",
-        "prerequisite": "Run 'gitnexus analyze' in the project first to build the index",
-        "auto_index": "xtrm project init runs gitnexus analyze automatically"
-      }
     }
   }
 }

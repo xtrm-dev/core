@@ -75,19 +75,19 @@ def main() -> None:
     print("\n" + "─" * 60)
     print("Map the task description to the service(s) above, then load their skills.")
 
-    # GitNexus is the graph layer that turns territory globs into real ownership:
-    # use it to confirm which service owns an execution flow before routing, and to
-    # see blast radius across services. Registry globs are the fallback when absent.
-    gitnexus_present = any(
-        (parent / ".gitnexus").exists()
+    # The code graph turns territory globs into real ownership: use it to confirm
+    # which service owns an execution flow before routing, and to see blast radius
+    # across services. Registry globs are the fallback when no index is present.
+    graph_present = any(
+        (parent / ".codegraph").exists()
         for parent in [registry_path.parent, *registry_path.parents]
     )
-    if gitnexus_present:
-        print("GitNexus index detected — refine routing with the graph:")
-        print('  gitnexus query "<task concept>" --repo <name>     # which flow/service owns this')
-        print("  gitnexus impact <symbol> --direction upstream      # cross-service blast radius")
+    if graph_present:
+        print("CodeGraph index detected — refine routing with the graph (gate on `codegraph status --strict`):")
+        print('  codegraph explore "<task concept>"                # which flow/service owns this')
+        print("  codegraph impact <symbol> --depth 2                # cross-service blast radius")
     else:
-        print("No GitNexus index — routing by territory globs only (graph refinement unavailable).")
+        print("No CodeGraph index — routing by territory globs only (graph refinement unavailable).")
 
 
 if __name__ == "__main__":

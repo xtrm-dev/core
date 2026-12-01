@@ -100,21 +100,24 @@ source code. Use **Serena LSP tools exclusively** — never read entire files.
 
 **Do NOT read entire files.** Map first → read only the symbols you need.
 
-#### GitNexus Graph Protocol (use FIRST for flows + blast radius)
+#### Code-graph protocol (use first for flows and blast radius)
 
 Before Serena symbol-reads, use the knowledge graph to discover *how the service hangs
 together* — this is what grounds the **Data Flows**, **Failure Modes**, and
 **Cross-Service Health Check** sections in reality rather than guesswork:
 
-| What you need | GitNexus tool |
+| What you need | Command |
 |---|---|
-| Producer→transformer→sink data paths | `gitnexus query "<service concept>"` → process-grouped flows |
-| Callers/callees/flows for a symbol | `gitnexus context <symbol>` |
-| Blast radius of a symbol (cross-service reach) | `gitnexus impact <symbol> --direction upstream` |
-| Whole-service execution traces | `READ gitnexus://repo/<repo>/process/<name>` |
+| Producer→transformer→sink data paths | `codegraph explore "<service concept>"` |
+| Callers/callees/flows for a symbol | `codegraph node <symbol>` |
+| Blast radius of a symbol (cross-service reach) | `codegraph impact <symbol> --depth 2` |
+| Symbols matching a code shape | `ast-grep -p '<pattern>' -l <lang>` |
+
+Gate every graph answer on `codegraph status --strict` exiting 0; an unindexed repository
+yields *unknown*, not "no callers".
 
 Use `impact` to find which *other* services this one can break — that populates the
-**Cross-Service Health Check**. Use `query`/process traces to draw **Data Flows** (the
+**Cross-Service Health Check**. Use `explore` and `codegraph node` to draw **Data Flows** (the
 contract marks Data Flows as `graph-derived`). Fall back to Serena for body-level detail.
 
 #### Section contract (SSOT)
@@ -157,7 +160,7 @@ semantic block).
 
 **Cross-Service Health Check** (devops, runnable) — provide a real command/script block
 that checks this service against its dependents and shared infra. Use
-`gitnexus impact <entrypoint> --direction upstream` to learn which services depend on it,
+`codegraph impact <entrypoint> --depth 2` to learn which services depend on it,
 then write a check that actually exercises that boundary (not just a container ping). If a
 runnable check can't be verified yet, mark it `[PENDING RESEARCH - not runnable yet]`
 rather than shipping a fake green check.

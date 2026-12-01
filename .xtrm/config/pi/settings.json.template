@@ -5,7 +5,6 @@
   "editorPaddingX": 0,
   "theme": "light",
   "packages": [
-    "npm:pi-gitnexus",
     "npm:@aliou/pi-guardrails",
     "npm:@narumitw/pi-goal",
     "npm:@tintinweb/pi-tasks",

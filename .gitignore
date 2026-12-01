@@ -12,6 +12,7 @@ node_modules/
 cli/node_modules
 /vsync_repo
 .gitnexus
+.codegraph
 .dmux/
 
 # Dolt database files (added by bd init)
@@ -182,9 +183,6 @@ cli/.gemini/
 .xtrm/skills/default/**/evals/
 .xtrm/skills/default/**/workspace/iteration-*/
 .xtrm/skills/default/*-workspace/
-
-# gitnexus analyze runtime output (regenerated on demand)
-.xtrm/skills/default/gitnexus/
 
 # xtrm runtime state (per-machine, do not track)
 .xtrm/skills/state.json

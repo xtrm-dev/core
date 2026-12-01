@@ -114,7 +114,7 @@ def print_deep_dive_questions(service_type: str) -> None:
     """
     Print Phase 2 research agenda for given service type.
 
-    Use gitnexus process/query graph discovery first, then Serena tools to
+    Use codegraph exploration and ast-grep first, then Serena tools to
     confirm symbol-level details and failure paths.
     """
     contract = load_contract()
@@ -124,14 +124,15 @@ def print_deep_dive_questions(service_type: str) -> None:
 === Phase 2 Deep Dive: {service_type} ===
 
 Phase 1/2 discovery path:
-1. Use gitnexus query/process graph first to map service boundaries, data flow, and likely callers.
+1. Use `codegraph explore` and `ast-grep` first to map service boundaries, data flow, and likely callers.
 2. Use Serena tools to inspect symbols only after graph clues narrow scope.
 3. Keep output aligned to canonical SKILL.md headings: {", ".join(canonical_headings)}
 
-GitNexus-first checks:
-  - query: service name, container name, data tables, external deps
-  - process graph: producer → transformer → sink traces for Data Flows
-  - symbol refs: confirm handlers, queries, and failure sites
+Graph-first checks:
+  - `codegraph query`: service name, container name, data tables, external deps
+  - `codegraph explore`: producer → transformer → sink traces for Data Flows
+  - `codegraph callers` on changed symbols: confirm handlers and failure sites
+  - gate on `codegraph status --strict` exiting 0 before quoting any of it
 
 Serena follow-up tools:
   | Task                       | Tool                                               |

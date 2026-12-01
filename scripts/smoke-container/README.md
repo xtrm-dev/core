@@ -116,7 +116,7 @@ docker run --rm -e XTRM_SMOKE_FAULT=removed-specialists  xtrm-smoke ./verify.sh 
 An unrecognised value fails the script with a named error instead of silently
 passing.
 
-Expect roughly 12–15 minutes end to end. `xt init -y` runs `gitnexus analyze`
+Expect roughly 12–15 minutes end to end. `xt init -y` builds the initial code index
 per repo with a 120 s internal timeout, which dominates the runtime.
 
 ## Alpine/musl caveats this container works around

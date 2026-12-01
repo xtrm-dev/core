@@ -32,12 +32,6 @@
         "auth": "OAuth preferred; anonymous search/fetch may be rate-limited; never commit the API key"
       }
     },
-    "gitnexus": {
-      "command": "gitnexus",
-      "args": ["mcp"],
-      "lifecycle": "lazy",
-      "idleTimeout": 10
-    },
     "specialists": {
       "command": "specialists",
       "args": [],

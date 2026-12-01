@@ -31,7 +31,7 @@
 ## Operating rules
 
 - Release authority on completion: close the claimed Issue through Substrate with a real outcome (`sb issue close --outcome …`), citing validation and Journal evidence; the claim/edit/commit gates still guard edits and commits (`sb help --json` for current syntax).
-- Before editing existing symbols run GitNexus impact (`gitnexus_impact`) when available; before commit, run `gitnexus_detect_changes`.
+- Tool order for code questions: ast-grep first for code shapes, `rg` for prose and literals, CodeGraph only for topology: blast radius ranked by depth, call paths, and change-vs-base impact. Gate every CodeGraph claim on `codegraph status --strict` exiting 0, and state index freshness in the claim. Establish blast radius before editing a shared symbol; never rename a symbol by find-and-replace.
 - Ask before destructive, irreversible, production-impacting, or history-rewriting actions; skip repetitive "Proceed?" confirmations once scope is clear.
 - Run targeted tests/build/typecheck for changed files; fix quality failures before commit.
 - Use the smallest correct change; never simplify away validation, security, accessibility, rollback, or required failure handling.
@@ -47,7 +47,7 @@
 | Contracts, decomposition, board triage, validation planning | `/planning` |
 | Debug, review, test, verify, reduce | `/engineering-quality` |
 | Specialists runtime and role/job lifecycle | `/using-specialists` |
-| Code graph, impact, debugging, refactoring | `/gitnexus` |
+| Code graph, impact, debugging, refactoring | `/code-graph` |
 | Create or improve skills | `/skill-creator` |
 | Discover or import governed skills | `/find-skills` |
 
@@ -65,4 +65,4 @@ Durable work lives in Substrate, not in chat task lists. Runtime-local task plan
 - Full workflow examples + prompt-shaping guidance: `/using-xtrm` on demand for both runtimes.
 - Hook/skill work: `/hook-development`, `/skill-creator`.
 - Worktree launch: `xt claude` — launch Claude Code in a sandboxed worktree; `xt claude --role <specialist>` for an interactive specialist session (e.g. `chain-coordinator`, `pr-reviewer`, `sre-triage`). Coordination and escalation live in `/multiplexing` Pattern 7 and `/using-specialists`.
-- Claude Code notes: use GitNexus before changing existing symbols; prefer targeted reads over full-file dumps. Mandatory GitNexus calls: `gitnexus_impact(...)` before symbol edits, `gitnexus_detect_changes()` before commit.
+- Claude Code notes: prefer targeted reads over full-file dumps. For a symbol you are about to change, establish callers and blast radius with `codegraph callers` / `codegraph impact` on a fresh index (`codegraph status --strict` exit 0); `ast-grep` finds the edit sites when you cannot name the symbol.

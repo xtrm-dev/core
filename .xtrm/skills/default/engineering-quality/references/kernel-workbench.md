@@ -41,8 +41,8 @@ reproduction is a guess with a diff attached.
 ## Preflight before edit
 
 Progressive retrieval, never bulk. Retrieve on demand at the moment of need:
-before modifying a file, when a bug arises, or when GitNexus flags a
-file/symbol as critical or medium impact.
+before modifying a file, when a bug arises, or when a callers/blast-radius check
+(`codegraph callers` / `codegraph impact`) names the file or symbol.
 
 The default is file-scoped preflight for that file only — its commit bodies,
 pending diff, and memory keys as a bounded digest — never a blind corpus

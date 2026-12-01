@@ -89,14 +89,28 @@ describe('runtime maintenance integration', { timeout: 120_000 }, () => {
     expect(fs.pathExistsSync(path.join(tmpDir, '.xtrm', 'hooks'))).toBe(true);
     expect(fs.pathExistsSync(path.join(tmpDir, '.xtrm', 'config'))).toBe(true);
     expect(fs.pathExistsSync(path.join(tmpDir, '.xtrm', 'skills', 'default'))).toBe(true);
+    // GitNexus was reaped from the repo on 2026-12-01. Assert the INSTALL output,
+    // not just the tree: the last defects in this migration hid in install, where a
+    // passing test proved the repo and said nothing about what a project receives.
+    expect(fs.pathExistsSync(path.join(tmpDir, '.xtrm', 'hooks', 'gitnexus'))).toBe(false);
+    expect(fs.pathExistsSync(path.join(tmpDir, '.xtrm', 'skills', 'default', 'gitnexus'))).toBe(false);
+    const installedSettings = fs.readJsonSync(path.join(tmpDir, '.claude', 'settings.json')) as {
+      hooks?: Record<string, Array<{ hooks?: Array<{ command?: string }> }>>;
+    };
+    const installedCommands = Object.values(installedSettings.hooks ?? {})
+      .flat()
+      .flatMap(wrapper => wrapper.hooks ?? [])
+      .map(hook => hook.command ?? '');
+    expect(installedCommands.some(command => command.includes('gitnexus'))).toBe(false);
     expect(fs.pathExistsSync(path.join(tmpDir, '.mcp.json'))).toBe(true);
 
     const mcpConfig = fs.readJsonSync(path.join(tmpDir, '.mcp.json')) as { mcpServers?: Record<string, unknown> };
     expect(Object.keys(mcpConfig.mcpServers ?? {})).toEqual(expect.arrayContaining([
-      'gitnexus',
       'github-grep',
       'deepwiki',
     ]));
+    // GitNexus was reaped 2026-12-01: install must not write its server entry back.
+    expect(mcpConfig.mcpServers ?? {}).not.toHaveProperty('gitnexus');
 
     const settingsPath = path.join(tmpDir, '.claude', 'settings.json');
     expect(fs.pathExistsSync(settingsPath)).toBe(true);

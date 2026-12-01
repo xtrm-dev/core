@@ -7,7 +7,7 @@ Review the work contract and actual diff/result, not the author's summary.
 1. Read the durable Substrate Issue contract (pinned revision) when one exists.
 2. Read the actual diff and relevant current source.
 3. Inspect existing review threads/automated findings and verify them against this revision.
-4. Use GitNexus impact evidence for changed shared symbols/processes.
+4. Use `codegraph impact` evidence for changed shared symbols, gated on a fresh index (`codegraph status --strict`).
 5. Check tests and runtime evidence against the claimed success conditions.
 6. For a regression/fix PR, verify the causal explanation in `causal-debugging.md` rather than accepting “this seems to fix it.”
 

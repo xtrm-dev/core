@@ -292,25 +292,6 @@ describe('dispatch.mjs guard parity (CORE-2339)', () => {
         }
     });
 
-    it('post: routes GitNexus enrichment for Serena symbol tools (CORE-2339 review S1)', async () => {
-        const temp = await mkdtemp(path.join(tmpdir(), 'xtrm-dispatch-serena-'));
-        try {
-            const result = runDispatcher('post', {
-                session_id: 'dispatch-serena-test',
-                cwd: temp,
-                hook_event_name: 'PostToolUse',
-                tool_name: 'mcp__serena__find_symbol',
-                tool_input: { name_path_pattern: 'src/core/module.ts/MyClass' },
-                tool_response: {},
-            }, temp);
-            // A repo without a .gitnexus index returns early and stays silent;
-            // what matters is that the tool is routed (no crash, exit 0).
-            expect(result.status).toBe(0);
-        } finally {
-            await rm(temp, { recursive: true, force: true });
-        }
-    });
-
     // CORE-2339 execution review: both of these used to exit 0 with EMPTY
     // stderr, so a Python edit could be reported clean with no interpreter, and
     // a hook that never read its payload looked identical to a hook that ran.

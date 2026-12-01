@@ -78,8 +78,8 @@ Commits and PRs are memory. Before changing behavior in code you did not recentl
 consult what that code already remembers: the python-kernel's `preflight(repo, path)` returns
 one file's full `git log --follow` bodies, pending diff and memory keys as a bounded digest;
 `<engineering-quality-skill-dir>/scripts/change-provenance.mjs` bounds the candidate set for
-regressions (Phase 2 — reconstruct change provenance); gitnexus context/impact names the
-reachable callers before an edit. Progressive retrieval, never bulk.
+regressions (Phase 2 — reconstruct change provenance); `codegraph callers` and `codegraph impact`
+name the reachable callers before an edit, on a fresh index. Progressive retrieval, never bulk.
 
 Commit messages and Journal entries are evidence of *why*. Source and runtime evidence determine
 whether that reasoning is still correct. A Specialist result is evidence, not automatic truth;
@@ -101,7 +101,7 @@ Do not bundle unrelated cleanup into a bug fix merely because the area is alread
 ## Relationship to other core skills
 
 - `/using-xtrm` owns system-wide work/contract/evidence rules.
-- `/gitnexus` provides code-graph evidence for call chains and blast radius.
+- `/code-graph` provides structural and call-graph evidence: ast-grep for code shapes, CodeGraph for call chains and blast radius.
 - `/planning` owns work contracts and test/evidence requirements before dispatch.
 - `/using-xtrm` (Continuity) owns continuity and handoff.
 - `/sre-ops` extends the same causal method into production observability and deployment

@@ -47,11 +47,7 @@ Rules learned the hard way across recent sessions. Each entry: short rule, why i
   sb journal latest <ref>              # bounded Journal window
   ```
 
-- **GitNexus index goes stale on commit. Preserve embeddings explicitly when reanalyzing.** Running `npx gitnexus analyze` without `--embeddings` deletes any embeddings.
-  ```bash
-  jq '.stats.embeddings' .gitnexus/meta.json    # 0 = none
-  npx gitnexus analyze --embeddings             # only if embeddings exist
-  ```
+- **A call graph is only as fresh as its index. Check before quoting it.** `codegraph status --strict` exits 1 when the index is behind the working tree, and exits 1 on a repository with no index at all. Run `codegraph sync`, then state `lastIndexed` from `codegraph status --json` beside any impact or caller claim. Structural questions do not need the index: `ast-grep` answers them directly.
 
 - **`sp poll` is deprecated.** Use `sp ps` for state and `sp feed` for streams. `sp result <job-id>` works on waiting jobs and returns the last completed turn with a `sp resume` footer.
   ```bash

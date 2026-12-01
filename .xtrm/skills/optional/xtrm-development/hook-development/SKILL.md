@@ -84,7 +84,7 @@ failure.
 
 The compiled config currently uses `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`,
 and `PreCompact`. Current Core hooks include worktree boundary/reaping, Beads gates and
-continuity, Specialists Agent guard, quality checks, GitNexus enrichment, session/tool
+continuity, Specialists Agent guard, quality checks, session/tool
 logging, and inbox reminder behavior. Always re-read the compiled config because this set
 changes over time.
 

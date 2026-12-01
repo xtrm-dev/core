@@ -6,7 +6,7 @@ Flow:
       -> build_state()            small structured state per candidate
       -> classify()               Jev system_one(state, questions)
       -> candidate matrix row     Choice + Noul answers + usage
-      -> GitNexus / source verification (operator / executor lane)
+      -> graph / source verification (operator / executor lane)
       -> deterministic final disposition (caller-owned; Jev never authorizes it)
 
 Security contract (brief section 12):
@@ -60,7 +60,7 @@ CLASSIFICATION_DESCRIPTIONS = {
     "MIGRATION_INPUT": "Legacy source (e.g. .beads/ before verified import) awaiting the A9 import path; do not delete.",
     "HISTORICAL_RECORD": "Old ADR, report, or doc; history only, no runtime effect.",
     "GENERATED_COPY": "Generated mirror of a canonical source; fix the source, regenerate the copy.",
-    "DEAD_ZERO_CONSUMER": "No consumers AND a verified successor exists; deletion still requires GitNexus/source proof, never Jev alone.",
+    "DEAD_ZERO_CONSUMER": "No consumers AND a verified successor exists; deletion still requires graph/source proof, never Jev alone.",
     "UNKNOWN_REQUIRES_REVIEW": "Cannot decide from available evidence; escalate to human review.",
 }
 
@@ -179,7 +179,7 @@ def derive_recommendation(classification: str, nouls: dict) -> str:
     """Deterministic local mapping from Jev answers to an allowed recommendation.
 
     Runs locally, not in Jev: Jev describes, this function recommends - and only
-    from the allowlist. Final disposition additionally requires GitNexus/source
+    from the allowlist. Final disposition additionally requires graph/source
     verification by the caller (brief section 10).
     """
     review = nouls.get("requires_human_review", 0) or 0
@@ -250,7 +250,7 @@ def result_to_dict(r: ClassificationResult) -> dict:
 # Brief section 13 - required evaluation set. Each case pins the expected label
 # so the eval measures agreement instead of vibes. Cases rest on the completed
 # runtime-reconciliation lanes (CORE-2299/2300/2301 evidence): labels come from
-# GitNexus/source proof, not from Jev output.
+# graph/source proof, not from Jev output.
 EVAL_CASES: list[dict] = [
     {
         "id": "obvious-active-wrong-authority",
@@ -336,10 +336,10 @@ EVAL_CASES: list[dict] = [
         "candidate": {
             "repo": "core", "path": "cli/src/core/beads-status-cache.ts",
             "snippet": "Standalone Beads status cache; superseded by Substrate projection reads.",
-            "context": "No imports found via GitNexus context; successor is Substrate projection (per section 9 disposition table).",
+            "context": "No imports found via a codegraph callers check; successor is Substrate projection (per section 9 disposition table).",
             "file_category": "runtime-core",
             "history_summary": "Untouched since the Substrate projection landed.",
-            "wiring_evidence": "GitNexus: zero callers; successor verified in substrate.ts read path.",
+            "wiring_evidence": "codegraph: zero callers; successor verified in substrate.ts read path.",
             "generated_relation": "canonical source (not generated)",
         },
     },

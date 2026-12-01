@@ -82,8 +82,8 @@ Then confirm with the code graph when needed (the `scope.py` footer prints these
 index exists):
 
 ```bash
-gitnexus query "<task concept>" --repo <name>      # which execution flow / service owns it
-gitnexus impact <symbol> --direction upstream       # if the change reaches multiple services, scope them all
+codegraph explore "<task concept>"                 # which execution flow / service owns it
+codegraph impact <symbol> --depth 2                 # if the change reaches multiple services, scope them all
 ```
 
 If a service's `Last sync` (shown by `scope.py`) is far behind, treat its SKILL.md as
