@@ -382,7 +382,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/bootstrap.py": {
-          "hash": "38a2ea74ed209f56a9114c7c58c3ce9178e9395e5cafa8475b2e91f5ef90f69b",
+          "hash": "af140f3e237faad65184f61f69bb08a7d519ddf7b5603cd2ef6b18b4c6e7ac57",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/build_territory_index.py": {
