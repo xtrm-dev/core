@@ -10,8 +10,6 @@
 import kleur from 'kleur';
 import path from 'path';
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { t } from '../utils/theme.js';
 import { runPiRuntimeSync, resolvePiAgentDir, type PiSyncResult } from '../core/pi-runtime.js';
 import { isPiInstalled, isPnpmInstalled } from '../core/machine-bootstrap.js';
@@ -111,7 +109,6 @@ export async function runPiInstall(
         printGlobalPromptSyncSummary(promptSync);
     }
 
-    // Seed sane per-package defaults (idempotent — skips if user already has one)
     // Detect unconfigured Pi — nudge to run setup
     const configFiles = ['models.json', 'auth.json', 'settings.json'];
     // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- `f` is a closed package-owned allowlist; agent dir is the operator's own Pi agent dir.

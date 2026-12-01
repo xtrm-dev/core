@@ -96,7 +96,6 @@ Durable work lives in Substrate, not in chat task lists. Runtime-local task plan
 - Both runtimes: full workflow examples and prompt-shaping guidance live in `/using-xtrm` (on demand); coordination and escalation in `/multiplexing` Pattern 7 and `/using-specialists`.
 <!-- xtrm:end -->
 
-
 <!-- BEGIN BEADS INTEGRATION (RETIRED — Substrate is current authority; Beads references below are migration/history/compatibility only) -->
 ## Issue Tracking with Substrate (`sb`)
 

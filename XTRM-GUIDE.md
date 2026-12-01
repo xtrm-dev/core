@@ -32,7 +32,7 @@ XTRM-Tools is a **dual-runtime workflow system** — a Claude Code plugin and a 
 | **Beads Gates** | both | Issue tracking gates — edit, commit, stop, memory gates |
 | **Session Flow** | both | Claim sync, stop gate, `xt end` reminder in worktrees |
 | **Quality Gates** | both | Automatic linting and type checking on file edits |
-| **CodeGraph** | Claude | Call-graph context for code exploration and impact analysis (fresh index only) |
+| **Code graph** | both | `codegraph` CLI: blast radius, callers, affected tests (gate on `codegraph status --strict`) |
 | **Service Skills** | Pi | Docker service expertise with territory-based skill activation |
 
 ---
@@ -91,7 +91,7 @@ xtrm init
 
 This runs:
 - `bd init` — Initializes beads issue tracking
-- `codegraph init` / `codegraph sync` (when needed) — builds or refreshes the code graph
+- `gitnexus status` / `gitnexus analyze` (when needed) — `xt init` still refreshes the **legacy** graph index; CodeGraph is not wired into `xt init` yet (tracked follow-up)
 - Project MCP server sync for the configured servers
 - Project-type detection (TypeScript / Python / Docker)
 - `service-registry.json` scaffold/update when Docker services are detected
@@ -334,7 +334,6 @@ For the docs command suite, use:
 | `context7` | Documentation lookup |
 | `github-grep` | Code search |
 | `deepwiki` | Technical documentation |
-| `code-graph` | Structural and call-graph evidence |
 
 ---
 

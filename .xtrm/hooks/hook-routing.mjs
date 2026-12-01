@@ -3,8 +3,7 @@
 // Extracted from dispatch.mjs so the routing is assertable: the sets below are
 // the ONLY thing that decides whether a check runs for a given tool call, and
 // the pre-CORE-2339 matchers lived in policies/*.json. cli/test/hooks/
-// hook-routing.test.ts pins them against those matchers and against the tool
-// names gitnexus-hook.cjs actually understands, so a routing edit cannot
+// hook-routing.test.ts pins them against those matchers, so a routing edit cannot
 // silently drop an enforcement path.
 
 /** $WRITE_TOOLS in scripts/compile-policies.mjs (Edit|Write|MultiEdit|NotebookEdit). */

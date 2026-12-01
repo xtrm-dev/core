@@ -2,14 +2,14 @@
 name: code-graph-workflow
 version: 2.0.0
 description: Tool order for code questions — ast-grep first, grep for prose, CodeGraph for four graph questions, every graph claim gated on index freshness
-template_vars:
-  - repo_name
 ---
 
 # Code graph — when to call which tool
 
-This project is indexed by **CodeGraph** (`codegraph` CLI, `.codegraph/`). GitNexus is not
-used here: its MCP tools are gone and its CLI is retired.
+This repository's doctrine uses the **CodeGraph** CLI (`.codegraph/`). The GitNexus MCP server
+is no longer provided and no instruction here calls its tools or CLI; a Pi session may still
+expose `gitnexus_*` through the `pi-gitnexus` extension, which this doctrine does not use. A
+repository with no `.codegraph/` is not indexed — say so and work without the graph.
 
 ## Order
 
@@ -46,7 +46,7 @@ Modified 13 files; Run "codegraph sync"`. That refusal is the normal case, not a
 $ codegraph status --strict ; echo $?
 Pending Changes:
   Modified:  1 files
-Run "codegraph sync" to update the index
+ℹ Run "codegraph sync" to update the index
 1
 ```
 
@@ -76,8 +76,5 @@ shape, `rg '<symbol>'` for prose and literals.
 
 ## Skills
 
-| Question | Skill |
-|---|---|
-| How does this area work? | `/code-graph` |
-| Blast radius, refactor, cycles | `/code-graph` |
-| Index, status, sync mechanics | `/code-graph` |
+Load `/code-graph` for the references: exploring, debugging, blast radius and refactoring, PR
+review, and the CLI/status mechanics.

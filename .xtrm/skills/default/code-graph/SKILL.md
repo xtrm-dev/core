@@ -26,8 +26,8 @@ Two tools, one order. ast-grep answers "what code has this shape"; CodeGraph ans
 | This word or literal appears where | `rg '<word>'` |
 | What breaks if this symbol changes (ranked by depth) | `codegraph impact <sym> --depth <n>` |
 | Who calls / is called by this symbol | `codegraph callers <sym>`, `codegraph callees <sym>` |
-| Cross-language mirror (Python ↔ Rust) | `codegraph node <sym>`, `codegraph query <text>` |
-| Execution flow: in what order does this run | `codegraph explore '<question>'`, `codegraph context '<task>'` |
+| Cross-language boundary (HTTP / queue / event tier) | `codegraph affected --cross-tier`, then `rg` on both sides |
+| Call path from an entry point | `codegraph explore '<question>'`, `codegraph context '<task>'`, `codegraph node <sym>` |
 | Which tests are affected by these files | `codegraph affected <files...>` |
 | What does this diff touch | `codegraph affected` on the changed files plus `codegraph impact` on the changed symbols |
 
@@ -47,8 +47,9 @@ Two tools, one order. ast-grep answers "what code has this shape"; CodeGraph ans
 | cold build (`codegraph init` / `index`) | 12–15 s, ~2.9 GB |
 
 CodeGraph is cheap enough to run whenever the question is topological: roughly 3–4× one
-ast-grep call, not 30×. Do not treat it as an expensive last resort, and do not skip it to save
-time. Gate it for **correctness**: a stale index answers confidently from the wrong commit, and
+ast-grep call, not 30×. It is not an expensive last resort. If the repository has no index at
+all, say so once and continue with ast-grep, `rg` and source reads; never block work on an
+index you cannot build. Gate it for **correctness**: a stale index answers confidently from the wrong commit, and
 its index on market-data is 201 MB of sqlite that can be days behind.
 
 ast-grep stays first for symbol-shaped questions for two reasons that are not cost: it needs no
@@ -73,7 +74,7 @@ Pending Changes:
 ```
 
 That exit 1 is the gate doing its job. The graph cannot answer from here, so answer without
-it: `ast-grep -p 'run_gitnexus_json($$$)' -l python <dir>` lists the call sites in 18 ms with
+it: `ast-grep -p 'loadCanonicalMcpConfig($$$)' -l ts cli/src` lists the call sites in 18 ms with
 no index, and `rg '<symbol>'` finds prose and literal uses. Never quote the stale graph.
 
 - The gate refuses when the index is behind the working tree. Measured on `market-data`

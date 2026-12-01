@@ -31,6 +31,12 @@
         "description": "Exa semantic web research, source retrieval, advanced search, and authenticated multi-step research",
         "auth": "OAuth preferred; anonymous search/fetch may be rate-limited; never commit the API key"
       }
+    },
+    "specialists": {
+      "command": "specialists",
+      "args": [],
+      "lifecycle": "lazy",
+      "idleTimeout": 10
     }
   }
 }

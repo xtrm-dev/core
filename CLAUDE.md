@@ -189,7 +189,7 @@ Keep only the commands an agent needs without another manual. Use `--help` for f
 ### Code graph safety
 
 - `codegraph status --strict` — exit 0 before any graph-derived claim; otherwise `codegraph sync` or answer without the graph.
-- `codegraph impact <symbol> --depth 2` and `codegraph callers <symbol>` — required before changing a shared symbol.
+- `codegraph impact <symbol> --depth 2` and `codegraph callers <symbol>` — required before changing a shared symbol **when the repository has a code-graph index**; with no index, say so and use `ast-grep` plus `rg` instead of skipping the check silently.
 - `codegraph affected <changed files>` — required before commit / handoff verification; pair it with the tests actually run.
 - `codegraph node <symbol>` / `codegraph explore '<question>'` — inspect callers/callees/flows before grep-heavy reads.
 - `ast-grep -p '<pattern>' -l <lang>` — the default for structural questions; it needs no index and cannot be stale.
@@ -211,7 +211,6 @@ Keep only the commands an agent needs without another manual. Use `--help` for f
 - Use `structured_return` for tests, builds, lint, typecheck, and other quality commands.
 - Run long-running servers/watchers/log tails with `Bash` `run_in_background`; watch them with `Monitor`.
 - Do not create markdown TODO lists for work tracking; use Substrate Issues.
-
 
 ## OpenWolf rules
 

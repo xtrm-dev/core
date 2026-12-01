@@ -62,10 +62,10 @@ Use '/updating-service-knowledge' to sync the Database Expert documentation.
 python3 "$CLAUDE_PROJECT_DIR/.xtrm/skills/default/service-knowledge/scripts/drift_detector.py" scan
 ```
 
-`scan` pre-filters candidates with a cheap mtime walk, then asks the local code-graph CLI to
-tier the committed range (`last_sync_ref..HEAD`) semantically. Every line carries explicit
-provenance — **read the tier before doing any work**. Field names below are historical and
-belong to the engine, not to a tool choice:
+`scan` pre-filters candidates with a cheap mtime walk, then asks the graph engine to tier the
+committed range (`last_sync_ref..HEAD`) semantically. Every line carries explicit provenance —
+**read the tier before doing any work**. Field names below are historical and belong to the
+engine, not to a tool choice:
 
 ```
 Found 1 drifted service(s):
@@ -78,20 +78,25 @@ Found 1 drifted service(s):
 - `tier=medium|high` → real change; proceed to triage below.
 - `tier_source=mtime` / `gitnexus_status=absent|no_ref|cli_error` → the graph could not
   rule on it (no index / no `last_sync_ref` / CLI error). `tier=unknown` does **not** excuse
-  semantic triage. **Repair the graph tier first**, then re-triage: `codegraph status --strict`
-  must exit 0 (`codegraph sync` when the index is behind), and `xt update --apply` if the machinery/`last_sync_ref` is missing (a
-  `drift_detector not available` / `absent` signal almost always means the consumer is
-  un-updated, not that the audit may be downgraded — xtrm-0p7bp). Only if the graph genuinely
-  cannot run do you drop to manual reads — and a service triaged that way **cannot** be
-  labelled `audited-and-unchanged` (see the verdict taxonomy below); it gets the weaker
-  `synced (string-level only)` verdict. The fallback is visible, never silent. (`--no-gitnexus`, the flag name the engine still uses,
-  forces mtime-only and likewise forbids the strong verdict.)
+  semantic triage.
+
+  **Migration note (read this before "fixing" the tier).** The scan's semantic tier is still
+  served by the legacy graph CLI; the engine has not been moved to CodeGraph yet. So there is
+  nothing you can sync that will clear a `cli_error` on a host without that CLI. `xt update
+  --apply` is still worth running when the machinery or `last_sync_ref` is missing (a
+  `drift_detector not available` / `absent` signal usually means the consumer is un-updated —
+  xtrm-0p7bp). If the tier genuinely cannot run, triage with `codegraph status --strict` plus
+  source reads, and accept the weaker verdict: such a service **cannot** be labelled
+  `audited-and-unchanged` (see the taxonomy below), it gets `synced (string-level only)`. The
+  fallback is visible, never silent. (`--no-gitnexus`, the flag name the engine still uses,
+  forces mtime-only and likewise forbids the strong verdict.) Replacing the engine with
+  `codegraph` is a tracked follow-up; do not edit the scripts from this doc.
 
 > **Hard rule — a tooling failure is not a license to skip semantics.** A failed/absent
-> `drift_detector` pre-script means *fall back to the graph CLI directly* (`git diff --name-only
-> <base>..HEAD | codegraph affected --stdin`, then `codegraph impact` on the changed symbols),
-> **never** to grep-only string hunting. Grep is a secondary
-> cross-check, never the basis for an "unchanged" verdict.
+> `drift_detector` pre-script means *fall back to the graph directly*: `git diff --stat
+> <base>..HEAD` for the files, `codegraph status --strict` for the gate, then `codegraph impact`
+> and `codegraph callers` on the changed symbols. **Never** grep-only string hunting: grep is a
+> secondary cross-check, never the basis for an "unchanged" verdict.
 
 ### Worktree gotchas (read before trusting any scan output)
 
@@ -173,13 +178,18 @@ Lead with the graph, not raw file reads. Use the tier/symbols/processes from Ste
 confirm with the graph and only drop to Serena for body-level detail:
 
 ```
-git diff --name-only <last_sync_ref>..HEAD | codegraph affected --stdin   # changed files -> affected tests
-codegraph impact <symbol> --depth 2                                       # blast radius
-codegraph callers <symbol>                                                # callers
+git diff --stat <last_sync_ref>..HEAD        # the files that changed, then read the symbols they touch
+codegraph status --strict                    # gate: exit 0 before any graph claim
+codegraph impact <symbol> --depth 2          # blast radius of each changed symbol
+codegraph callers <symbol>                   # callers
+codegraph affected <changed files...>        # which TESTS those files affect (not a symbol list)
 # a structural question about the change: ast-grep -p '<pattern>' -l <lang>
 # then, only if needed:
 serena find_symbol(<changed-function>, include_body=True)
 ```
+
+`codegraph affected` answers "which tests", not "which symbols changed": use `git diff` for the
+changed set and `impact`/`callers` for its footprint.
 
 Decide whether the SKILL.md text **contradicts** current code. Drift is a trigger, not a
 verdict — either rewrite the affected section or justify leaving it (cite the cosmetic tier).
@@ -282,7 +292,7 @@ record the gap, and leave the service flagged for a follow-up graph pass. Do not
 
 ### New error pattern added to codebase
 
-1. `git diff --name-only <last_sync_ref>..HEAD | codegraph affected --stdin` to see the changed files, then `codegraph node <handler>` for the flow
+1. `git diff --stat <last_sync_ref>..HEAD` for the changed files, then `codegraph node <handler>` for the flow (`codegraph affected` lists the tests, not the symbols)
 2. Add to `scripts/log_hunter.py` PATTERNS list with correct severity
 3. Update the **Failure Modes** (symptom/cause/fix) table in SKILL.md
 

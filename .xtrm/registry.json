@@ -19,7 +19,7 @@
           "version": "0.15.3"
         },
         "hook-routing.mjs": {
-          "hash": "488c9212f6a2f6101bb4d164525307d2f14b0d609113efe99be79c019ff3add4",
+          "hash": "8af4e25d97aa85e2531b51e1abc45ff3ebc0d45aae8a8096a0c5ac3a4193e39d",
           "version": "0.15.3"
         },
         "inbox-reminder-stop.mjs": {
@@ -114,7 +114,7 @@
           "version": "0.15.3"
         },
         "code-graph/SKILL.md": {
-          "hash": "e4211b70d3e6e84a0b132a674669b44e8d92eace4956748357e13352a0618af1",
+          "hash": "1ad2f4f4da68c577a38334a49efe1ad948dc57a8ab7514684dc0bc5c29164531",
           "version": "0.15.3"
         },
         "codemode/references/kernel-mechanics.md": {
@@ -138,7 +138,7 @@
           "version": "0.15.3"
         },
         "engineering-quality/references/kernel-workbench.md": {
-          "hash": "2b47afc64123b6df92ab3e76ecb3b4c1c877a4a01b705810f7be76a707dba2ac",
+          "hash": "c9361b60cf4fd2da2331ed960edaae27a6884c63035bb9f1e031bee3877345e5",
           "version": "0.15.3"
         },
         "engineering-quality/references/planning-tests.md": {
@@ -150,15 +150,15 @@
           "version": "0.15.3"
         },
         "engineering-quality/references/reduction.md": {
-          "hash": "d182122c8d097bf276e8397758060f1cf368b11acbc9c5a36072830778011135",
+          "hash": "ffc7a9075a31c6b24b41f0f9a7009eac4be11c23b14c8352b22e0b4d95b9d2cc",
           "version": "0.15.3"
         },
         "engineering-quality/references/review.md": {
-          "hash": "6e22f1503d8aff69b1e75b8ef04c40ae2702e359b24c8fd83c9af1a21bb50b4f",
+          "hash": "dba5b7065c2577f74caa294f8758d5ff2536a030ffd3943e21408e03b45c1ae0",
           "version": "0.15.3"
         },
         "engineering-quality/references/testing.md": {
-          "hash": "73ada3642e6da0068aa11c15b6560f059f6fbd1be947d4f2f41265494d84da4d",
+          "hash": "e0e3f0be1e64ea551edebf8156d6504f9de2f36c3c8c47959f3f93100ec6c418",
           "version": "0.15.3"
         },
         "engineering-quality/references/verification.md": {
@@ -310,7 +310,7 @@
           "version": "0.15.3"
         },
         "planning/SKILL.md": {
-          "hash": "81527befceb5a114b244eb65554ffb552cbaa6a8d8d151e2f00dc90432df7617",
+          "hash": "44b910fe1a0b44cb14d32fed5b7dfbab0817167dfafbacdb2dc9c9272c0ee844",
           "version": "0.15.3"
         },
         "README.txt": {
@@ -370,7 +370,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/references/updating.md": {
-          "hash": "c78e2c757570e9ae3c92ca21215a73c07214e9f69282f788aa905bfb3cf43ff5",
+          "hash": "ba139c9eb847c65f2481e5149d9bcaa8343a56202948a923700088f07d471d98",
           "version": "0.15.3"
         },
         "service-knowledge/references/using.md": {
@@ -1169,7 +1169,7 @@
           "version": "0.15.3"
         },
         "research-methods/research/references/exa.md": {
-          "hash": "e270d4da0931e77e42b135e5e8a31783932afc04e9540c7da328f2d93c84e3aa",
+          "hash": "0441765bf99356a5826188e590540bdc9232f1fe3d5c06aec3531680fe6dcf23",
           "version": "0.15.3"
         },
         "research-methods/research/references/fact-checking.md": {
@@ -1181,7 +1181,7 @@
           "version": "0.15.3"
         },
         "research-methods/research/SKILL.md": {
-          "hash": "550827b281410125f743ef4625ff8b4717e039b1f3dbdf7805beb1caabf4c81f",
+          "hash": "5bb72c48693173712d48c9a5659ee4ef46a50fadf58b837f7b5f8726adcc4ff9",
           "version": "0.15.3"
         },
         "security-ops/PACK.json": {
@@ -1281,7 +1281,7 @@
           "version": "0.15.3"
         },
         "sre-ops/sre-ops/references/incident-response.md": {
-          "hash": "739fb3a13c5889e873838acaef6fe050a470edbd660a87696da4dbdd293b735f",
+          "hash": "592d6ac8118b8f63565259c2bec318282ff85361a5781724f7bbd624fc84482b",
           "version": "0.15.3"
         },
         "sre-ops/sre-ops/references/triage.md": {
@@ -1481,7 +1481,7 @@
           "version": "0.15.3"
         },
         "xtrm-development/hook-development/SKILL.md": {
-          "hash": "3f314d3c051bfb0e5805ba7a67b7984fff9d6afae30f2ce4b64199ba910bdf04",
+          "hash": "ec9e07da9e7a61dc726462a926bcb607419ac889440636074ff5ceea25834652",
           "version": "0.15.3"
         },
         "xtrm-development/PACK.json": {
@@ -1652,7 +1652,7 @@
           "version": "0.15.3"
         },
         "pi.mcp.json": {
-          "hash": "603e8eae38edb6e7f798f5ce9e04699f595f0d0c4331c9f86ea57be983eea6da",
+          "hash": "1ef39c9ea5978c0714a32e0ccaa76e7d960f4957f0df30c14b3b3ee6d695a6a8",
           "version": "0.15.3"
         },
         "pi/auth.json.template": {

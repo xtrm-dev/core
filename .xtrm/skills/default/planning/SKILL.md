@@ -45,7 +45,7 @@ structure the work actually needs.
 For non-draft work, verify the current repository/runtime state before creating a board.
 Recent merged work may already satisfy or invalidate the request.
 
-Use GitNexus, targeted reads, recent commits/PRs, current Substrate Issue state, and current CLI
+Use the code graph (`codegraph`), targeted reads, recent commits/PRs, current Substrate Issue state, and current CLI
 help as appropriate. The goal is enough evidence to name real ownership and validation,
 not an archaeology ritual.
 

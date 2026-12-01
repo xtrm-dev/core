@@ -42,7 +42,7 @@ Do not use `agent_run` merely because it exists. Simple questions should stay si
 
 Exa complements rather than replaces specialized sources:
 
-- current repository structure/impact -> GitNexus;
+- current repository structure/impact -> `codegraph` (gate on `codegraph status --strict`);
 - exact library/API documentation -> official docs or a trusted documentation index;
 - literal public implementation evidence -> public-code/GitHub search when more precise;
 - broad semantic/current web discovery -> Exa.

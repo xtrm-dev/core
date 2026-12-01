@@ -221,7 +221,7 @@ The live managed registry in Core is authority for exact install selectors. Loca
 
 XTRM treats codebase understanding as part of execution rather than optional browsing.
 
-`pi-ast-grep` adds structural code search to the Pi environment, and the `codegraph` CLI answers call-graph questions (blast radius, callers, affected tests) from a local index. Normal text and repository search remains available where it is the better primitive. GitNexus is retired: its MCP tools are removed and its CLI is not used.
+`pi-ast-grep` adds structural code search to the Pi environment, and the `codegraph` CLI answers call-graph questions (blast radius, callers, affected tests) from a local index. Normal text and repository search remains available where it is the better primitive. GitNexus is retired for this repository's doctrine: the MCP server was removed machine-wide and no instruction here calls its tools or CLI. The CLI may still be installed, a Pi session may still expose `gitnexus_*` through the `pi-gitnexus` extension, and `xt init` still runs the legacy indexer until the CodeGraph migration lands.
 
 For regressions, `engineering-quality` requires causal reconstruction rather than speculative patching:
 
