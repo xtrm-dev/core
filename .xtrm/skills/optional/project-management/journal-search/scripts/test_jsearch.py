@@ -92,5 +92,62 @@ class Search(unittest.TestCase):
         self.assertIn("PROJ-120", self.run_js("parser"))
 
 
+class RemoteSnapshot(unittest.TestCase):
+    """A remote-configured host keeps ~/.xtrm/state.db as a stale local copy.
+
+    Searching it answers "no hits" for entries that exist, and an empty result reads as
+    "nothing was recorded". The search must refuse instead of answering.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.home = self.root / "home"
+        (self.home / ".xtrm" / "config").mkdir(parents=True)
+        self.store = self.home / ".xtrm" / "state.db"
+        make_store(self.store, [(1, "finding", "alpha", 1_790_000_000_000, "Drift was silent")])
+        self.script = HERE / "jsearch.py"
+
+    def run_search(self, *extra, remote=True, env_home=True):
+        cfg = {"remote": "ssh:server"} if remote else {"remote": None}
+        (self.home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps(cfg), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
+        env["XDG_CACHE_HOME"] = str(self.root / "cache")
+        if env_home:
+            env["HOME"] = str(self.home)
+        return subprocess.run([sys.executable, str(self.script), "Drift", *extra],
+                              capture_output=True, text=True, env=env, check=False)
+
+    def test_refuses_a_snapshot_when_a_remote_is_configured(self):
+        proc = self.run_search()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("local snapshot", proc.stderr)
+        self.assertIn("ssh:server", proc.stderr)
+        self.assertIn("--allow-stale", proc.stderr)
+        self.assertEqual(proc.stdout, "")
+
+    def test_allow_stale_searches_it_but_warns(self):
+        proc = self.run_search("--allow-stale")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("PROJ-120 seq1 finding", proc.stdout)
+        self.assertIn("1 hit(s)", proc.stdout)
+        self.assertIn("--allow-stale given", proc.stderr)
+
+    def test_a_local_store_is_not_blocked(self):
+        proc = self.run_search(remote=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("PROJ-120 seq1 finding", proc.stdout)
+        self.assertIn("1 hit(s)", proc.stdout)
+
+    def test_an_explicit_substrate_db_is_never_blocked(self):
+        env = {**os.environ, "SUBSTRATE_DB": str(self.store), "XDG_CACHE_HOME": str(self.root / "cache")}
+        (self.home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps({"remote": "ssh:server"}), encoding="utf-8")
+        proc = subprocess.run([sys.executable, str(self.script), "Drift"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("PROJ-120 seq1 finding", proc.stdout)
+        self.assertIn("1 hit(s)", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

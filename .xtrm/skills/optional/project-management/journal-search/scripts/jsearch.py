@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Full-text search over the Substrate journal (FTS5 + BM25), read-only on state.db.
 
-Source: $SUBSTRATE_DB, else ~/.xtrm/state.db (the same store as sb). Side index in
+Source: $SUBSTRATE_DB, else ~/.xtrm/state.db. Side index in
 $XDG_CACHE_HOME/journal-search/index.db (default ~/.cache), incremental by created_at; one index per source.
+
+NOT always the same store as `sb`. When ~/.xtrm/config/substrate.json declares a
+remote ("remote": "ssh:<host>"), sb reads the server and ~/.xtrm/state.db is only a
+local snapshot that can be days stale. Searching it silently returns "no hits", which
+reads as "nothing was recorded". The search refuses that case unless --allow-stale is
+given (or SUBSTRATE_DB points at a store explicitly).
   jsearch.py "promote merge 1490"
   jsearch.py "rollback operator" -p PROJ -k decision,blocker --since 2026-11-10 -n 20
   jsearch.py --rebuild
@@ -43,6 +49,41 @@ def text_of(raw):
     return "\n".join(out)
 
 
+DEFAULT_SRC = os.path.expanduser("~/.xtrm/state.db")
+CONFIG = os.path.expanduser("~/.xtrm/config/substrate.json")
+
+
+def stale_snapshot_reason():
+    """Why `SRC` is probably a snapshot rather than the store sb uses, or None.
+
+    A remote-configured host keeps ~/.xtrm/state.db as a stale local copy. Searching it
+    answers "no hits" for entries that exist, and an empty result reads as "nothing was
+    recorded" — the failure mode a retrieval tool must never have quietly. Refusing is
+    better than answering.
+    """
+    if os.environ.get("SUBSTRATE_DB"):
+        return None            # an explicit store is the caller's decision
+    if SRC != DEFAULT_SRC:
+        return None
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return None
+    remote = cfg.get("remote") if isinstance(cfg, dict) else None
+    if not remote:
+        return None
+    try:
+        age_days = (dt.datetime.now().timestamp() - os.path.getmtime(SRC)) / 86400
+        age = f"{age_days:.1f} days old"
+    except OSError:
+        age = "age unknown"
+    return (f"jsearch: {SRC} is a local snapshot ({age}), not the store sb uses "
+            f"(substrate.json remote={remote!r}). Full-text search would answer \"no hits\" "
+            f"for entries that exist. Use the live store with `sb journal latest|show`, or "
+            f"search this snapshot deliberately with --allow-stale.")
+
+
 def sync(rebuild=False):
     os.makedirs(os.path.dirname(IDX), exist_ok=True)
     ix = sqlite3.connect(IDX)
@@ -81,6 +122,11 @@ def sync(rebuild=False):
 
 
 def main():
+    reason = stale_snapshot_reason()
+    if reason and "--allow-stale" not in sys.argv:
+        sys.exit(reason)
+    if reason:
+        print(reason + " (--allow-stale given: searching the snapshot)", file=sys.stderr)
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("query", nargs="?")
     a.add_argument("-p", "--prefix", help="project prefix, e.g. PROJ")
@@ -90,6 +136,8 @@ def main():
     a.add_argument("--since", help="YYYY-MM-DD (UTC)")
     a.add_argument("-n", type=int, default=15)
     a.add_argument("--rebuild", action="store_true")
+    a.add_argument("--allow-stale", action="store_true",
+                   help="search the local snapshot even though substrate.json declares a remote (results may be old)")
     o = a.parse_args()
     ix, added = sync(o.rebuild)
     if not o.query:

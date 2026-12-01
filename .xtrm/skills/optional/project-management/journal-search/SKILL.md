@@ -14,8 +14,11 @@ workers use it before asking a peer "what did we decide about X": the answer is 
 python3 <pack>/journal-search/scripts/jsearch.py "<query>" [filters]
 ```
 
-`<pack>` is the pack directory, for example `~/.xtrm/skills/optional/project-management`. The script reads the same store
-as `sb`: `$SUBSTRATE_DB`, else `~/.xtrm/state.db`.
+`<pack>` is the pack directory, for example `~/.xtrm/skills/optional/project-management`. The script reads
+`$SUBSTRATE_DB`, else `~/.xtrm/state.db` — which is NOT always the store `sb` uses. On a host whose
+`~/.xtrm/config/substrate.json` declares a `remote` (for example `"ssh:server"`), `sb` reads the server and the
+local `state.db` is a snapshot that can be days stale; the search refuses it instead of answering "no hits", and
+`--allow-stale` searches the snapshot deliberately. Use `sb journal latest|show` when you need the live store.
 
 Each call first syncs the index (only entries newer than the last one indexed, about 0.1 s), then searches.
 Output per hit: `<REF> seq<N> <kind> <MM-DD HH:MMZ> <participant> (<score>)` and one snippet with the matched words in `[brackets]`.
