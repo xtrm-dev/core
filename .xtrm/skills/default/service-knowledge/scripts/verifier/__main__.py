@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verifier import SourceCorpus, compute_gate, verify_candidate  # noqa: E402
 from verifier.evidence_report import render_json, render_markdown  # noqa: E402
 from verifier.gate import GateDecision  # noqa: E402
-from verifier.glob_expand import expand_globs  # noqa: E402
+from territory_glob import expand_globs  # noqa: E402
 
 
 def _parse_refs(refs: str | None) -> str:

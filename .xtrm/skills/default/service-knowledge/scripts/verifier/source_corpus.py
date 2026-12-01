@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from .glob_expand import expand_globs
+from territory_glob import expand_globs
 
 _COMPOSE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 

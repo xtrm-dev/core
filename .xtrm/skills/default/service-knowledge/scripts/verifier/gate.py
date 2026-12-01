@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from .glob_expand import expand_globs
+from territory_glob import expand_globs
 from .manifest import ClaimManifest, content_hash
 from .taxonomy import Risk, Verdict
 

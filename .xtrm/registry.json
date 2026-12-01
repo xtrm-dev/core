@@ -377,12 +377,8 @@
           "hash": "7427cacba8f306b9a3afffcc18d6fc8665a40017b8fefefb3c7adcab686ab6a1",
           "version": "0.15.3"
         },
-        "service-knowledge/scripts/.xtrm/state/service-knowledge/events.jsonl": {
-          "hash": "d1ba44cbeb467f06a556049d9551028299bb2b689a9326d4b8a719e49c97549b",
-          "version": "0.15.3"
-        },
         "service-knowledge/scripts/bootstrap.py": {
-          "hash": "af140f3e237faad65184f61f69bb08a7d519ddf7b5603cd2ef6b18b4c6e7ac57",
+          "hash": "df19ae85325a0b3ae9965942351ed438e7873725620c543e6b8d33f9e3881db5",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/build_territory_index.py": {
@@ -430,7 +426,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/drift_detector.py": {
-          "hash": "5f292134b3a59a31255f57ddfb5d0ee4dcac5d93d6886a7d09b20b44240f0911",
+          "hash": "b2a76ae6f2f4e34d1df659dacce120a3f5aeaf720cfb64467af1995fe49c8ec8",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/hook_prefilter.sh": {
@@ -461,6 +457,10 @@
           "hash": "dd506d14ae725b1b439670bce5a9cb1f7956e0446a2dc04aa8988a63d758637a",
           "version": "0.15.3"
         },
+        "service-knowledge/scripts/territory_glob.py": {
+          "hash": "a32a5fc58db13f1f8d1c58a3ca18a58ee17751d0f8798cde2a45f2edef4ec8f1",
+          "version": "0.15.3"
+        },
         "service-knowledge/scripts/umbrella_generator.py": {
           "hash": "96b2b788dfd41583b2581e85c4f2e931621108cd66a67cc90e9192a9477054bd",
           "version": "0.15.3"
@@ -470,7 +470,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/__main__.py": {
-          "hash": "c712ff52046e50855223520c8a325529d4c9ca9fffe4fc90fb2a3d80784e517e",
+          "hash": "db8f628564cc54a4cd4741d36b10a33935527787ef26ae1943fb5462ee4255e9",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/authority.py": {
@@ -494,11 +494,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/gate.py": {
-          "hash": "fc86124347330e1f80fa7ef2a9957c55751dae5c0862bab8a080756faaa1afd3",
-          "version": "0.15.3"
-        },
-        "service-knowledge/scripts/verifier/glob_expand.py": {
-          "hash": "0370963daf3aa97ddfed29643ff7820823191b4c243585de7f948a4baea7826f",
+          "hash": "4b37306469c4a09b0cc3d25bb026d1b21da56ed44c600416999f838534b40d24",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/manifest.py": {
@@ -510,7 +506,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/source_corpus.py": {
-          "hash": "9749832113588d8d1a02f9861dddb19b4ed054d54032959b02d2d1cf9e108760",
+          "hash": "68938f60db4e3fee8482ee7f3f23efdcf22a93de7b378d4e026ebc77b1992661",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/structural_validator.py": {

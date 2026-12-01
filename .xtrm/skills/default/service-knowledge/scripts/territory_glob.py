@@ -1,4 +1,4 @@
-"""Version-stable territory glob expansion.
+"""Version-stable territory glob expansion (stdlib only, no package side effects).
 
 `Path.glob("src/**")` matches directories only on CPython 3.11 and directories plus
 files on 3.13+ (gh-70303), so the same territory produced an EMPTY corpus on the

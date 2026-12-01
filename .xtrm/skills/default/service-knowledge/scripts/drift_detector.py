@@ -10,6 +10,7 @@ from typing import Any, cast
 # bootstrap.py is a sibling in this consolidated scripts/ dir (no cross-skill hop).
 sys.path.insert(0, str(Path(__file__).parent))
 from bootstrap import RootResolutionError, _gitnexus_repo_name, find_service_for_path, get_project_root, get_registry_path, get_service, is_gitnexus_available, load_registry, run_gitnexus_json, save_registry  # type: ignore[import-not-found]  # noqa: E402
+from territory_glob import expand_globs  # noqa: E402
 
 # Hard cap on per-item gitnexus enrichment: beyond this many drifted candidates the scan
 # falls back to mtime instead of fanning out a gitnexus subprocess per file (which OOMs the
@@ -345,7 +346,7 @@ def territory_gitignore_report(project_root: str | None = None) -> list[dict]:
     report: list[dict] = []
     for service_id, service in registry.get("services", {}).items():
         for pattern in service.get("territory", []):
-            fs = [str(p.relative_to(root)) for p in root.glob(pattern) if p.is_file()]
+            fs = [str(p.relative_to(root)) for p in expand_globs(root, [pattern]) if p.is_file()]
             if not fs:
                 continue
             ignored = sorted(f for f in fs if f not in tracked)
@@ -390,7 +391,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
         if never_synced:
             floor = datetime.fromtimestamp(0, tz=timezone.utc)
             for pattern in territory:
-                for fp in root.glob(pattern):
+                for fp in expand_globs(root, [pattern]):
                     if fp.is_file() and datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc) > floor:
                         drifted.append({"service_id": service_id, "service_name": service.get("name", service_id), "file_path": str(fp.relative_to(root)), "last_sync": last_sync_str, "last_sync_ref": ref, "never_synced": True, "reason": REASON_INITIAL_SYNC})
             continue
@@ -416,7 +417,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
                     # uncommitted edits only (committed drift already covered by the ref).
                     floor = sync_time if sync_time is not None else datetime.fromtimestamp(0, tz=timezone.utc)
                     for pattern in territory:
-                        for fp in root.glob(pattern):
+                        for fp in expand_globs(root, [pattern]):
                             rel = str(fp.relative_to(root))
                             if rel in committed_set:
                                 continue
@@ -427,13 +428,13 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
             # marker never claims a precise ref range it could not compute.
             floor = sync_time if sync_time is not None else datetime.fromtimestamp(0, tz=timezone.utc)
             for pattern in territory:
-                for fp in root.glob(pattern):
+                for fp in expand_globs(root, [pattern]):
                     if fp.is_file() and datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc) > floor:
                         drifted.append({"service_id": service_id, "service_name": service.get("name", service_id), "file_path": str(fp.relative_to(root)), "last_sync": last_sync_str, "last_sync_ref": ref, "never_synced": False, "reason": REASON_RANGE_UNKNOWN})
             continue
         floor = sync_time if sync_time is not None else datetime.fromtimestamp(0, tz=timezone.utc)
         for pattern in territory:
-            for fp in root.glob(pattern):
+            for fp in expand_globs(root, [pattern]):
                 if fp.is_file() and datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc) > floor:
                     drifted.append({"service_id": service_id, "service_name": service.get("name", service_id), "file_path": str(fp.relative_to(root)), "last_sync": last_sync_str, "last_sync_ref": ref, "never_synced": False, "reason": REASON_MTIME})
     if not drifted:

@@ -73,6 +73,10 @@ jobs:
     # so a test that exists was never a test that runs. Scope is the verifier suite
     # only; widening it is a separate job.
     - name: Run Python tests
+      # SERVICE_KNOWLEDGE_CONSUMER_ROOT keeps the verifier's telemetry out of the
+      # checkout: the CLI smoke tests append to it and would dirty a tracked path.
+      env:
+        SERVICE_KNOWLEDGE_CONSUMER_ROOT: ${{ runner.temp }}/sk-telemetry
       run: |
         python -m pytest .xtrm/skills/default/service-knowledge/scripts/verifier/tests -q
 

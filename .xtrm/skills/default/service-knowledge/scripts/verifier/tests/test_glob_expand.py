@@ -8,7 +8,7 @@ of the interpreter the CI matrix still runs.
 """
 from pathlib import Path
 
-from verifier.glob_expand import expand_globs, normalize_glob
+from territory_glob import expand_globs, normalize_glob
 
 
 def test_trailing_doublestar_is_widened():
