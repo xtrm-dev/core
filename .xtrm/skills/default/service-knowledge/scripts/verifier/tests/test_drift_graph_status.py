@@ -55,7 +55,7 @@ def test_call_site_stamps_the_item_through_the_helper():
 
     item = {"file_path": "svc/a.py", "last_sync_ref": "a" * 40}
     apply_graph_availability(item, REASON_ABSENT)
-    assert item["gitnexus_status"] == STATUS_ABSENT
+    assert item["graph_status"] == STATUS_ABSENT
     assert item["tier_source"] == "mtime"
     assert item["tier"] == "unknown"
 
@@ -65,4 +65,4 @@ def test_call_site_keeps_a_cli_failure_distinct():
 
     item = {"file_path": "svc/a.py", "last_sync_ref": "a" * 40}
     apply_graph_availability(item, "cli_error")
-    assert item["gitnexus_status"] == STATUS_CLI_ERROR
+    assert item["graph_status"] == STATUS_CLI_ERROR

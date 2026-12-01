@@ -87,7 +87,7 @@ def build_prompt(drift: dict[str, Any], current_skill: str, source_evidence: str
         "cross_territory": drift.get("cross_territory", []),
         "tier": drift.get("tier"),
         "tier_source": drift.get("tier_source"),
-        "gitnexus_status": drift.get("gitnexus_status"),
+        "graph_status": drift.get("graph_status"),
     }
     return "\n".join(
         [

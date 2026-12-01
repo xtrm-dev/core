@@ -173,7 +173,7 @@ STATUS_CLI_ERROR = "cli_error"
 
 
 def graph_status_for(reason: str, last_sync_ref: str | None) -> str:
-    """Map an availability reason to the item's gitnexus_status.
+    """Map an availability reason to the item's graph_status.
 
     Disabled and absent stay distinct: a reader must be able to tell an operator
     decision from a missing binary. Anything else is either no ref to compare
@@ -195,7 +195,7 @@ def apply_graph_availability(item: dict, reason: str) -> dict:
     items and calls this; keeping the decision here means a test can guard the
     wiring, not only the mapping.
     """
-    item["gitnexus_status"] = graph_status_for(reason, item.get("last_sync_ref"))
+    item["graph_status"] = graph_status_for(reason, item.get("last_sync_ref"))
     item["tier_source"] = "mtime"
     item["tier"] = "unknown"
     return item
@@ -219,7 +219,7 @@ def _enrich_item(item: dict, project_root: str, repo_name: str, base_ref: str | 
     processes = []
     if status == "ok" and changed_files and item["file_path"] in changed_files:
         processes.append("compare-range")
-    item["gitnexus_status"] = status
+    item["graph_status"] = status
     item["tier_source"] = "gitnexus" if status == STATUS_OK else "mtime"
     item["symbols"] = list(dict.fromkeys(symbols))
     item["processes"] = list(dict.fromkeys(processes))
@@ -464,7 +464,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
         use_gitnexus = False
     if not use_gitnexus:
         for item in drifted:
-            item["gitnexus_status"] = STATUS_DISABLED
+            item["graph_status"] = STATUS_DISABLED
             item["tier_source"] = "mtime"
             item["tier"] = "unknown"
         return drifted
@@ -479,7 +479,7 @@ def scan_drift(project_root: str | None = None, enrich_with_gitnexus: bool = Fal
         try:
             out.append(_enrich_item(item, project_root, _gitnexus_repo_name(project_root), item.get("last_sync_ref")))
         except Exception as exc:
-            item["gitnexus_status"] = STATUS_CLI_ERROR
+            item["graph_status"] = STATUS_CLI_ERROR
             item["tier_source"] = "mtime"
             item["tier"] = "unknown"
             print(f"gitnexus enrichment skipped for {item['file_path']}: {exc}", file=sys.stderr)
@@ -523,7 +523,7 @@ def main() -> None:
         print(f"Found {len(d)} drifted service(s):")
         for i in d:
             print(f"  {i['service_id']}: {i['file_path']} (last sync: {i['last_sync']})")
-            print(f"    gitnexus_status={i.get('gitnexus_status', 'absent')} tier_source={i.get('tier_source', 'mtime')} tier={i.get('tier', 'unknown')} symbols={','.join(i.get('symbols', [])) or '-'} processes={','.join(i.get('processes', [])) or '-'} cross_territory={'; '.join(i.get('cross_territory', [])) or '-'}")
+            print(f"    graph_status={i.get('graph_status', 'absent')} tier_source={i.get('tier_source', 'mtime')} tier={i.get('tier', 'unknown')} symbols={','.join(i.get('symbols', [])) or '-'} processes={','.join(i.get('processes', [])) or '-'} cross_territory={'; '.join(i.get('cross_territory', [])) or '-'}")
     else:
         sys.exit(1)
 
