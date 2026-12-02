@@ -1,6 +1,6 @@
 # Workers: rules every dispatched worker follows
 
-Read at launch and after every compaction. Applies to every worker: a `worker` specialist (the default, kept alive for the next issue of its
+Read at launch and after every compaction. Applies to every worker: a `worker` specialist (kept alive for the next issue of its
 role) or an `xt claude|pi` session, and to helpers, board agents and investigators. The manager and lead parts are in `references/manager.md` and `references/lead.md`.
 
 ## Start (first, and after every compaction)

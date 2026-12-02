@@ -1,7 +1,7 @@
 # Lead: one workstream, end to end
 
 Read when you are a lead, or launch, resume or work with one, together with `references/worker.md`. A lead is a session launched with
-`--role lead` (or whose role file says `lead`; name fallback `*-lead`, for example `PROJ-4416-options-lead`): SKILL.md "Who does what", rules 28, 40.
+`--role lead` (or whose role file says `lead`; name fallback `*-lead`, for example `PROJ-4416-options-lead`): SKILL.md "Who does what", rules 1, 40.
 A build lane is a lead. A legacy `*-coord` session with no role file acts as a lead until relaunch, unless `route_roles` names it the manager.
 
 ## Start (first, and after every compaction)

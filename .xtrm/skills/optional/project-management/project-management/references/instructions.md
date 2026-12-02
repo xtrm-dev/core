@@ -273,4 +273,4 @@ Common problems:
 
 SKILL.md rule numbers are stable ids; these are gone, with their content moved: 4 and 5 (pointers: `manager.md` §12, §13); 6 (superseded by rules 1 and 52);
 22 (into 31); 25 and 47 (into 54); 26 (into 2.2); 28 (into "Who does what"); 32 (into `worker.md` §4); 38 (into 30); 42 (into 40 and `manager.md` §14);
-46 (into 53). Rewritten: 1, 39, 40, 44, 52. New: 58.
+46 (into 53). Rewritten: 1, 39, 40, 44, 52. New: 58. Superseded by rule 1 (2026-12-02): the 2026-10-30 rule 39 bullet "every launch prompt loads the specialists skill; heavy reads, test runs and investigations go to specialists" and the rule 35 note that a `model_override` to a Claude model is refused (claude-bridge allow list, 2026-11-13).

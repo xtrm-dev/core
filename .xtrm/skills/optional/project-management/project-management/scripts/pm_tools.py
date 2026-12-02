@@ -28,7 +28,7 @@ COMMON = [
     "sb help <group>: before a sb verb you have not used this session",
 ]
 SPECIALISTS = (
-    "specialists: a tool call, not the default; only for a measured context overload, real parallelism, black-box verification or permission isolation, with its rule-1 letter (SKILL.md rule 1) -> specialist_list, specialist_dispatch "
+    "specialists: a tool call, not the default; only for a measured context overload, real parallelism, black-box verification, permission isolation or an own tool set, with its rule-1 letter (SKILL.md rule 1) -> specialist_list, specialist_dispatch "
     "{specialist, issue_ref}; give a kept-alive one its next issue with specialist_reply; stop it with specialist_stop_activation "
     "when its role has no queued work"
 )

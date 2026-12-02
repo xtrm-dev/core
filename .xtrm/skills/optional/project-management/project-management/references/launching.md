@@ -71,7 +71,8 @@ The values are advisory: they never authorize a claim, a merge, a release or a p
 ## Launch
 
 - **Code mode (TRIAL, operator 2026-12-02; SKILL.md rule 39):** start Claude sessions with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the
-  environment (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 xt claude <name> ...`); the session loads `/codemode`. Pi has its own code-mode cell; batching
+  pane's environment: `xt` forwards only four names (`LAUNCH_FORWARDED_ENV`), so a prefix on `xt claude --window` does not arrive. Set it in the `env` block of
+  the Claude settings the pane reads, or `export` it in the pane before `claude`, and check `echo $CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`; the session loads `/codemode`. Pi has its own code-mode cell; batching
   discipline is the same on both.
 - `--window` opens a detached window in the caller's tmux session and prints `<session>:<pane_id>`: keep that id, it is the stable target. Window
   names can repeat (`<runtime>-<slug>`, lower case): target the pane id, never the name.
@@ -194,7 +195,7 @@ A specialist is a tool call for the cases of SKILL.md rule 1 (operator 2026-12-0
 - **Keep-alive:** a specialist that finished its issue waits; give it the next issue of its role with `specialist_reply` (it re-reads the new
   contract) or `specialist_resume`. A warm reviewer or builder skips the cold start, which for an Opus reviewer is the largest single cost, and
   a delta review needs the context of the first review. Stop it
-  with `specialist_stop_activation` when its role has no queued work, or 2 h after its last result.
+  with `specialist_stop_activation` when its role has no queued work; a `pr-reviewer` when its PR family is merged (rule 44).
 - Default specialists have no network, `gh`, tmux, ListAgents or host writes: that work goes to an `xt` worker. Exception `board-helper` (LOW +
   `execution.lease_waiver`, v1.7.0): per-Issue worktree with `gh pr view/list`, `git merge-base --is-ancestor`, `python3 scripts/jira.py` and `sb`
 reads; Jira writes only through the board helper, journal writes only on the order of the manager or the owning lead. A `board-helper`

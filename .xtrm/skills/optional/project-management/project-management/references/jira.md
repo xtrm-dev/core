@@ -72,7 +72,7 @@ Deliverable and window: <output; for a window: when (UTC), make target, DRY firs
 Substrate ref: <theme or issue ref> (sb issue show <ref>); work refs; related tickets (duplicates, depends-on)
 ```
 
-SKILL.md rule 46 (operator, 2026-11-06): these are the /planning sections in plain words. The ticket is a brief for a human, not a copy of the
+SKILL.md rule 53 (operator, 2026-11-06): these are the /planning sections in plain words. The ticket is a brief for a human, not a copy of the
 Substrate journal: evidence and progress stay in the journal and in comments. One ticket per operator-visible deliverable or window, never one per
 worker task. A follow-up named to the operator exists first as a Jira row with window fields (or explicitly "dates only") and a Substrate issue.
 

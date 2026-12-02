@@ -108,8 +108,8 @@ ahead of the host clock (2026-10-28).
   the dead time: write the contract early, attest it, dispatch when the slot is free; do not wait for the operator to ask.
 - `git fetch origin` before reading files; branch every change from `origin/master`. A change ends on `master` via a PR merged with
   `--match-head-commit`, then `git fetch origin master:master` and re-detach the primary on `origin/stable`.
-- Before any launch name the rule-1 letter (measured overload, parallelism, black-box verification, permission isolation) and call
-  `specialist_list`; a launch with no letter is refused. `xt` sessions only for what SKILL.md rule 1 lists.
+- Before any launch name the rule-1 letter (measured overload, parallelism, black-box verification, permission isolation, own tools or prompt) and call
+  `specialist_list`; the lead's hourly audit flags a launch with no letter. `xt` sessions only for what SKILL.md rule 1 lists.
 
 ## 7. Monitoring that the manager arms
 

@@ -86,7 +86,7 @@ session name.
 **Mandatory fleet rules (operator, 2026-10-23: they were ignored).** Re-read this section and "Daily operations" after every compaction and every 4 h.
 
 1. **Fewer, richer agents** (operator, 2026-12-02, from the Anthropic article "Building agents: when to fold subagents into your main agent loop",
-   2026-10-22; replaces the 2026-11-17 ruling that made specialists the default for most work).
+   2026-10-22; replaces the 2026-11-17 ruling that made specialists the default for most work, and the 2026-10-29 rule 6 "MUST delegate heavy and critical work").
    - **Default: the work stays in the lead's or worker's own loop**, with skills and tools (`/code-graph`, `service-knowledge`, `sb`, `gh`,
      targeted tests). No agent per task, per role or per problem type.
    - **A subagent, specialist or second session is allowed only for:** (a) context overload you measured (the loop degrades, the read or output is
@@ -119,7 +119,7 @@ session name.
         first.
       - Host cap (operator, 2026-11-13): up to 18 live agent processes at any hour while the memory gate holds (PSI full avg10 <= 10, MemAvailable
         >= 4 GB) in the same command as the launch; the load1 <= 15 launch gate still applies. A launch that would pass 18 is refused.
-   - **2.4** Put the preflight line in the launch journal entry. Reap an `xt` worker, or stop an idle specialist, 2 h after its last result.
+   - **2.4** Put the preflight line in the launch journal entry. Reap an `xt` worker 2 h after its last result; stop an idle specialist when its role has no queued work (a `pr-reviewer`: when its PR family is merged, rule 44).
 3. **Save context and tokens.**
    - Fresh context per scope (operator, 2026-10-30): a new scope gets its own contract. An `xt` session ends with its scope. A kept-alive specialist
      keeps its role, not its scope: it takes the next issue of its role through `specialist_reply` and re-reads the new contract first.
@@ -174,7 +174,7 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
     Opus quant ruling before GO-ready.
 30. **On "usage limit reached", 429, 401 or a stall** (2026-10-28; operator 2026-10-30: "when one stops working, we just switch it"): switch to a working
     provider, journal it, do not ask or park; if none works, pause launches and tell the operator in one line. After the reset send each pane "limit
-    reset; resume from your last journal entry; renew your claim; report". Default `commandcode` DeepSeek V4.1 Flash; `opencode-go` second.
+    reset; resume from your last journal entry; renew your claim; report". Default `commandcode` DeepSeek V4.1 Flash; `opencode-go` second (operator, 2026-12-02: it replaces the 2026-10-30 "opencode-go unused" note, because DeepSeek reviews are now routed there).
 31. **Pane monitors check liveness, not geometry, and match prompts, not words:** `#{pane_dead}`, pane existence, "usage limit reached", `401: {`;
     prompts `Allow execution?`, `Do you want to proceed`, `(y/n)`, `[y/N]`. A closed pane shows in `tmux list-panes -a -F '#{pane_id}'`. Re-arm after
     each launch or reap.
@@ -199,8 +199,8 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
    - **MANDATORY: batch tool calls, the same discipline on Claude and on pi.** Independent calls go in one step: one codemode cell (skill `/codemode`:
      `Promise.allSettled`, filter in the cell, return the digest) where code mode is on, else parallel calls in one message and chained shell
      commands. Dependent or destructive steps stay in their own call.
-   - **Code mode is a TRIAL** (operator, 2026-12-02): launch Claude sessions with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the environment
-     (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 xt claude ...`). Measure: tokens per hourly cycle (session total tokens from `bunx ccusage@20.0.48 session
+   - **Code mode is a TRIAL** (operator, 2026-12-02): launch Claude sessions with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the pane's environment
+     (`xt` forwards only four names into a pane, so a prefix on `xt claude --window` does not arrive: set it in the `env` block of the Claude settings the pane reads, or `export` it in the pane before `claude`, and check `echo $CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` in the session; adding the name to `LAUNCH_FORWARDED_ENV` is an `xt` follow-up). Measure: tokens per hourly cycle (session total tokens from `bunx ccusage@20.0.48 session
      --since <YYYYMMDD> --json`, divided by session hours) for the manager and each lead, the day before and the first day after; record it as a
      `finding` on the project epic. The manager keeps or drops it from that measurement. A session started without the variable says so in its first
      journal entry.
@@ -215,7 +215,7 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
      anomaly, a data-correctness finding, a blocker it cannot settle, a decision due within 2 h (a window or promotion GO). Proposals, merge-ready and
      merged records, done, status and progress go to its journal. The manager reads every lead journal once per hourly cycle (`sb journal since <ref>
      <seq>`), rules in one batched message per lead or not at all, never asks for status, never acknowledges. A worker messages its lead for the lead's
-     wake reasons and for a decision, a contract conflict or a scope deviation. A secret exposure, a usage limit or a provider stop is a blocker.
+     wake reasons and for a decision, a contract conflict or a scope deviation. A secret exposure, a usage limit, a provider stop or shared state you changed by mistake is a blocker.
    - **No relays** (rule 1): the journal and the issue hold the state; a message carries a pointer (issue ref, journal seq, PR head SHA), not a retelling
      of a journal entry, a review or a result. Ask before answering: a peer message that needs no decision gets no reply.
    - **Verify.** Every peer claim and specialist result gets one live read (git, `gh`, the tree, a test, the system) before it drives an action or reaches
@@ -251,13 +251,13 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
      for Opus on HIGH/CRITICAL, data-meaning, production or schema PRs); the native `reviewer` subagent in PR review mode (it sets `XTRM_ROLE=reviewer` on
      every `gh` call); `xt claude --role pr-reviewer --model opus|sonnet` or `/ship`, only for a large or critical diff.
    - **Everything else gets the DeepSeek `pr-reviewer`** (the same specialist with `model_override` to the `opencode-go` or `commandcode` DeepSeek model;
-     same shim, same Ledger check): documentation, guide text, a CI-config one-liner, a dependency bump, a service-knowledge-only PR. This replaces the
+     same shim, same Ledger check; if the override fails, use the Claude path and journal the failure): documentation, guide text, a CI-config one-liner, a dependency bump, a service-knowledge-only PR. This replaces the
      2026-11-17 "no review for doc-only PRs" exemption: the merge guard wants a review at the head on every PR.
    - **One `pr-reviewer` per PR family is kept open** (a family: the PRs of one issue, batch or code area, rule 48). Every new head goes to the same
      reviewer with `specialist_reply` as a delta review of the changed range. A PARTIAL review is followed by the author's fix and a delta review by the
      SAME reviewer, never a cold one: its context already holds the findings. Stop it when the family is merged or closed.
    - **The reviewer may dispatch bug-hunter probes itself** on a suspect path: a `debugger` activation (or an `explorer` read) with the suspect file, one
-     question and the rule-1 result schema. Probes are tool calls: the reviewer checks each conclusion in the tree before it blocks on it.
+     question and the rule-1 result schema. Probes are tool calls: the reviewer checks each conclusion in the tree before it blocks on it. A probe runs the rule-2 preflight and counts toward the owning lead's cap; a reviewer without the dispatch tool asks the lead (`ask_coordinator`).
    - The lead launches the review (`lead.md` §7); the builder never reviews its own PR. Never an `xt pi` worker or a `gh pr comment` verdict (a comment
      pins no head). A second opinion is a second rule-44 review, never a `seconder`.
 45. **Window look-ahead: rule 43 extended** (operator, 2026-11-06). At each day boundary and at 12:00Z the manager runs the rule-43 check for every window
