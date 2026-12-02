@@ -111,7 +111,7 @@ class RemoteSnapshot(unittest.TestCase):
     def run_search(self, *extra, remote=True, env_home=True):
         cfg = ({"remote": "ssh:server", "remoteSb": "/opt/sb",
                 "checkouts": {"c": {"projectId": "prj_demo"}}}
-               if remote else {"remote": None})
+               if remote else {"checkouts": {}})
         (self.home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps(cfg), encoding="utf-8")
         bindir = self.root / "bin"
         bindir.mkdir(exist_ok=True)
@@ -338,6 +338,134 @@ class RemoteFailures(unittest.TestCase):
                               capture_output=True, text=True, env=env, check=False)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("projectId", proc.stderr)
+
+
+class RemoteSelection(unittest.TestCase):
+    """Which store is chosen must follow sb's own precedence, not one config file.
+
+    `sbRemoteModeFrom` (core cli/src/core/gh-pr-link.ts) reads: an explicit local store wins,
+    then SUBSTRATE_REMOTE, then the remote key of SUBSTRATE_REMOTE_CONFIG or substrate.json.
+    A host configured only through the environment must not be answered from the snapshot.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.home = self.root / "home"
+        (self.home / ".xtrm").mkdir(parents=True)
+        self.bindir = self.root / "bin"
+        self.bindir.mkdir()
+        self.log = self.root / "ssh.log"
+        fake = self.bindir / "ssh"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "with open(os.environ['FAKE_SSH_LOG'], 'a') as f: f.write(' '.join(sys.argv[1:]) + chr(10))\n"
+            "sys.stdout.write(json.dumps({'ok': True, 'data': {'entries': [{'issueRef': 'ENV-1',"
+            " 'id': 'jrn_env', 'sequence': 1, 'kind': 'finding', 'participantId': 'alpha',"
+            " 'createdAt': 1790000000000, 'semantic': {'summary': 'env selected the remote'}}],"
+            " 'nextCursor': None}}))\n",
+            encoding="utf-8")
+        fake.chmod(0o755)
+        make_store(self.home / ".xtrm" / "state.db",
+                   [(1, "finding", "snap", 1790000000000, "snapshot only entry")])
+
+    def env(self, **extra):
+        e = {k: v for k, v in os.environ.items()
+             if k not in {"SUBSTRATE_DB", "SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE",
+                          "SUBSTRATE_REMOTE_CONFIG"}}
+        e.update({"HOME": str(self.home), "PATH": f"{self.bindir}:{os.environ['PATH']}",
+                  "XDG_CACHE_HOME": str(self.root / "cache"), "FAKE_SSH_LOG": str(self.log)})
+        e.update(extra)
+        return e
+
+    def run_search(self, **extra):
+        project = extra.pop("JSEARCH_PROJECT", None)
+        argv = [sys.executable, str(HERE / "jsearch.py"), "env"]
+        if project:
+            argv += ["--project", project]
+        return subprocess.run(argv, capture_output=True, text=True,
+                              env=self.env(**extra), check=False)
+
+    def write_config(self, body):
+        path = self.root / "alt-substrate.json"
+        path.write_text(json.dumps(body), encoding="utf-8")
+        return path
+
+    def test_substrate_remote_alone_selects_the_remote(self):
+        # With no config file there are no checkouts to enumerate, so the project is named
+        # explicitly — the same requirement sb's env-only mode has to satisfy somehow.
+        proc = self.run_search(SUBSTRATE_REMOTE="ssh:server", JSEARCH_PROJECT="prj_env")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.log.exists(), "SUBSTRATE_REMOTE must reach the remote")
+        self.assertIn("journal feed", self.log.read_text(encoding="utf-8"))
+        self.assertNotIn("snapshot only entry", proc.stdout)
+
+    def test_substrate_remote_config_names_the_file(self):
+        cfg = self.write_config({"remote": "ssh:server", "remoteSb": "/opt/sb",
+                                 "checkouts": {"c": {"projectId": "prj_env"}}})
+        proc = self.run_search(SUBSTRATE_REMOTE_CONFIG=str(cfg))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("--project prj_env", self.log.read_text(encoding="utf-8"))
+
+    def test_an_explicit_local_store_beats_the_remote(self):
+        local = self.home / ".xtrm" / "state.db"
+        proc = self.run_search(SUBSTRATE_REMOTE="ssh:server", SUBSTRATE_LOCAL_DB=str(local))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(self.log.exists(), "an explicit local store must win")
+
+    def test_a_null_remote_fails_closed_instead_of_using_the_snapshot(self):
+        cfg = self.write_config({"remote": None})
+        proc = self.run_search(SUBSTRATE_REMOTE_CONFIG=str(cfg))
+        self.assertNotEqual(proc.returncode, 0, "an explicit null remote must not be read as local")
+        self.assertIn("non-empty string", proc.stderr + proc.stdout)
+
+    def test_a_non_ssh_remote_fails_closed(self):
+        cfg = self.write_config({"remote": "http://example.test"})
+        proc = self.run_search(SUBSTRATE_REMOTE_CONFIG=str(cfg))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("ssh:", proc.stderr + proc.stdout)
+
+
+class RemoteDedupe(unittest.TestCase):
+    """A page that repeats an entry id must index it once.
+
+    `--before` is exclusive today, so the duplicate is latent rather than live — which is
+    exactly why it needs an assertion: a future paging change would silently double rows and
+    inflate the `+N new` line.
+    """
+
+    def test_a_repeated_id_in_one_page_is_indexed_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            home = root / "home"
+            (home / ".xtrm" / "config").mkdir(parents=True)
+            (home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps({
+                "remote": "ssh:server", "remoteSb": "/opt/sb",
+                "checkouts": {"c": {"projectId": "prj_demo"}},
+            }), encoding="utf-8")
+            entry = {"issueRef": "DUP-1", "id": "jrn_same", "sequence": 1, "kind": "note",
+                     "participantId": "alpha", "createdAt": 1790000000000,
+                     "semantic": {"summary": "appears twice in one page"}}
+            bindir = root / "bin"
+            bindir.mkdir()
+            fake = bindir / "ssh"
+            fake.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                f"entries = {json.dumps([entry, dict(entry, sequence=2)])}\n"
+                "sys.stdout.write(json.dumps({'ok': True, 'data': {'entries': entries,"
+                " 'nextCursor': None}}))\n",
+                encoding="utf-8")
+            fake.chmod(0o755)
+            env = {k: v for k, v in os.environ.items()
+                   if k not in {"SUBSTRATE_DB", "SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE"}}
+            env.update({"HOME": str(home), "PATH": f"{bindir}:{os.environ['PATH']}",
+                        "XDG_CACHE_HOME": str(root / "cache")})
+            proc = subprocess.run([sys.executable, str(HERE / "jsearch.py")],
+                                  capture_output=True, text=True, env=env, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("+1 entries", proc.stdout, "the duplicate id must not be indexed twice")
 
 
 if __name__ == "__main__":
