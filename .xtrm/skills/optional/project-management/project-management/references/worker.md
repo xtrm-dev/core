@@ -34,9 +34,17 @@ work and the goal disagree, ask your lead instead of stopping silently.
    (2026-10-31).
 9. You are launched with `--role worker`. If `pm_session.py show` reports another role (a stray role file, or a name ending in `-manager` or
    `-lead` with no launch role), ask your launcher to fix it (`pm_session.py init --role worker`).
-10. When your contract names a specialist in VALIDATION, dispatch it and put its activation id in your result; without it the result is partial. On
-    2026-11-01 six builders loaded the worker role and used no specialist.
+10. **Work in your own loop** (SKILL.md rule 1, operator 2026-12-02): read, build and run your targeted tests yourself, with skills and tools. A
+    subagent or specialist is a tool call for a measured context overload, real parallelism, black-box verification or permission isolation; it
+    gets one question and returns the compact result schema, and you check its conclusion against the tree before you act. When your contract's
+    VALIDATION names a probe, the lead already judged it earned: dispatch it and put its activation id in your result; without it the result is
+    partial. Never retell a journal entry or a review to a peer: pass the ref.
 11. Close your issue in the turn you write its `result` when your contract grants closure (SKILL.md rule 54); else your lead closes it.
+12. **Code-structure evidence** (before you change a shared symbol): `/code-graph`. `ast-grep` for code shapes; `codegraph callers|impact|affected`
+    for call chains and blast radius, gated on `codegraph status --strict` exit 0 (state the index freshness in the claim). With no fresh index, say
+    so and use `ast-grep` plus `rg`.
+13. **Batch your tool calls** (SKILL.md rule 39): independent calls in one step, filtered in the call. On a Claude session started with
+    `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` (a TRIAL) use one `/codemode` cell; else parallel calls in one message and chained shell commands.
 
 ## 2. When the operator's attention is needed: tag the operator on Jira (operator, 2026-10-30)
 
@@ -63,12 +71,13 @@ Never kill, `pkill` or `kill -9` a process you did not start, nor match by a pat
 subagent ran `pkill -f "MMD-3012/gated.sh"` and may have killed other sessions' queued test runs. Stop your own work by PID or its own stop command.
 
 A worker refused by its Edit or Write hook never works around it through the shell (heredoc, sed, cp), not even in scratch: the hook is
-the only guard against cross-repository writes (project rule 32). Report the refusal to your lead.
+the only guard against cross-repository writes. Report the refusal to your lead; the lead (or the manager) launches a short session in the
+protected repo for the edit.
 
 ## Worker lifecycle (operator 2026-11-01; keep-alive specialists 2026-11-17)
 
-- Shape first (SKILL.md rule 1): a specialist by default, a native subagent for a one-off read, an `xt` session only for what rule 1 lists.
-  Reviews: SKILL.md rule 44.
+- Shape first (SKILL.md rule 1): your own loop by default; a specialist, native subagent or `xt` session only for what rule 1 lists.
+  Reviews: SKILL.md rule 44 (a PARTIAL review gets a delta review from the same reviewer).
 - **As a kept-alive specialist:** when your result is journaled and reported, release your claim and wait for your lead's next issue of the same
   role. A new issue arrives through `specialist_reply`: re-read this file and the new contract, journal `continues-from <old ref>`, claim it. Your
   lead stops you when your role has no queued work.

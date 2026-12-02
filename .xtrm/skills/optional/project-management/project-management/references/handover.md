@@ -29,7 +29,7 @@ Record each lesson as a `finding` or `decision` on the epic; draft as scratch un
 
 ## 3. Write the handoff (outgoing)
 
-- Never hand over a stale board: apply every ruling to the Jira windows and Substrate issues before the `handoff` entry (SKILL.md rule 42).
+- Never hand over a stale board: apply every ruling to the Jira windows and Substrate issues before the `handoff` entry (SKILL.md rule 40).
 - The `handoff` entry on the epic is the handover: verified state, decisions, run sheet, cron prompts verbatim (summaries lose preconditions),
   monitors, open windows with pane ids and issue refs, a team table (pane id, session name, role, runtime and model, issue, task, reap condition).
   Name every new pane in it the moment it launches.

@@ -913,7 +913,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/r46-apply.py": {
-          "hash": "1c9ab48525709f293a41196066a814fb7a3d2eab7fa36a932a4cddaa51e93cb6",
+          "hash": "40d53e4f0e79966c194eb3f84e49eeee153c504783d138a9b2c4c884cf374dd4",
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/reconcile-answers.py": {
@@ -1001,7 +1001,7 @@
           "version": "0.15.3"
         },
         "project-management/PACK.json": {
-          "hash": "910727adbb81c660b82b7b92de566862de16a8ba29a80f5daa226755d8027e3a",
+          "hash": "7152d9a56cf5be3962d33d0c5b9430054ab43d3ed108b137a3dbbac0572e6c79",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/action_gate.py": {
@@ -1036,12 +1036,16 @@
           "hash": "a6361a893ecc45542e2d2b6c10577daa76aa65d499634ac226795685d4b030df",
           "version": "0.15.3"
         },
+        "project-management/project-management/references/eval.md": {
+          "hash": "f1644c3ccded4fa5dedaef933201c36194a51e4445c7e45d6367004998f9d284",
+          "version": "0.15.3"
+        },
         "project-management/project-management/references/handover.md": {
-          "hash": "e3be7d2b309208a7ad3019d5884e27ecaf384a2372aa57c0098a5729aa5a554b",
+          "hash": "64ed83a19eda79ec68fda1bd122e5875a3fdf99125004b6dcb1fa693ea131dbe",
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "fd02233447aa501fba946f76dd4e605f7eefcb73d1e692cd7dede3b15a8cd698",
+          "hash": "ee05259ffae732e19b9ec4358684d22118d4740ab6a4674ab28b0a1a258c1a7c",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
@@ -1049,15 +1053,15 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/launching.md": {
-          "hash": "e889df5aef3bbb37ad475ef795b6df4772f7bf4c303fdce06339a9ef43f7cfe9",
+          "hash": "0fbc2462b8844831d7face7c9845415ddde87ff0f251e00ca55eb945af99c604",
           "version": "0.15.3"
         },
         "project-management/project-management/references/lead.md": {
-          "hash": "8b096ebd1e680f42b8b99f36df53b1a5779b825954962f383502af5dde697595",
+          "hash": "8bac34e5c5733749f62db33be7c80344c8633d351951f1fd52f952272cf4f6dd",
           "version": "0.15.3"
         },
         "project-management/project-management/references/manager.md": {
-          "hash": "f8e7278672c53d74bcfc882e05dcdd7c3a863c89d70e91dd17166fa4549dcc8c",
+          "hash": "b8de99551f8098b57d52af3be54ee7295ac48a67ebbf6f3c5fe9c23336648e1b",
           "version": "0.15.3"
         },
         "project-management/project-management/references/project-start.md": {
@@ -1077,7 +1081,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/worker.md": {
-          "hash": "7f9e983cbd58efc2f59d906387f8144e8d895c23f8bee2b617d64c74841b480e",
+          "hash": "d1364bc1975c1deb1c31467a076c4f07be75e7e5d1f2bd4c4ff36f557ae2a314",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/jira.py": {
@@ -1109,7 +1113,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_tools.py": {
-          "hash": "cd229c6afbaaf4e1c05b7678cde3167b5fa8ff20bf5f354312fcb879f6a0f708",
+          "hash": "028cf22b2b8e85358ae62c342fdeb0b2b83e6370caa3b8a9d048da50c8e41ba1",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_wakes.py": {
@@ -1129,7 +1133,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/SKILL.md": {
-          "hash": "44ac6c6c48a95fcd8bb7e4bd71c20ccd28e7dbc57610a6b7df99ca7d24d78e8e",
+          "hash": "2098f14cca51640851cf45263bb0a66c68ec382839bd7f766095f7d4cfcfdb92",
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/references/integration.md": {

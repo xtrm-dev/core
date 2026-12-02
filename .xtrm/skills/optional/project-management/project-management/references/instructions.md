@@ -20,8 +20,10 @@ A project is work of days or weeks for a team of agent sessions, run for one hum
   closes its issues.
 - A **worker** (one per issue) builds one contract and reports to its lead.
 - The **board helper** (one per project) is the only writer to Jira and the router of the operator's comments.
-- **Specialists** are agents dispatched on an issue and kept alive for the next issue of their role: the default for building (`worker`),
-  reviews (`pr-reviewer`), tests and investigations. `xt` sessions are for work that needs a pane, tmux, `gh` or Jira (SKILL.md rule 1).
+- **Specialists** are agents dispatched on an issue and kept alive for the next issue of their role (`worker`, `pr-reviewer`). The default is fewer,
+  richer agents: work stays in the lead's or worker's own loop, and a specialist is a tool call for a measured context overload, real
+  parallelism, black-box verification or permission isolation (SKILL.md rule 1, operator 2026-12-02). `xt` sessions are for work that needs a pane,
+  tmux, `gh` or Jira.
 
 Everything that matters is recorded in **Substrate** (`sb`): contracts, plans, decisions, questions, evidence, closure.
 **Jira** and the **status board** (a here.now page) are views for the operator. The pack holds no data about your instance:
@@ -140,11 +142,11 @@ The manager's full daily list is `references/manager.md` §1; the lead's is `ref
 | 1. Contract | lead | `sb issue create ... --contract <file>`: problem, scope, success, validation, output; name the goal section |
 | 2. Attest | lead | `sb issue attest <ref> --outcome ready ...`; the issue must show `ready` and `dispatchable` |
 | 3. Preflight | lead | the budget line (load, memory pressure, live agents) within the caps; it goes in the journal |
-| 4. Launch | lead | a `worker` specialist (`specialist_dispatch`, or `specialist_reply` to a kept-alive one); an `xt` worker only by rule 1 |
+| 4. Launch | lead | a `worker` specialist (`specialist_dispatch`, or `specialist_reply` to a kept-alive one); an `xt` worker only by rule 1; the rule-1 letter in the launch entry |
 | 5. Claim | worker | `sb issue claim <ref> --holder <name> --ttl-ms <n>`; renew at every checkpoint |
 | 6. Build | worker | journal one fact per entry; checkpoint at each milestone |
 | 7. Receipt and PR | worker | `sb provenance dispatch` and `allocate`, then `gh pr create` with the issue marker, so the PR links to the issue |
-| 8. Review | lead | rule 44: the kept-alive `pr-reviewer` specialist, at the exact head |
+| 8. Review | lead | rule 44: the `pr-reviewer` kept open for the PR family (Claude for substantive code, DeepSeek for the rest), at the exact head; a delta review by the same reviewer |
 | 9. Merge | lead (master-only PR) or manager (deploys, promotion, several workstreams) | on arrival, with `--match-head-commit` and the memory gate (rule 49) |
 | 10. Result and close | worker or lead | a `result` entry, then `sb issue close --outcome completed`; the close gate checks the PR link rows |
 | 11. Jira Done | board helper | moves the ticket by transition id on the lead's order |
@@ -266,3 +268,9 @@ Common problems:
 - **Launch role:** the `--role` a session was launched with; it is the session's role.
 - **Reap:** close a finished worker's pane by its id after its result is recorded.
 - **Window:** a scheduled production change, a Jira task with label `window`.
+
+## Retired rule numbers (CORE-2866, 2026-12-02)
+
+SKILL.md rule numbers are stable ids; these are gone, with their content moved: 4 and 5 (pointers: `manager.md` §12, §13); 6 (superseded by rules 1 and 52);
+22 (into 31); 25 and 47 (into 54); 26 (into 2.2); 28 (into "Who does what"); 32 (into `worker.md` §4); 38 (into 30); 42 (into 40 and `manager.md` §14);
+46 (into 53). Rewritten: 1, 39, 40, 44, 52. New: 58.
