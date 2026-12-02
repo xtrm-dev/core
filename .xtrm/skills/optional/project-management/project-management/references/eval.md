@@ -49,7 +49,7 @@ cannot be measured says so and names the task it could not run.
 ## Baseline and after (CORE-2866)
 
 Static, measured at the change (`git show origin/main:<path> | wc`, then `wc` on the branch): `SKILL.md` 499 lines, 53,833 bytes and 50 numbered rules
-(highest id 57) before; 394 lines, 44,678 bytes and 39 numbered rules (highest id 58) after. SKILL.md plus `references/*.md`: 2,558 lines and 217,654 bytes
-before, 2,521 lines and 215,696 bytes after, with this file and rule 58 added. The end-to-end run of the ten tasks (40 sessions) was NOT run in CORE-2866: it needs about 40 Claude
+(highest id 57) before; 394 lines, 45,508 bytes and 39 numbered rules (highest id 58) after. SKILL.md plus `references/*.md`: 2,558 lines and 217,654 bytes
+before, 2,527 lines and 217,971 bytes after, with this file and rule 58 added. The end-to-end run of the ten tasks (40 sessions) was NOT run in CORE-2866: it needs about 40 Claude
 sessions under the host caps and a fixture project, which the issue did not provide. It is the first follow-up: run `before` (pack 1.6.0) and `after`
 (1.7.0), record the table here and in the issue's `result`.
