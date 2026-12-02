@@ -7,17 +7,22 @@ Read after every compaction, before a resume or a day-boundary handover.
   `references/handover.md`.
 - Compact 2-3 times a day at a quiet point, never within 20 min of a window: write a checkpoint `handoff` first
   (`sb journal append <ref> --kind handoff`), compact, re-arm `/goal`.
-- **Compact yourself** (operator, 2026-11-17): the manager and every lead decide when to compact, without waiting for the operator. After the
-  handoff entry, run in one command, then end the turn (the detached shell types `/compact` into your own pane once the turn is over):
-  ```
-  (setsid sh -c 'sleep 20; tmux send-keys -t "${TMUX_PANE:?}" -l /compact; sleep 1; tmux send-keys -t "${TMUX_PANE:?}" Enter' >/dev/null 2>&1 &)
-  ```
-  The post-compact hook prints the resume checklist and the nudge types the resume prompt. A Pi session compacts the same way.
-  The command needs `tmux` outside a sandbox: if your shell runs sandboxed, run it with the sandbox off, or nothing is typed.
-- The hooks enforce this, not a line in this file (operator 2026-11-16, XTRM-802/XTRM-804): `checkpoint_warn.py`'s FINAL message requires the
-  checkpoint `handoff` to carry the goal prompt (key `goal`) and `open_promises[{promise,due_utc,timer_id}]`, and reads the session's bound issue
-  in state.db to say whether the newest GOAL PROMPT handoff is newer than its newest `decision` (it is not when the goal was left for after the
-  compaction); `post_compact.py` step 2 prints that saved goal prompt back for re-injection, with a WARNING naming both seqs when it is stale,
+- **Compact yourself** (operator, 2026-11-17): the manager and every lead decide when to compact, without waiting for the operator.
+  - **Claude Code:** the `breakpoint` mod (claude-mods marketplace, `plugins/breakpoint`) does it. It watches the bound issue for natural
+    breaks (a `result` or `handoff` entry, a merged PR, the issue closed or the claim released; two `milestone`s), and once the context is past
+    its floor (40%, 25% after an idle gap longer than the cache lifetime) and its cooldown (60 min and 15 turns) it reminds the session.
+    Call its `checkpoint_and_compact` tool with the handoff (summary, `goal`, next action, `open_promises`): it writes the `handoff` entry
+    through `sb journal append` and compacts when the turn ends. Past its ceiling (75%) it asks at once. `/breakpoint` asks on demand.
+  - **Pi** (and Claude Code without the mod): after the handoff entry, run in one command, then end the turn (the detached shell types
+    `/compact` into your own pane once the turn is over):
+    ```
+    (setsid sh -c 'sleep 20; tmux send-keys -t "${TMUX_PANE:?}" -l /compact; sleep 1; tmux send-keys -t "${TMUX_PANE:?}" Enter' >/dev/null 2>&1 &)
+    ```
+    The command needs `tmux` outside a sandbox: if your shell runs sandboxed, run it with the sandbox off, or nothing is typed.
+  - The post-compact hook prints the resume checklist and the nudge types the resume prompt.
+- The tools enforce this, not a line in this file (operator 2026-11-16, XTRM-802/XTRM-804): the checkpoint `handoff` carries the goal prompt
+  (key `goal`) and `open_promises[{promise,due_utc,timer_id}]`, which `breakpoint`'s `checkpoint_and_compact` tool takes as fields of its
+  input; `post_compact.py` step 2 prints that saved goal prompt back for re-injection, with a WARNING naming both seqs when it is stale,
   instead of asking for a rewrite after the compaction; `promise-check.py` (Stop) flags an "I will … <time or event>" promise with no later
   CronCreate and no journal entry naming its key time. Each of them resolves the session's own bound issue (`.substrate-issue`,
   `SUBSTRATE_ISSUE_REF`): a lead gets its workstream epic, never another issue's ref.
@@ -27,9 +32,9 @@ Read after every compaction, before a resume or a day-boundary handover.
 - **Session hooks** (operator, 2026-10-31) are part of the pack, in `project-management/hooks/`, wired by the operator in
   `~/.claude/settings.json` (`references/setup.md`, "8. Session hooks"). They act by the session role (`scripts/pm_role.py`: role file, launch role,
   then name). Workers and reviewers get no checkpoint or resume steps.
-   - `checkpoint_warn.py` warns at the `checkpoint_thresholds` (default 70% EARLY, 85% FINAL) of the window and asks for ONE structured
-     `handoff` entry, the handover itself and no file (SHAs, windows, workers and reap conditions, crons, monitors, questions, PRs, goal prompt,
-     open promises, next action), verified against live state, then the self-compaction above.
+   - Checkpoints come from the `breakpoint` mod (above), not a hook: ONE structured `handoff` entry, the handover itself and no file (SHAs,
+     windows, workers and reap conditions, crons, monitors, questions, PRs, goal prompt, open promises, next action), verified against live
+     state, then the compaction.
    - `promise-check.py` is the Stop hook for the promise rule above (settings: `promise_check_turns`, default 15, 0 = off; one reminder per promise); the operator wires it
      next to `operator-questions.py --event stop` in the `Stop` block.
    - `post_compact.py` prints the resume steps after a compaction or a start, then the project's private `post_compact_extra` text file (its

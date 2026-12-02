@@ -57,7 +57,7 @@ class Hooks(unittest.TestCase):
         path.write_text(text)
         code, out = self.run_hooks()
         self.assertEqual(code, 0, out)
-        self.assertIn("all 9 pack hooks wired", out)
+        self.assertIn("all 7 pack hooks wired", out)
         self.assertEqual(path.read_text(), text)
 
     def test_partial_wiring_and_argument_match(self):
@@ -73,7 +73,7 @@ class Hooks(unittest.TestCase):
     def test_snippet_groups_by_event_and_matcher(self):
         block = pm_check.hooks_snippet(pm_check.HOOKS, pack="/p")["hooks"]
         self.assertEqual([g.get("matcher") for g in block["SessionStart"]], ["compact", "startup", None])
-        self.assertEqual(len(block["UserPromptSubmit"][0]["hooks"]), 2)
+        self.assertEqual(len(block["UserPromptSubmit"][0]["hooks"]), 1)
         self.assertEqual(block["PreToolUse"][0]["hooks"][0]["command"],
                          "python3 /p/project-management/hooks/action_gate.py --event pre")
 

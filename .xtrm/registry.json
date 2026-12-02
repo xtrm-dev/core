@@ -1008,16 +1008,12 @@
           "hash": "2145ff7c31cf472c536d126e48d3f8c518469ab084e4cff414cf6e383c897ae3",
           "version": "0.15.3"
         },
-        "project-management/project-management/hooks/checkpoint_warn.py": {
-          "hash": "2677662e0347be8c5982334da6ac288ce2054595c209e107783eafeb8b4064e9",
-          "version": "0.15.3"
-        },
         "project-management/project-management/hooks/operator-questions.py": {
           "hash": "39d3a791e1d8cfb5edfaee2a1c39da10c9311c6b916f9cd460f983c6be001490",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/pm_hook_common.py": {
-          "hash": "df079d6d18f74410cead1e486038bca7f70cdabc1e46a68ab343690b140817f3",
+          "hash": "77765dffe6c40e8ead992ac0288728764ad0bda1bba0631c1dd9120df41f40e5",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/post_compact.py": {
@@ -1025,7 +1021,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/promise-check.py": {
-          "hash": "fab90694744bc5f577658e982eb93bf67b07b5fcd81bb5209432801dc1c68eb0",
+          "hash": "9ea377845b6f046e8401bbeaef17d6e801671b4b7b7855d1849b6bda6698cbce",
           "version": "0.15.3"
         },
         "project-management/project-management/references/agentrun.md": {
@@ -1033,7 +1029,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/continuity.md": {
-          "hash": "a6361a893ecc45542e2d2b6c10577daa76aa65d499634ac226795685d4b030df",
+          "hash": "eaf7c9c7267a5040e659cab05ae13ccb11240a75cf508b043713597c25d102df",
           "version": "0.15.3"
         },
         "project-management/project-management/references/eval.md": {
@@ -1045,7 +1041,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "171f68f4c19239823b888e51eb03b807dfa0454e9280d0e1e0704ab5d8d21ce8",
+          "hash": "829cb58cb7d0c7c80db83e498ba58e45642862664dbdf88abe9a740ac747375a",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
@@ -1069,7 +1065,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/setup.md": {
-          "hash": "63549762372e8fc3bf281663f87063b978f45c4f55a07c16cf9eb1be4271c800",
+          "hash": "3917f909f0521e67e2a1d18b185fa52d708f4689a757a20179f55ee26df24366",
           "version": "0.15.3"
         },
         "project-management/project-management/references/substrate.md": {
@@ -1089,7 +1085,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_check.py": {
-          "hash": "c130f803c8fe56ad0691e60f2684cbf14bccf5700ccf111e639d7dd104d4dcc7",
+          "hash": "ce802d7692e80a504c40fbf2224b6010ee3f5d19b5243a73af64adb116804e9a",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_config.py": {

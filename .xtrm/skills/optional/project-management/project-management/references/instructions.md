@@ -190,7 +190,7 @@ same-scope follow-up may stay, at most three issues).
 |---|---|---|
 | `post_compact.py` | session start, after compaction | role line, common goal, resume steps |
 | `action_gate.py` | before gated commands | blocks until the references are read; shows pending messages once |
-| `checkpoint_warn.py` | at 35 % and 60 % of context; at 70 % and 85 % | the role's tool cards; one `handoff` entry, then compact yourself |
+| `breakpoint` (mod, not a hook) | at a natural break past 40 % of context; at once past 75 % | one `handoff` entry through `checkpoint_and_compact`, then the compaction (`references/continuity.md`) |
 | `operator-questions.py` | each turn | reminds about an unanswered operator question |
 
 **Handover** (`references/handover.md`): the outgoing manager settles, collects reports, writes the handoff, launches its

@@ -92,7 +92,6 @@ SETTINGS = [
     ("PM_POST_COMPACT_NUDGE", True, (), (PM,), "post-compact hook types a resume prompt into the pane (default false)"),
     ("PM_POST_COMPACT_NUDGE_TEXT", False, (), (PM,), "text of the post-compact nudge"),
     ("PM_POST_COMPACT_EXTRA", False, (), (PM,), "private text file appended to the post-compact resume steps"),
-    ("PM_CHECKPOINT_THRESHOLDS", True, (), (PM,), "context fractions of the checkpoint warnings (default [0.70, 0.85])"),
     # board-audit/references/setup.md
     ("PM_JIRA_EPIC", False, (), (BA,), "Jira root epic of the project themes (readiness)"),
     ("PM_PR_SINCE", False, (), (BA,), "earliest PR date of the readiness snapshot"),
@@ -140,8 +139,6 @@ HOOKS = [
     ("action_gate.py", "SessionStart", None, "--event start"),
     ("action_gate.py", "PreToolUse", "Bash|Agent|.*specialist_dispatch", "--event pre"),
     ("action_gate.py", "PostToolUse", "Read", "--event post"),
-    ("checkpoint_warn.py", "PostToolUse", "*", ""),
-    ("checkpoint_warn.py", "UserPromptSubmit", None, ""),
     ("operator-questions.py", "UserPromptSubmit", None, "--event prompt"),
     ("operator-questions.py", "Stop", None, "--event stop"),
 ]
