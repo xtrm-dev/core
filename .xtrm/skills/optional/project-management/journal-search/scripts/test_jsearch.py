@@ -590,7 +590,6 @@ class SnapshotNote(unittest.TestCase):
         self.assertIn("searching the local snapshot", proc.stderr)
 
     def test_substrate_db_still_names_the_remote_it_bypasses(self):
-        proc = self.build()
         env = {k: v for k, v in os.environ.items()
                if k not in {"SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE", "SUBSTRATE_REMOTE_CONFIG"}}
         root = pathlib.Path(tempfile.mkdtemp())
@@ -609,6 +608,48 @@ class SnapshotNote(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("searching the local snapshot", proc.stderr)
         self.assertIn("ssh:server", proc.stderr)
+
+
+    def test_an_env_declared_remote_is_named_with_its_source(self):
+        """declared_remote's SUBSTRATE_REMOTE branch: the "where was it declared" half of the
+        note. Untested until now — mutating the branch away left the suite green."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        home = root / "home"
+        (home / ".xtrm").mkdir(parents=True)          # deliberately no config file
+        store = home / ".xtrm" / "state.db"
+        make_store(store, [(1, "finding", "alpha", 1_790_000_000_000, "snapshot entry")])
+        env = {k: v for k, v in os.environ.items()
+               if k not in {"SUBSTRATE_DB", "SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE_CONFIG"}}
+        env.update({"HOME": str(home), "XDG_CACHE_HOME": str(root / "cache"),
+                    "SUBSTRATE_REMOTE": "ssh:envhost", "SUBSTRATE_DB": str(store)})
+        proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "snapshot"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("ssh:envhost", proc.stderr)
+        self.assertIn("SUBSTRATE_REMOTE", proc.stderr)
+
+    def test_an_override_config_names_its_path(self):
+        """declared_remote's SUBSTRATE_REMOTE_CONFIG branch."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        home = root / "home"
+        (home / ".xtrm").mkdir(parents=True)
+        store = home / ".xtrm" / "state.db"
+        make_store(store, [(1, "finding", "alpha", 1_790_000_000_000, "snapshot entry")])
+        override = root / "override.json"
+        override.write_text(json.dumps({"remote": "ssh:override"}), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items()
+               if k not in {"SUBSTRATE_DB", "SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE"}}
+        env.update({"HOME": str(home), "XDG_CACHE_HOME": str(root / "cache"),
+                    "SUBSTRATE_REMOTE_CONFIG": str(override), "SUBSTRATE_DB": str(store)})
+        proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "snapshot"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("ssh:override", proc.stderr)
+        self.assertIn(str(override), proc.stderr)
 
 
 if __name__ == "__main__":

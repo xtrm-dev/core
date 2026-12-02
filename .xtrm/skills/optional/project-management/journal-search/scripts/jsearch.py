@@ -96,9 +96,14 @@ def stale_snapshot_reason():
         age = f"{age_days:.1f} days old"
     except OSError:
         age = "age unknown"
+    usable = remote.startswith("ssh:") and ":" in remote
+    live = (f"the live store is the remote {remote!r} ({source})"
+            if usable else
+            f"a remote is declared as {remote!r} ({source}) but it is not an ssh: spec, so it "
+            f"would refuse rather than read anything")
     return (f"jsearch: searching the local snapshot {SRC} ({age}) because a store was chosen; "
-            f"the live store is the remote {remote!r} ({source}) and omitting --allow-stale/"
-            f"--local-store/SUBSTRATE_DB/SUBSTRATE_LOCAL_DB reads it over ssh.")
+            f"{live}; omitting --allow-stale/--local-store/SUBSTRATE_DB/SUBSTRATE_LOCAL_DB "
+            f"reads the live store.")
 
 
 def declared_remote():
