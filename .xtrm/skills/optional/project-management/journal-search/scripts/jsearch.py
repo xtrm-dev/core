@@ -19,9 +19,10 @@ FTS5 query syntax: words AND by default, "exact phrase", OR, NOT, prefix*.
 """
 import argparse, datetime as dt, json, os, sqlite3, subprocess, sys, urllib.parse, zlib
 
-SRC = os.path.expanduser(os.environ.get("SUBSTRATE_DB")
-                      or os.environ.get("SUBSTRATE_LOCAL_DB")
-                      or "~/.xtrm/state.db")
+_ENV_STORE = os.environ.get("SUBSTRATE_DB")
+if _ENV_STORE is None:
+    _ENV_STORE = os.environ.get("SUBSTRATE_LOCAL_DB")
+SRC = os.path.expanduser(_ENV_STORE or "~/.xtrm/state.db")
 _CACHE = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
 # One index per source store, so a second Substrate database never mixes into the first one's index.
 IDX = os.path.join(_CACHE, "journal-search",
@@ -79,7 +80,9 @@ def stale_snapshot_reason():
     remote = cfg.get("remote") if isinstance(cfg, dict) else None
     if not remote:
         return None
-    forced = "--allow-stale" in sys.argv or bool(os.environ.get("SUBSTRATE_DB"))
+    forced = ("--allow-stale" in sys.argv or "--local-store" in sys.argv
+              or os.environ.get("SUBSTRATE_DB") is not None
+              or os.environ.get("SUBSTRATE_LOCAL_DB") is not None)
     if not forced:
         return None
     try:
@@ -101,7 +104,11 @@ def remote_state(explicit_projects=None):
     DECLARED but unusable never falls back to the snapshot — that is the silent-absence
     failure this tool exists not to make.
     """
-    explicit = os.environ.get("SUBSTRATE_DB") or os.environ.get("SUBSTRATE_LOCAL_DB")
+    # sbRemoteModeFrom uses `??`: an EMPTY value still counts as set, so `or` here would
+    # pick the wrong store when SUBSTRATE_DB="" and SUBSTRATE_LOCAL_DB names a path.
+    explicit = os.environ.get("SUBSTRATE_DB")
+    if explicit is None:
+        explicit = os.environ.get("SUBSTRATE_LOCAL_DB")
     if explicit:
         return "none", None                      # a local store was named; it wins
     from_env = (os.environ.get("SUBSTRATE_REMOTE") or "").strip()
@@ -314,7 +321,8 @@ def main():
     # SUBSTRATE_REMOTE, then SUBSTRATE_REMOTE_CONFIG or substrate.json): an explicit local
     # store or --allow-stale selects the snapshot; otherwise a declared remote is read live
     # over ssh. A remote that is declared but unusable exits rather than answering.
-    forced_local = bool(os.environ.get("SUBSTRATE_DB") or os.environ.get("SUBSTRATE_LOCAL_DB")
+    forced_local = bool((os.environ.get("SUBSTRATE_DB") is not None)
+                        or (os.environ.get("SUBSTRATE_LOCAL_DB") is not None)
                         or o.allow_stale)
     state, detail = remote_state(o.project)
     remote = detail if (state == "ok" and not forced_local) else None
@@ -330,6 +338,12 @@ def main():
         else:
             print(f"jsearch: reading the local store {SRC}", file=sys.stderr)
 
+    if remote is not None and o.project:
+        host, rsb, projects = remote
+        missing = [p for p in o.project if p not in projects]
+        if missing and projects:
+            sys.exit(f"jsearch: {missing} not among the configured projectIds {projects}")
+        remote = (host, rsb, list(dict.fromkeys(o.project)))
     ix, added = sync_remote(remote, o.rebuild) if remote is not None else sync(o.rebuild)
     if not o.query:
         print(f"index synced, +{added} entries, total {ix.execute('SELECT count(*) FROM j').fetchone()[0]}")

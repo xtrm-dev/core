@@ -468,5 +468,61 @@ class RemoteDedupe(unittest.TestCase):
             self.assertIn("+1 entries", proc.stdout, "the duplicate id must not be indexed twice")
 
 
+class ProjectScope(unittest.TestCase):
+    """--project must narrow the sync even when the config lists checkouts.
+
+    Rewriting main() once dropped this filter and the suite stayed green: an explicit
+    --project then synced every configured project while claiming to scope one.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.tmp.name)
+        home = root / "home"
+        (home / ".xtrm" / "config").mkdir(parents=True)
+        (home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps({
+            "remote": "ssh:server", "remoteSb": "/opt/sb",
+            "checkouts": {"a": {"projectId": "prj_a"}, "b": {"projectId": "prj_b"}},
+        }), encoding="utf-8")
+        bindir = root / "bin"
+        bindir.mkdir()
+        self.log = root / "ssh.log"
+        fake = bindir / "ssh"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "with open(os.environ['FAKE_SSH_LOG'], 'a') as f: f.write(' '.join(sys.argv[1:]) + chr(10))\n"
+            "sys.stdout.write(json.dumps({'ok': True, 'data': {'entries': [], 'nextCursor': None}}))\n",
+            encoding="utf-8")
+        fake.chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in {"SUBSTRATE_DB", "SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE"}}
+        self.env.update({"HOME": str(home), "PATH": f"{bindir}:{os.environ['PATH']}",
+                         "XDG_CACHE_HOME": str(root / "cache"), "FAKE_SSH_LOG": str(self.log)})
+
+    def run_search(self, *args):
+        return subprocess.run([sys.executable, str(HERE / "jsearch.py"), *args],
+                              capture_output=True, text=True, env=self.env, check=False)
+
+    def test_project_narrows_the_sync(self):
+        proc = self.run_search("--project", "prj_a")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        calls = self.log.read_text(encoding="utf-8")
+        self.assertIn("--project prj_a", calls)
+        self.assertNotIn("--project prj_b", calls, "--project must exclude the others")
+
+    def test_an_unconfigured_project_is_refused(self):
+        proc = self.run_search("--project", "prj_nope")
+        self.assertNotEqual(proc.returncode, 0, "an unknown projectId must not sync everything")
+        self.assertIn("not among the configured", proc.stderr)
+
+    def test_an_empty_substrate_db_still_counts_as_set(self):
+        # sbRemoteModeFrom uses `??`: SUBSTRATE_DB="" is set, so it wins over SUBSTRATE_LOCAL_DB.
+        env = dict(self.env, SUBSTRATE_DB="", SUBSTRATE_LOCAL_DB="/nonexistent/state.db")
+        proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "x"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertFalse(self.log.exists(), "an empty SUBSTRATE_DB must not fall through to the remote")
+
+
 if __name__ == "__main__":
     unittest.main()
