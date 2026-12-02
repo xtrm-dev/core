@@ -338,8 +338,9 @@ The pack ships four Claude Code hooks in `project-management/hooks/`. The operat
 | `post_compact.py` | `SessionStart` (`compact`, `startup`) | prints the role's resume steps, then the text of `post_compact_extra`; types `post_compact_nudge_text` into the pane when `post_compact_nudge` is true |
 | `action_gate.py` | `SessionStart`, `PreToolUse` (`Bash\|Agent\|.*specialist_dispatch`), `PostToolUse` (`Read`) | blocks the `gated_commands` and `gated_tools` until the session has read its `refread_files` (reset at start and after compaction), and runs the pending-message guard |
 | `operator-questions.py` | `UserPromptSubmit`, `Stop` | the operator-question reminder (SKILL.md rule 15) |
+| `promise-check.py` | `Stop` (and optionally `UserPromptSubmit` with `--event prompt`, so an operator turn restarts its count) | flags a promise to the operator bound to a time or event that has no later `CronCreate` and no journal entry naming its key time (`references/continuity.md`) |
 
-Checkpoints and self-compaction are not a hook: install the `breakpoint` mod (claude-mods marketplace) in Claude Code sessions (`references/continuity.md`). A settings block that still wires `checkpoint_warn.py` points at a file that no longer exists: remove those two entries.
+Checkpoints and self-compaction are not a hook: install the `breakpoint` mod (claude-mods marketplace) in Claude Code sessions (`references/continuity.md`). A settings block that still wires `checkpoint_warn.py` points at a file that no longer exists: remove those two entries (`pm_check.py --hooks` reports them as STALE).
 
 The pending-message guard: before a gated action, the items pending for this session (routed operator comments not
 yet delivered, open operator questions it owns), younger than `pending_max_age_s`, are shown once in a deny. A retry
@@ -370,7 +371,8 @@ Wire them with this block (replace `<pack>` with the pack directory; merge it wi
       {"hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/operator-questions.py --event prompt"}]}
     ],
     "Stop": [
-      {"hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/operator-questions.py --event stop"}]}
+      {"hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/operator-questions.py --event stop"},
+                 {"type": "command", "command": "python3 <pack>/project-management/hooks/promise-check.py --event stop"}]}
     ]
   }
 }

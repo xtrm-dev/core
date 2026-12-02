@@ -184,7 +184,7 @@ same-scope follow-up may stay, at most three issues).
 3. `sb issue resume <ref>`; `sb journal latest <ref> --kind handoff`.
 4. Re-arm monitors and crons from the latest handoff.
 
-**Hooks** (managers and leads in Claude Code; `references/setup.md` §8):
+**Hooks and checkpointing** (managers and leads in Claude Code; `references/setup.md` §8):
 
 | Hook | When | Does |
 |---|---|---|

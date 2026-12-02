@@ -141,7 +141,10 @@ HOOKS = [
     ("action_gate.py", "PostToolUse", "Read", "--event post"),
     ("operator-questions.py", "UserPromptSubmit", None, "--event prompt"),
     ("operator-questions.py", "Stop", None, "--event stop"),
+    ("promise-check.py", "Stop", None, "--event stop"),
 ]
+# Hook files the pack no longer ships, and what took their place: a settings entry still naming one is STALE.
+RETIRED_HOOKS = {"checkpoint_warn.py": "the breakpoint mod (claude-mods marketplace); remove the entry"}
 # Per-project state that two projects must never share: they would overwrite each other.
 UNIQUE_KEYS = ("lane_dir", "state_dir", "status_board_state_dir", "status_board_site", "repo_dir")
 
@@ -270,6 +273,20 @@ def wired_hooks(settings: dict) -> list[bool]:
     return out
 
 
+def retired_hooks(settings: dict) -> list[tuple[str, str]]:
+    """(event, file) for every settings command that still names a retired pack hook."""
+    events = (settings.get("hooks") or {}) if isinstance(settings, dict) else {}
+    out = []
+    for event, groups in events.items():
+        for group in groups if isinstance(groups, list) else []:
+            if not isinstance(group, dict):
+                continue
+            for h in group.get("hooks") or []:
+                cmd = str(h.get("command") or "") if isinstance(h, dict) else ""
+                out += [(event, name) for name in RETIRED_HOOKS if name in cmd]
+    return out
+
+
 def hooks_snippet(entries, pack=None) -> dict:
     """The settings.json `hooks` block for `entries` (HOOKS rows), grouped by event and matcher."""
     block: dict = {}
@@ -303,12 +320,17 @@ def check_hooks() -> int:
         print(f"{'OK     ' if ok else 'MISSING'} hook {name:<22} {args or '(no args)':<16} {where}")
         if not ok:
             missing.append(row)
+    stale = retired_hooks(settings)
+    for event, name in stale:
+        print(f"STALE   hook {name:<22} {'':<16} {event}: no longer shipped; replaced by {RETIRED_HOOKS[name]}")
     if missing:
         print(f"result  {len(missing)} of {len(HOOKS)} hook(s) not wired; merge this into {path} (the pack never edits it):")
         print(json.dumps(hooks_snippet(missing), indent=2))
     else:
         print(f"result  all {len(HOOKS)} pack hooks wired")
-    return 1 if missing else 0
+    if stale:
+        print(f"result  {len(stale)} stale entr{'y' if len(stale) == 1 else 'ies'} for retired hooks in {path}: remove them")
+    return 1 if missing or stale else 0
 
 
 def use_project(name: str | None) -> None:

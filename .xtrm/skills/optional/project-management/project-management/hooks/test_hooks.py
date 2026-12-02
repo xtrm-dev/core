@@ -21,7 +21,7 @@ import action_gate  # noqa: E402
 
 CLEARED = ("PM_PROJECT", "XTMUX_AGENT_ROLE", "PM_GOAL_DOC", "PM_JIRA_EPIC", "PM_GOAL_REFS", "PM_LAUNCH_ROLES",
            "SUBSTRATE_HOLDER", "XTRM_SESSION_NAME", "SUBSTRATE_ISSUE_REF", "TMUX_PANE", "XTRM_ROLE",
-           "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "ANTHROPIC_BASE_URL", "PM_CLAIM_TTL_MS", "PM_EPIC", "PM_MANAGER_ISSUE",
+           "PM_CLAIM_TTL_MS", "PM_EPIC", "PM_MANAGER_ISSUE",
            "PM_LANE_DIR", "PM_REFREAD_FILES", "PM_GATED_COMMANDS", "PM_GATED_TOOLS", "PM_POST_COMPACT_EXTRA",
            "PM_POST_COMPACT_NUDGE", "PM_POST_COMPACT_NUDGE_TEXT", "PM_PENDING_MAX_AGE_S",
            "PM_STATUS_BOARD_SITE", "PM_QUESTION_OWNER", "PM_ROUTE_ROLES", "PM_OPERATOR_QUESTION_REFS", "SUBSTRATE_DB")
@@ -419,13 +419,6 @@ def test_pending_guard_source_error_fails_open(env, monkeypatch):
     write_routes(env, [route("jira:1", 60)])
     monkeypatch.setattr(action_gate, "route_items", lambda *a: 1 / 0)
     assert pre(env) == ""
-
-
-def transcript(env, used, model="m1"):
-    p = env.tmp / "t.jsonl"
-    p.write_text(json.dumps({"message": {"role": "assistant", "model": model,
-                                         "usage": {"input_tokens": used, "output_tokens": 0}}}) + "\n")
-    return str(p)
 
 
 # ---------------------------------------------------------------- goal and promises (XTRM-804)

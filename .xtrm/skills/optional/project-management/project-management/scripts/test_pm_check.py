@@ -57,7 +57,7 @@ class Hooks(unittest.TestCase):
         path.write_text(text)
         code, out = self.run_hooks()
         self.assertEqual(code, 0, out)
-        self.assertIn("all 7 pack hooks wired", out)
+        self.assertIn("all 8 pack hooks wired", out)
         self.assertEqual(path.read_text(), text)
 
     def test_partial_wiring_and_argument_match(self):
@@ -69,6 +69,18 @@ class Hooks(unittest.TestCase):
         self.assertTrue(wired[("operator-questions.py", "Stop", "--event stop")])
         self.assertFalse(wired[("operator-questions.py", "UserPromptSubmit", "--event prompt")])
         self.assertFalse(wired[("post_compact.py", "SessionStart", "--mode compact")])
+
+    def test_retired_hook_entry_is_reported_stale(self):
+        settings = pm_check.hooks_snippet(pm_check.HOOKS)
+        settings["hooks"]["PostToolUse"].append(
+            {"matcher": "*", "hooks": [{"type": "command", "command": "python3 /p/project-management/hooks/checkpoint_warn.py"}]})
+        path = self.root / "claude" / "settings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings))
+        code, out = self.run_hooks()
+        self.assertEqual(code, 1)
+        self.assertIn("STALE   hook checkpoint_warn.py", out)
+        self.assertIn("1 stale entry", out)
 
     def test_snippet_groups_by_event_and_matcher(self):
         block = pm_check.hooks_snippet(pm_check.HOOKS, pack="/p")["hooks"]

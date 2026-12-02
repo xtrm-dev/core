@@ -83,7 +83,7 @@ protected repo for the edit.
   lead stops you when your role has no queued work.
 - **As an `xt` session:** when your result is journaled and reported, release your claim and exit. Exception (rule 3): a same-scope next issue
   assigned at once continues after `/compact` (done report first, re-read this file and the new contract, `continues-from <old ref>`), at most 3
-  issues or 60% context. Pi and Claude compact the same way: `/compact` typed in the pane.
+  issues or 60% context. Pi (and Claude Code without the `breakpoint` mod) compacts with `/compact` typed in the pane; with the mod, call its `checkpoint_and_compact` tool.
 - The launcher reaps an `xt` worker on the result, the same turn: close the issue, `tmux kill-pane -t %N`, then kill the pane's process tree and
   verify it is gone (`ps -p <pid>`); `kill-pane` alone leaves a pi process alive with no tty (11-01: MMD-3288).
 - Hourly sweep: list `pi`/`claude` processes with their cwd and tty; a session whose issue is
