@@ -179,7 +179,7 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
     prompts `Allow execution?`, `Do you want to proceed`, `(y/n)`, `[y/N]`. A closed pane shows in `tmux list-panes -a -F '#{pane_id}'`. Re-arm after
     each launch or reap.
 33. **Service knowledge first** (2026-11-23): `knowledge_evidence_for_files` before reading service source, `knowledge_search` before grep,
-    `knowledge_status` if stale, `knowledge_drift` after changes; each stable promotion needs a journaled `service-knowledge-sync` from the stable SHA,
+    `knowledge_status` if stale, `knowledge_drift` after changes; service facts go into the pack's update flow, never this skill or `DEPLOY.md`; each stable promotion needs a journaled `service-knowledge-sync` from the stable SHA,
     its claims checked against that code. **Code-structure evidence** (operator, 2026-12-02: GitNexus is retired): `/code-graph`: `ast-grep` for code
     shapes; the CodeGraph CLI (`codegraph callers|impact|affected`, gated on `codegraph status --strict`) for call chains and blast radius.
 34. **A window's PASS/STOP criteria come from a traced artefact** (PR-head output plus a live read-only count), never a message; store its path in the
@@ -298,7 +298,7 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
     window (`references/jira.md`, "Ticket description"); a follow-up named to the operator exists first as a Jira row and a Substrate issue.
 54. **Who closes, and the close-on-finish sweep** (operator 2026-10-28, 2026-11-06, 2026-11-11, 2026-11-12). A worker closes its own issue in the turn it
     writes its `result` when its contract grants closure, else its lead closes it; a lead closes its own; the owner orders the Jira move by transition id
-    through the board helper the same cycle (check both at reap and at `specialist_stop_activation`).
+    through the board helper the same cycle (check both at reap and at `specialist_stop_activation`). After a compaction the lead reads the latest sweep first.
    - Each lead's hourly cycle runs `sb issue list --status in_progress` and `--status open` for its workstream (the manager's: issues with no
      workstream parent): an item older than 48 h without a journal entry is closed, re-assigned, or journaled with a reason. Each board-helper cycle
      (skill `board-audit`) proposes to the owner every issue with a `result` still open and every Jira row not Done whose issue is closed. The daily report

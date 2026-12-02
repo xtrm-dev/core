@@ -93,6 +93,9 @@ Merge-ready means: head SHA pasted from `gh`, checks green on that head, an `xtr
 - Close or confirm the close of each worker's issue (rule 54) in the same cycle; then reap an `xt` worker (`kill-pane` by id) or keep a specialist
   for its role's next issue. List live agents in every handoff.
 
+## Park and wake placement
+When `pm_park.py` wakes a parked lead, it starts `xt attach <worktree> --fresh` in the recorded `session:window` when that window still exists. If the window is gone, omit the explicit target and let `~/.xtrm/config/launch.json` role/default placement choose the destination. Use `--workers` for a worker pane, `--window` for a lead window, or `--pane <session:window|%pane>` for a manager/helper pane; do not manually join panes or apply layouts.
+
 ## Park and wake
 A lead parks itself when its next wake is a known time or event more than about two hours away: tell the manager, write the handoff, then `pm_park.py park ... --self --manager-told` (`references/continuity.md`, "Park and wake").
 
