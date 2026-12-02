@@ -60,16 +60,14 @@ CONFIG = os.path.expanduser("~/.xtrm/config/substrate.json")
 
 
 def stale_snapshot_reason():
-    """Why `SRC` is probably a snapshot rather than the store sb uses, or None.
+    """One line explaining which store is being read, when it is the local snapshot.
 
-    A remote-configured host keeps ~/.xtrm/state.db as a stale local copy. Searching it
-    answers "no hits" for entries that exist, and an empty result reads as "nothing was
-    recorded" — the failure mode a retrieval tool must never have quietly. Refusing is
-    better than answering.
+    A remote-configured host keeps ~/.xtrm/state.db as a stale copy, so reading it must be
+    a visible choice: this returns the note printed on stderr, and returns None when no
+    remote is declared or no store was forced. The remote path (remote_state/sync_remote)
+    is the default and never reaches here.
     """
-    if os.environ.get("SUBSTRATE_DB"):
-        return None            # an explicit store is the caller's decision
-    if SRC != DEFAULT_SRC:
+    if SRC != DEFAULT_SRC and not os.environ.get("SUBSTRATE_DB"):
         return None
     try:
         with open(CONFIG, encoding="utf-8") as f:
@@ -78,6 +76,9 @@ def stale_snapshot_reason():
         return None
     remote = cfg.get("remote") if isinstance(cfg, dict) else None
     if not remote:
+        return None
+    forced = "--allow-stale" in sys.argv or bool(os.environ.get("SUBSTRATE_DB"))
+    if not forced:
         return None
     try:
         age_days = (dt.datetime.now().timestamp() - os.path.getmtime(SRC)) / 86400
@@ -89,8 +90,43 @@ def stale_snapshot_reason():
             f"reads it over ssh.")
 
 
+def remote_state():
+    """(state, detail): "none" (no remote configured), "ok" (host, sb, projects) or "broken".
+
+    A remote that is DECLARED but unusable must never fall back to the local snapshot: a
+    corrupt config, a non-string remote or an empty host would otherwise answer "no hits"
+    from a stale copy — the exact inversion this tool exists not to make.
+    """
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        return "none", None
+    except (OSError, ValueError) as exc:
+        return "broken", f"{CONFIG} is unreadable ({exc})"
+    if not isinstance(cfg, dict):
+        return "broken", f"{CONFIG} is not a JSON object"
+    remote = cfg.get("remote")
+    if remote is None:
+        return "none", None
+    if not isinstance(remote, str) or not remote.strip():
+        return "broken", f"{CONFIG}: 'remote' must be a non-empty string, got {remote!r}"
+    host = remote.split(":", 1)[1] if ":" in remote else remote
+    if not host.strip():
+        return "broken", f"{CONFIG}: 'remote' names no host ({remote!r})"
+    projects = []
+    for checkout in (cfg.get("checkouts") or {}).values():
+        pid = checkout.get("projectId") if isinstance(checkout, dict) else None
+        if pid and pid not in projects:
+            projects.append(pid)
+    if not projects:
+        return "broken", (f"{CONFIG} declares remote {remote!r} but no checkouts[*].projectId "
+                          f"to read; add one or pass an explicit store with SUBSTRATE_DB")
+    return "ok", (host, cfg.get("remoteSb") or "sb", projects)
+
+
 def remote_config():
-    """(host, remote_sb, [project_id, ...]) when substrate.json declares a remote, else None.
+    """(host, remote_sb, [project_id, ...]) when a usable remote is configured, else None.
 
     `sb` is a thin ssh wrapper on such a host: it runs its own binary on the server. The
     journal feed is project-scoped and cursor-paginated, which is exactly the shape an FTS
@@ -128,8 +164,13 @@ def feed_pages(host, remote_sb, project_id, since=None, limit=500, timeout=120):
     """
     before = None
     while True:
-        cmd = ["ssh", host, remote_sb, "journal", "feed", "--project", project_id,
-               "--limit", str(limit), "--json"]
+        # Mirrors sb's own sshArgv (substrate src/remote/ssh.ts): BatchMode keeps a missing
+        # key from becoming an interactive prompt inside a hook, and `--` stops a host string
+        # that begins with "-" from being parsed as an ssh option.
+        cmd = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+               "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes",
+               "-o", "PermitLocalCommand=no", "--", host, remote_sb,
+               "journal", "feed", "--project", project_id, "--limit", str(limit), "--json"]
         if before:
             cmd += ["--before", before]
         elif since:
@@ -168,11 +209,14 @@ def index_remote(ix, entries):
             f"SELECT jid FROM j WHERE jid IN ({','.join('?' * len(chunk))})", chunk))
     added = 0
     for e in entries:
-        if e.get("id") in seen:
+        jid = e.get("id")
+        if not jid or jid in seen:
             continue
+        seen.add(jid)          # a later page can repeat the boundary entry; never insert twice
         ref = e.get("issueRef") or ""
         prefix = ref.split("-", 1)[0] if "-" in ref else ""
-        body = "\n".join(t for t in (text_of(e.get("semantic")), text_of(e.get("result"))) if t)
+        body = "\n".join(t for t in (text_of(e.get("semantic")), text_of(e.get("result")),
+                                      text_of(e.get("mechanical")), text_of(e.get("refs"))) if t)
         if not body.strip():
             body = e.get("kind") or ""
         cur = ix.execute("INSERT INTO j VALUES (?,?,?,?,?,?,?,?,?)",
@@ -183,14 +227,9 @@ def index_remote(ix, entries):
     return added
 
 
-def sync_remote(rebuild=False):
+def sync_remote(remote, rebuild=False):
     """Sync the FTS index from the live store over ssh. Returns (connection, added)."""
-    cfg = remote_config()
-    if not cfg:
-        sys.exit("jsearch: no remote configured in ~/.xtrm/config/substrate.json")
-    host, remote_sb, projects = cfg
-    if not projects:
-        sys.exit("jsearch: substrate.json declares a remote but no checkout projectId is configured")
+    host, remote_sb, projects = remote
     key = f"index-remote-{zlib.crc32(f'{host}|{remote_sb}'.encode()):08x}.db"
     idx = os.path.join(_CACHE, "journal-search", key)
     os.makedirs(os.path.dirname(idx), exist_ok=True)
@@ -210,11 +249,14 @@ def sync_remote(rebuild=False):
         since = None if rebuild or not row else dt.datetime.fromtimestamp(
             int(row[0]) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         entries = list(feed_pages(host, remote_sb, pid, since=since))
-        added += index_remote(ix, entries)
+        n = index_remote(ix, entries)
+        added += n
+        print(f"jsearch: {pid}: {len(entries)} fetched, {n} new", file=sys.stderr)
         if entries:
             newest = max(e.get("createdAt") or 0 for e in entries)
             ix.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (f"last_ts:{pid}", newest))
     ix.commit()
+    print(f"jsearch: indexed projects: {', '.join(projects)}", file=sys.stderr)
     return ix, added
 
 
@@ -261,11 +303,19 @@ def main():
     # note is printed, never enforced: refusing was the right answer only while the remote
     # path did not exist.
     forced_local = bool(os.environ.get("SUBSTRATE_DB") or "--allow-stale" in sys.argv)
-    remote = None if forced_local else remote_config()
+    state, detail = remote_state()
+    remote = detail if (state == "ok" and not forced_local) else None
+    if state == "broken" and not forced_local:
+        sys.exit(f"jsearch: {detail}")
+    if state == "broken" and forced_local:
+        print(f"jsearch: ignoring the unusable remote config because a store was forced "
+              f"({detail})", file=sys.stderr)
     if remote is None:
         note = stale_snapshot_reason()
-        if note and forced_local:
+        if note:
             print(note, file=sys.stderr)
+        else:
+            print(f"jsearch: reading the local store {SRC}", file=sys.stderr)
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("query", nargs="?")
     a.add_argument("-p", "--prefix", help="project prefix, e.g. PROJ")
@@ -275,10 +325,21 @@ def main():
     a.add_argument("--since", help="YYYY-MM-DD (UTC)")
     a.add_argument("-n", type=int, default=15)
     a.add_argument("--rebuild", action="store_true")
+    a.add_argument("--project", action="append", metavar="ID",
+                   help="remote projectId to sync (repeatable); default: every checkout projectId")
     a.add_argument("--allow-stale", action="store_true",
                    help="search the local snapshot instead of the live remote (results may be old)")
     o = a.parse_args()
-    ix, added = sync_remote(o.rebuild) if remote is not None else sync(o.rebuild)
+    if remote is not None:
+        host, rsb, projects = remote
+        if o.project:
+            wanted = [p for p in o.project]
+            missing = [p for p in wanted if p not in projects]
+            if missing:
+                sys.exit(f'jsearch: {missing} not among the configured projectIds {projects}')
+            projects = wanted
+        remote = (host, rsb, projects)
+    ix, added = sync_remote(remote, o.rebuild) if remote is not None else sync(o.rebuild)
     if not o.query:
         print(f"index synced, +{added} entries, total {ix.execute('SELECT count(*) FROM j').fetchone()[0]}")
         return

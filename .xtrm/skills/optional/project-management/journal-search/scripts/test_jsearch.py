@@ -116,26 +116,37 @@ class RemoteSnapshot(unittest.TestCase):
         bindir = self.root / "bin"
         bindir.mkdir(exist_ok=True)
         fake = bindir / "ssh"
+        self.log = self.root / "ssh.log"
         fake.write_text(
             "#!/usr/bin/env python3\n"
-            "import json, sys\n"
+            "import json, os, sys\n"
+            "with open(os.environ[\"FAKE_SSH_LOG\"], \"a\") as f: f.write(\" \".join(sys.argv[1:]) + chr(10))\n"
             "sys.stdout.write(json.dumps({'ok': True, 'data': {'entries': [], 'nextCursor': None}}))\n",
             encoding="utf-8")
         fake.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
         env["XDG_CACHE_HOME"] = str(self.root / "cache")
         env["PATH"] = f"{bindir}:{os.environ['PATH']}"
+        env["FAKE_SSH_LOG"] = str(self.log)
         if env_home:
             env["HOME"] = str(self.home)
         return subprocess.run([sys.executable, str(self.script), "Drift", *extra],
                               capture_output=True, text=True, env=env, check=False)
 
     def test_a_remote_configuration_is_read_live_not_from_the_snapshot(self):
-        """The refusal this class used to assert became a remote read once the remote path
-        existed; what must never happen is answering from the snapshot without saying so."""
+        """Proves the remote path ran, not merely that nothing complained.
+
+        The fixture snapshot holds an entry matching the query, so "rc == 0 and no warning"
+        would also hold if the code silently fell back to it — the fake ssh log is the only
+        evidence that distinguishes the two.
+        """
         proc = self.run_search()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn("local snapshot", proc.stderr)
+        self.assertTrue(self.log.exists(), "no ssh call: the snapshot was used silently")
+        self.assertIn("journal feed", self.log.read_text(encoding="utf-8"))
+        self.assertNotIn("PROJ-120 seq1 finding", proc.stdout,
+                         "a snapshot entry must not appear when the remote was read")
 
     def test_allow_stale_searches_the_snapshot_and_says_so(self):
         proc = self.run_search("--allow-stale")
@@ -150,13 +161,22 @@ class RemoteSnapshot(unittest.TestCase):
         self.assertIn("1 hit(s)", proc.stdout)
 
     def test_an_explicit_substrate_db_is_never_blocked(self):
-        env = {**os.environ, "SUBSTRATE_DB": str(self.store), "XDG_CACHE_HOME": str(self.root / "cache")}
-        (self.home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps({"remote": "ssh:server"}), encoding="utf-8")
+        # HOME must be the fixture's, or the script reads the developer's real config and
+        # the test cannot fail for the reason its name gives.
+        env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
+        env.update({"SUBSTRATE_DB": str(self.store), "HOME": str(self.home),
+                    "XDG_CACHE_HOME": str(self.root / "cache")})
+        (self.home / ".xtrm" / "config" / "substrate.json").write_text(
+            json.dumps({"remote": "ssh:nowhere", "remoteSb": "/opt/sb",
+                        "checkouts": {"c": {"projectId": "prj_demo"}}}), encoding="utf-8")
         proc = subprocess.run([sys.executable, str(self.script), "Drift"],
                               capture_output=True, text=True, env=env, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("PROJ-120 seq1 finding", proc.stdout)
         self.assertIn("1 hit(s)", proc.stdout)
+        self.assertIn("searching the local snapshot", proc.stderr,
+                      "an explicit store must say which store it read")
+        self.assertIn(str(self.store), proc.stderr)
 
 
 class RemoteFeed(unittest.TestCase):
@@ -246,6 +266,78 @@ sys.stdout.write(json.dumps({"schema": "substrate-cli/v1", "ok": True,
         proc = self.run_search("--allow-stale")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(self.log.exists(), "no ssh call may happen when the snapshot is chosen")
+
+
+class RemoteFailures(unittest.TestCase):
+    """A remote that fails must be loud: an outage must never read as "no hits".
+
+    The reviewer mutated both failure branches to a silent `return` and the suite stayed
+    green, which is the inversion this class removes.
+    """
+
+    def build(self, exit_code, stdout, stderr=""):
+        root = pathlib.Path(self.tmp.name)
+        home = root / "home"
+        (home / ".xtrm" / "config").mkdir(parents=True, exist_ok=True)
+        (home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps({
+            "remote": "ssh:server", "remoteSb": "/opt/sb",
+            "checkouts": {"c": {"projectId": "prj_demo"}},
+        }), encoding="utf-8")
+        bindir = root / "bin"
+        bindir.mkdir(exist_ok=True)
+        fake = bindir / "ssh"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            f"import sys\n"
+            f"sys.stderr.write({stderr!r})\n"
+            f"sys.stdout.write({stdout!r})\n"
+            f"sys.exit({exit_code})\n",
+            encoding="utf-8")
+        fake.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
+        env.update({"HOME": str(home), "PATH": f"{bindir}:{os.environ['PATH']}",
+                    "XDG_CACHE_HOME": str(root / "cache")})
+        return subprocess.run([sys.executable, str(HERE / "jsearch.py"), "anything"],
+                              capture_output=True, text=True, env=env, check=False)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def test_a_failing_ssh_exits_non_zero_and_names_the_target(self):
+        proc = self.build(3, "", "Permission denied (publickey).")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("remote feed failed", proc.stderr)
+        self.assertIn("server", proc.stderr)
+
+    def test_unreadable_json_exits_non_zero(self):
+        proc = self.build(0, "not json at all")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("unreadable JSON", proc.stderr)
+
+    def test_a_broken_remote_config_refuses_instead_of_using_the_snapshot(self):
+        root = pathlib.Path(self.tmp.name)
+        home = root / "home"
+        (home / ".xtrm" / "config").mkdir(parents=True, exist_ok=True)
+        (home / ".xtrm" / "config" / "substrate.json").write_text('{"remote": ', encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
+        env.update({"HOME": str(home), "XDG_CACHE_HOME": str(root / "cache")})
+        proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "anything"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertNotEqual(proc.returncode, 0, "a broken remote config must not fall back")
+        self.assertIn("unreadable", proc.stderr.lower() + proc.stdout.lower())
+
+    def test_a_remote_without_a_project_ids_refuses(self):
+        root = pathlib.Path(self.tmp.name)
+        home = root / "home"
+        (home / ".xtrm" / "config").mkdir(parents=True, exist_ok=True)
+        (home / ".xtrm" / "config" / "substrate.json").write_text(
+            json.dumps({"remote": "ssh:server"}), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "SUBSTRATE_DB"}
+        env.update({"HOME": str(home), "XDG_CACHE_HOME": str(root / "cache")})
+        proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "anything"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("projectId", proc.stderr)
 
 
 if __name__ == "__main__":
