@@ -79,6 +79,10 @@ jobs:
         SERVICE_KNOWLEDGE_CONSUMER_ROOT: ${{ runner.temp }}/sk-telemetry
       run: |
         python -m pytest .xtrm/skills/default/service-knowledge/scripts/verifier/tests -q
+        # journal-search carries its own unittest suite (no pytest fixtures). It runs here
+        # because a test nobody executes is not a test: the earlier gap was a suite that
+        # existed while CI installed pytest and never invoked it.
+        python .xtrm/skills/optional/project-management/journal-search/scripts/test_jsearch.py
 
     - name: Run Linting
       run: |
