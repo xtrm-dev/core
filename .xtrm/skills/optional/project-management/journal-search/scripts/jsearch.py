@@ -19,10 +19,9 @@ FTS5 query syntax: words AND by default, "exact phrase", OR, NOT, prefix*.
 """
 import argparse, datetime as dt, json, os, sqlite3, subprocess, sys, urllib.parse, zlib
 
-_ENV_STORE = os.environ.get("SUBSTRATE_DB")
-if _ENV_STORE is None:
-    _ENV_STORE = os.environ.get("SUBSTRATE_LOCAL_DB")
-SRC = os.path.expanduser(_ENV_STORE or "~/.xtrm/state.db")
+SRC = os.path.expanduser(os.environ.get("SUBSTRATE_DB")
+                      or os.environ.get("SUBSTRATE_LOCAL_DB")
+                      or "~/.xtrm/state.db")
 _CACHE = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
 # One index per source store, so a second Substrate database never mixes into the first one's index.
 IDX = os.path.join(_CACHE, "journal-search",
@@ -58,6 +57,20 @@ def text_of(raw):
     return "\n".join(out)
 
 
+def explicit_local_store():
+    """The local store the environment names, or None. Mirrors sbRemoteModeFrom.
+
+    sb reads `env.SUBSTRATE_DB ?? env.SUBSTRATE_LOCAL_DB` and treats a local store as
+    chosen only when that value is DEFINED **and non-empty** — a defined-but-empty
+    SUBSTRATE_DB is not itself a local store, so the config decides. One helper, because
+    the two halves of that rule drifting apart is exactly what a review caught here.
+    """
+    value = os.environ.get("SUBSTRATE_DB")
+    if value is None:
+        value = os.environ.get("SUBSTRATE_LOCAL_DB")
+    return value or None
+
+
 DEFAULT_SRC = os.path.expanduser("~/.xtrm/state.db")
 CONFIG = os.path.expanduser("~/.xtrm/config/substrate.json")
 
@@ -70,19 +83,14 @@ def stale_snapshot_reason():
     remote is declared or no store was forced. The remote path (remote_state/sync_remote)
     is the default and never reaches here.
     """
-    if SRC != DEFAULT_SRC and not os.environ.get("SUBSTRATE_DB"):
-        return None
-    try:
-        with open(CONFIG, encoding="utf-8") as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
-        return None
-    remote = cfg.get("remote") if isinstance(cfg, dict) else None
+    state, detail = remote_state()          # a remote declared by env or config, usable or not
+    remote = detail[0] if state == "ok" else None
+    if state == "broken":
+        remote = detail
     if not remote:
         return None
-    forced = ("--allow-stale" in sys.argv or "--local-store" in sys.argv
-              or os.environ.get("SUBSTRATE_DB") is not None
-              or os.environ.get("SUBSTRATE_LOCAL_DB") is not None)
+    forced = bool("--allow-stale" in sys.argv or "--local-store" in sys.argv
+                  or explicit_local_store())
     if not forced:
         return None
     try:
@@ -104,13 +112,8 @@ def remote_state(explicit_projects=None):
     DECLARED but unusable never falls back to the snapshot — that is the silent-absence
     failure this tool exists not to make.
     """
-    # sbRemoteModeFrom uses `??`: an EMPTY value still counts as set, so `or` here would
-    # pick the wrong store when SUBSTRATE_DB="" and SUBSTRATE_LOCAL_DB names a path.
-    explicit = os.environ.get("SUBSTRATE_DB")
-    if explicit is None:
-        explicit = os.environ.get("SUBSTRATE_LOCAL_DB")
-    if explicit:
-        return "none", None                      # a local store was named; it wins
+    if explicit_local_store():
+        return "none", None                      # a non-empty local store wins
     from_env = (os.environ.get("SUBSTRATE_REMOTE") or "").strip()
     cfg_path = os.environ.get("SUBSTRATE_REMOTE_CONFIG") or CONFIG
     cfg = None
@@ -321,9 +324,7 @@ def main():
     # SUBSTRATE_REMOTE, then SUBSTRATE_REMOTE_CONFIG or substrate.json): an explicit local
     # store or --allow-stale selects the snapshot; otherwise a declared remote is read live
     # over ssh. A remote that is declared but unusable exits rather than answering.
-    forced_local = bool((os.environ.get("SUBSTRATE_DB") is not None)
-                        or (os.environ.get("SUBSTRATE_LOCAL_DB") is not None)
-                        or o.allow_stale)
+    forced_local = bool(explicit_local_store() or o.allow_stale)
     state, detail = remote_state(o.project)
     remote = detail if (state == "ok" and not forced_local) else None
     if state == "broken" and not forced_local:

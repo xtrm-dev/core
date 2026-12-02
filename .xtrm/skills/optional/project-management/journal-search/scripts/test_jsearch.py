@@ -174,7 +174,7 @@ class RemoteSnapshot(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("PROJ-120 seq1 finding", proc.stdout)
         self.assertIn("1 hit(s)", proc.stdout)
-        self.assertIn("searching the local snapshot", proc.stderr,
+        self.assertIn("local store", proc.stderr,
                       "an explicit store must say which store it read")
         self.assertIn(str(self.store), proc.stderr)
 
@@ -468,6 +468,12 @@ class RemoteDedupe(unittest.TestCase):
             self.assertIn("+1 entries", proc.stdout, "the duplicate id must not be indexed twice")
 
 
+def root_store(path):
+    """A one-entry store at an arbitrary path, for the SUBSTRATE_LOCAL_DB cases."""
+    make_store(path, [(1, "finding", "alt", 1_790_000_000_000, "Alt only")])
+    return path
+
+
 class ProjectScope(unittest.TestCase):
     """--project must narrow the sync even when the config lists checkouts.
 
@@ -478,6 +484,7 @@ class ProjectScope(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = pathlib.Path(self.tmp.name)
+        self.root = root
         home = root / "home"
         (home / ".xtrm" / "config").mkdir(parents=True)
         (home / ".xtrm" / "config" / "substrate.json").write_text(json.dumps({
@@ -516,12 +523,30 @@ class ProjectScope(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0, "an unknown projectId must not sync everything")
         self.assertIn("not among the configured", proc.stderr)
 
-    def test_an_empty_substrate_db_still_counts_as_set(self):
-        # sbRemoteModeFrom uses `??`: SUBSTRATE_DB="" is set, so it wins over SUBSTRATE_LOCAL_DB.
-        env = dict(self.env, SUBSTRATE_DB="", SUBSTRATE_LOCAL_DB="/nonexistent/state.db")
+    def test_a_defined_but_empty_substrate_db_is_not_a_local_store(self):
+        """sbRemoteModeFrom: `explicit !== undefined && explicit !== ''` -> local.
+
+        An empty value is DEFINED but does not name a store, so the config decides. An
+        earlier version of this test asserted the opposite and made a regression look correct.
+        """
+        env = dict(self.env, SUBSTRATE_DB="")
         proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "x"],
                               capture_output=True, text=True, env=env, check=False)
-        self.assertFalse(self.log.exists(), "an empty SUBSTRATE_DB must not fall through to the remote")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.log.exists(),
+                        "an empty SUBSTRATE_DB must leave the config in charge, so the remote is read")
+        self.assertIn("journal feed", self.log.read_text(encoding="utf-8"))
+
+    def test_a_named_local_store_is_the_one_read(self):
+        """The store-path claim: SUBSTRATE_LOCAL_DB alone must select THAT store."""
+        alt = root_store(self.root / "alt-state.db")
+        env = dict(self.env, SUBSTRATE_LOCAL_DB=str(alt))
+        proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "Alt only"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("alt", proc.stdout, "the named store must be the one searched")
+        self.assertIn("Alt", proc.stdout)
+        self.assertFalse(self.log.exists(), "a named local store must not reach the remote")
 
 
 if __name__ == "__main__":
