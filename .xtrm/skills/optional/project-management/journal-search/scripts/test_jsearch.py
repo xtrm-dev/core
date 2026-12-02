@@ -174,9 +174,10 @@ class RemoteSnapshot(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("PROJ-120 seq1 finding", proc.stdout)
         self.assertIn("1 hit(s)", proc.stdout)
-        self.assertIn("local store", proc.stderr,
-                      "an explicit store must say which store it read")
+        self.assertIn("searching the local snapshot", proc.stderr,
+                      "a forced store must still name the remote it bypassed")
         self.assertIn(str(self.store), proc.stderr)
+        self.assertIn("ssh:nowhere", proc.stderr, "the note names the declared remote")
 
 
 class RemoteFeed(unittest.TestCase):
@@ -547,6 +548,67 @@ class ProjectScope(unittest.TestCase):
         self.assertIn("alt", proc.stdout, "the named store must be the one searched")
         self.assertIn("Alt", proc.stdout)
         self.assertFalse(self.log.exists(), "a named local store must not reach the remote")
+
+
+class SnapshotNote(unittest.TestCase):
+    """The store note must fire for every route to the snapshot, and name the remote.
+
+    A review caught the note becoming unreachable once it was derived from remote_state():
+    that function short-circuits on any env-named store, so SUBSTRATE_DB/SUBSTRATE_LOCAL_DB
+    printed only the bare "reading the local store" line. The assertion that would have
+    caught it had been loosened in the same commit — this class is that assertion.
+    """
+
+    def build(self, extra_env=None, argv=()):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        home = root / "home"
+        (home / ".xtrm" / "config").mkdir(parents=True)
+        (home / ".xtrm" / "config" / "substrate.json").write_text(
+            json.dumps({"remote": "ssh:server", "remoteSb": "/opt/sb",
+                        "checkouts": {"c": {"projectId": "prj_demo"}}}), encoding="utf-8")
+        store = home / ".xtrm" / "state.db"
+        make_store(store, [(1, "finding", "alpha", 1_790_000_000_000, "snapshot entry")])
+        env = {k: v for k, v in os.environ.items()
+               if k not in {"SUBSTRATE_DB", "SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE",
+                            "SUBSTRATE_REMOTE_CONFIG"}}
+        env.update({"HOME": str(home), "XDG_CACHE_HOME": str(root / "cache")})
+        env.update(extra_env or {})
+        return subprocess.run([sys.executable, str(HERE / "jsearch.py"), "snapshot", *argv],
+                              capture_output=True, text=True, env=env, check=False)
+
+    def test_allow_stale_names_the_remote(self):
+        proc = self.build(argv=("--allow-stale",))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("searching the local snapshot", proc.stderr)
+        self.assertIn("ssh:server", proc.stderr)
+
+    def test_local_store_flag_prints_the_same_note(self):
+        proc = self.build(argv=("--local-store",))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("searching the local snapshot", proc.stderr)
+
+    def test_substrate_db_still_names_the_remote_it_bypasses(self):
+        proc = self.build()
+        env = {k: v for k, v in os.environ.items()
+               if k not in {"SUBSTRATE_LOCAL_DB", "SUBSTRATE_REMOTE", "SUBSTRATE_REMOTE_CONFIG"}}
+        root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        home = root / "home"
+        (home / ".xtrm" / "config").mkdir(parents=True)
+        (home / ".xtrm" / "config" / "substrate.json").write_text(
+            json.dumps({"remote": "ssh:server", "checkouts": {"c": {"projectId": "prj_demo"}}}),
+            encoding="utf-8")
+        store = home / ".xtrm" / "state.db"
+        make_store(store, [(1, "finding", "alpha", 1_790_000_000_000, "snapshot entry")])
+        env.update({"HOME": str(home), "XDG_CACHE_HOME": str(root / "cache"),
+                    "SUBSTRATE_DB": str(store)})
+        proc = subprocess.run([sys.executable, str(HERE / "jsearch.py"), "snapshot"],
+                              capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("searching the local snapshot", proc.stderr)
+        self.assertIn("ssh:server", proc.stderr)
 
 
 if __name__ == "__main__":

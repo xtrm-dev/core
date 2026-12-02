@@ -83,12 +83,10 @@ def stale_snapshot_reason():
     remote is declared or no store was forced. The remote path (remote_state/sync_remote)
     is the default and never reaches here.
     """
-    state, detail = remote_state()          # a remote declared by env or config, usable or not
-    remote = detail[0] if state == "ok" else None
-    if state == "broken":
-        remote = detail
-    if not remote:
+    declared = declared_remote()
+    if not declared:
         return None
+    remote, source = declared
     forced = bool("--allow-stale" in sys.argv or "--local-store" in sys.argv
                   or explicit_local_store())
     if not forced:
@@ -98,9 +96,32 @@ def stale_snapshot_reason():
         age = f"{age_days:.1f} days old"
     except OSError:
         age = "age unknown"
-    return (f"jsearch: searching the local snapshot {SRC} ({age}) because a store was forced; "
-            f"the live store is the remote {remote!r} and omitting --allow-stale/SUBSTRATE_DB "
-            f"reads it over ssh.")
+    return (f"jsearch: searching the local snapshot {SRC} ({age}) because a store was chosen; "
+            f"the live store is the remote {remote!r} ({source}) and omitting --allow-stale/"
+            f"--local-store/SUBSTRATE_DB/SUBSTRATE_LOCAL_DB reads it over ssh.")
+
+
+def declared_remote():
+    """(spec, source) for a remote declared by SUBSTRATE_REMOTE or the config file, else None.
+
+    Deliberately ignores the explicit-store short-circuit that `remote_state` applies: the
+    snapshot note must still name the remote a caller chose to bypass. Coupling the note to
+    `remote_state` made it unreachable for every env-named store, which is what a review
+    caught — and the loosened assertion in the same commit hid it.
+    """
+    from_env = (os.environ.get("SUBSTRATE_REMOTE") or "").strip()
+    if from_env:
+        return from_env, "SUBSTRATE_REMOTE"
+    cfg_path = os.environ.get("SUBSTRATE_REMOTE_CONFIG") or CONFIG
+    try:
+        with open(cfg_path, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if isinstance(cfg, dict) and cfg.get("remote"):
+        remote = cfg.get("remote")
+        return (remote, cfg_path) if isinstance(remote, str) else None
+    return None
 
 
 def remote_state(explicit_projects=None):
