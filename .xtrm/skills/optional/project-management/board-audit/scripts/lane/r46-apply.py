@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply a rule-46 description (eight /planning sections) to a Jira row, from a draft JSON.
 
-WHY THIS EXISTS. Rule 46 (coordinator ruling 2026-11-06) requires every new or edited ticket
+WHY THIS EXISTS. Rule 53 (coordinator ruling 2026-11-06, was rule 46) requires every new or edited ticket
 description to use the planning sections in plain words: Context, Outcome, Scope, Not in scope,
 Constraints and decisions, How we check it, Deliverable and window, Substrate ref. The rows created
 before the rule (four of them) use prose instead, and rewriting four descriptions by hand
@@ -66,7 +66,7 @@ def main(argv):
     pairs = json.load(open(path, encoding="utf-8"))["sections"]
     names = tuple(p[0] for p in pairs)
     if names != SECTIONS:
-        print(f"REFUSED: sections are {names}, rule 46 requires {SECTIONS} in that order")
+        print(f"REFUSED: sections are {names}, rule 53 requires {SECTIONS} in that order")
         return 1
     if any(not p[1].strip() for p in pairs):
         print("REFUSED: an empty section body is not a section")

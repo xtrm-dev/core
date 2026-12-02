@@ -59,7 +59,7 @@ def step0(role: str, ref: str | None) -> str:
         "0. You are a %s. Read the references, then, based on your assigned task and who you are "
         "(SUBSTRATE_HOLDER=%s, SUBSTRATE_ISSUE_REF=%s, XTRM_DISPATCHER_NAME=%s, XTRM_SESSION_NAME=%s), apply only "
         "the layer that is yours: manager (manager.md), lead (lead.md), worker (worker.md), reviewer or board helper. "
-        "Use specialists for heavy work (/using-specialists) and subagents or the advisor for critical decisions. "
+        "Work in your own loop; a specialist, subagent or the advisor only for a SKILL.md rule-1 case, with its letter. "
         "Pointers: /using-xtrm (doctrine, continuity), /project-management (managers and leads: Substrate+Jira, "
         "launching, windows, reaping; references/handover.md for hand-offs), /using-specialists, /multiplexing."
         % (role, common.holder(), ref or "<none>", env("XTRM_DISPATCHER_NAME") or "<none>",
