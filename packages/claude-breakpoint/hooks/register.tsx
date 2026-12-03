@@ -22,6 +22,10 @@ const PLUGIN = 'breakpoint'
 const PANE = 'breakpoint'
 const TOOL = 'checkpoint_and_compact'
 const TOOL_ID = `mcp__${PLUGIN}__${TOOL}`
+const HOLD_TOOL = 'breakpoint_hold'
+const HOLD_TOOL_ID = `mcp__${PLUGIN}__${HOLD_TOOL}`
+// An agent's hold is capped so a forgotten one cannot switch the mod off for the day.
+const AGENT_HOLD_MAX_MS = 6 * 60 * 60_000
 
 const INITIAL_POLICY: Policy = {
   lastCompactAt: null,
@@ -35,6 +39,8 @@ const INITIAL_POLICY: Policy = {
   window: null,
   lastActivityAt: null,
   holdUntil: null,
+  holdBy: null,
+  holdReason: null,
 }
 
 const refAtom = atom({ plugin: 'breakpoint', key: 'ref' } as const, null)
@@ -46,7 +52,7 @@ const candidatesAtom = atom({ plugin: 'breakpoint', key: 'candidates' } as const
 })
 const breaksAtom = atom({ plugin: 'breakpoint', key: 'breaks' } as const, [], { shape: 'breaks-1' })
 const policyAtom = atom({ plugin: 'breakpoint', key: 'policy' } as const, INITIAL_POLICY, {
-  shape: 'policy-2',
+  shape: 'policy-3',
 })
 
 const CLOSED = new Set(['done', 'cancelled', 'archived'])
@@ -347,6 +353,23 @@ export const register: Register = (on, options) => {
         required: ['summary', 'next'],
       },
     })
+    await $.tool.register({
+      name: HOLD_TOOL,
+      isDeferred: false,
+      description: [
+        'Pause breakpoint around a production window or other critical stretch: no checkpoint reminders and no compaction, not even past the ceiling, until the given time.',
+        'Set it before a window you must not compact within (the project rule is 20 minutes either side), with the reason. At most 6 hours.',
+        'Clear it early with { clear: true }. A hold the person set stands; you cannot shorten or clear it.',
+      ].join(' '),
+      inputSchema: {
+        type: 'object',
+        properties: {
+          until: { type: 'string', description: 'When the hold ends: HH:MMZ in UTC (the next such time), or a number of minutes from now.' },
+          reason: { type: 'string', description: 'Why, shown to the person (for example "deploy window at 18:00Z").' },
+          clear: { type: 'boolean', description: 'true clears your own hold instead of setting one.' },
+        },
+      },
+    })
     await $.command.register({ name: 'breakpoint', description: 'Checkpoint now; `hold <HH:MMZ|minutes>` or `resume` pauses reminders around a window' })
     await $.command.register({ name: 'issue', description: 'Show the Substrate issue this session works on' })
 
@@ -370,12 +393,12 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       const until = parseHold(rest.join(' '), now)
       if (until === null) return { text: 'Usage: /breakpoint hold <HH:MMZ|minutes>' }
-      await update($, policyAtom, p => ({ ...p, holdUntil: until, queued: null, ceilingNudges: 0 }))
+      await update($, policyAtom, p => ({ ...p, holdUntil: until, holdBy: 'person' as const, holdReason: null, queued: null, ceilingNudges: 0 }))
 
       return { text: `Breakpoint held until ${hhmmZ(until)}: no reminders or compactions until then.` }
     }
     if (verb === 'resume') {
-      await update($, policyAtom, p => ({ ...p, holdUntil: null }))
+      await update($, policyAtom, p => ({ ...p, holdUntil: null, holdBy: null, holdReason: null }))
 
       return { text: 'Breakpoint hold cleared.' }
     }
@@ -386,6 +409,33 @@ export const register: Register = (on, options) => {
 
     return { text: 'Checkpoint requested.' }
   })
+
+  on('tool.run', { tool: HOLD_TOOL_ID }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>
+    if (input.clear === true) {
+      const { holdBy } = await read($, policyAtom)
+      if (holdBy === 'person') return { deny: 'The hold was set by the person; only they can clear it (/breakpoint resume).' }
+      await update($, policyAtom, p => ({ ...p, holdUntil: null, holdBy: null, holdReason: null }))
+
+      return { result: { held: false }, text: 'Breakpoint hold cleared: reminders and compaction resume.' }
+    }
+    const reason = str(input.reason)
+    if (!reason) return { deny: 'reason is required (for example: "deploy window at 18:00Z").' }
+    const now = await $.clock.now()
+    const until = parseHold(str(input.until) ?? '', now)
+    if (until === null) return { deny: 'until must be HH:MMZ (UTC) or a number of minutes.' }
+    if (until - now > AGENT_HOLD_MAX_MS) return { deny: 'A hold can last at most 6 hours; ask the person for a longer one.' }
+    const { holdBy, holdUntil } = await read($, policyAtom)
+    if (holdBy === 'person' && holdUntil !== null && holdUntil > until) {
+      return { result: { held: true, until: holdUntil }, text: `The person already holds breakpoint until ${hhmmZ(holdUntil)}; that hold stands.` }
+    }
+    await update($, policyAtom, p => ({ ...p, holdUntil: until, holdBy: 'agent' as const, holdReason: reason, queued: null, ceilingNudges: 0 }))
+
+    return {
+      result: { held: true, until },
+      text: `Breakpoint held until ${hhmmZ(until)}: no checkpoint reminders and no compaction until then. Clear it early with ${HOLD_TOOL_ID} { clear: true }.`,
+    }
+  }).catch(() => ({ deny: 'breakpoint failed to set the hold; nothing changed.' }))
 
   on('tool.run', { tool: TOOL_ID }, async ($, e) => {
     const input = e as unknown as Record<string, unknown>
@@ -595,7 +645,7 @@ export const register: Register = (on, options) => {
             <Button key="cancel" plain label="Cancel" onPress={() => update($, policyAtom, q => ({ ...q, queued: null }))} />
           </Box>
         ) : v.state === 'held' && p.holdUntil !== null ? (
-          <Text dimColor>· held until {hhmmZ(p.holdUntil)}</Text>
+          <Text dimColor>· held until {hhmmZ(p.holdUntil)}{p.holdBy === 'agent' ? ' by agent' : ''}</Text>
         ) : v.state === 'ready' ? (
           <Text color="success">· break ready</Text>
         ) : v.state === 'ceiling' ? (
@@ -730,8 +780,8 @@ export const register: Register = (on, options) => {
           <Text dimColor={v.state === 'held'}>{statusLine(v, p)}</Text>
           {v.state === 'held' && (
             <Box flexDirection="row" gap={1}>
-              <Text dimColor>Hold until {p.holdUntil !== null ? hhmmZ(p.holdUntil) : '?'}</Text>
-              <Button key="clear-hold" plain label="Clear" onPress={() => update($, policyAtom, q => ({ ...q, holdUntil: null }))} />
+              <Text dimColor>Hold until {p.holdUntil !== null ? hhmmZ(p.holdUntil) : '?'}{p.holdBy === 'agent' ? ` by agent${p.holdReason ? `: ${p.holdReason}` : ''}` : ''}</Text>
+              <Button key="clear-hold" plain label="Clear" onPress={() => update($, policyAtom, q => ({ ...q, holdUntil: null, holdBy: null, holdReason: null }))} />
             </Box>
           )}
           {counted.length > 0 && (

@@ -17,6 +17,8 @@ const POLICY: Policy = {
   window: 200_000,
   lastActivityAt: null,
   holdUntil: null,
+  holdBy: null,
+  holdReason: null,
 }
 
 const result = (at: number): BreakEvent => ({
@@ -293,4 +295,51 @@ test('/breakpoint hold sends no ceiling reminder and queues no fallback compacti
   await $.command.run({ ...cmd, args: 'resume' })
   await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
   expect(contexts.at(-1)?.[0]).toContain('ceiling')
+})
+
+test('the agent holds breakpoint with its tool; a person hold outranks it', async ($, on) => {
+  const t = Date.UTC(2026, 11, 3, 17, 0)
+  mock.clock(on, { now: t })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_ISSUE_REF: 'XTRM-7' })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '[]', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, percent: 90 }, rateLimits: [] } }))
+  const tools: string[] = []
+  on('tool.register', (_, e) => {
+    tools.push(e.name)
+
+    return { value: { tool: `mcp__breakpoint__${e.name}` } }
+  })
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const contexts: string[][] = []
+  on('prompt.submit', (_, e) => {
+    contexts.push([...(e.context ?? [])])
+
+    return { text: e.text }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(tools).toContain('breakpoint_hold')
+
+  const hold = (args: Record<string, unknown>) =>
+    $.tool.run({ tool: 'mcp__breakpoint__breakpoint_hold', tool_use_id: 'h', ...args } as never)
+
+  expect((await hold({ until: '18:20Z' })).deny).toContain('reason')
+  expect((await hold({ until: '600', reason: 'too long' })).deny).toContain('6 hours')
+  const set = await hold({ until: '18:20Z', reason: 'deploy window at 18:00Z' })
+  expect(set.text).toContain('held until 18:20Z')
+
+  // Past the ceiling, but held: no reminder.
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(contexts.at(-1)).toEqual([])
+
+  expect((await hold({ clear: true })).text).toContain('cleared')
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(contexts.at(-1)?.[0]).toContain('ceiling')
+
+  // A person's hold: the agent can neither clear nor shorten it.
+  const cmd = { command: 'breakpoint', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } } as const
+  await $.command.run({ ...cmd, args: 'hold 19:00Z' })
+  expect((await hold({ clear: true })).deny).toContain('person')
+  expect((await hold({ until: '18:00Z', reason: 'shorter' })).text).toContain('that hold stands')
 })

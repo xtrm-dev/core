@@ -58,6 +58,10 @@ export type Policy = {
   lastActivityAt: number | null
   /** Epoch ms until which no reminder is sent and nothing compacts; null when no hold. */
   holdUntil: number | null
+  /** Who set the hold: the person (command, pane) or the agent (breakpoint_hold tool). */
+  holdBy: 'person' | 'agent' | null
+  /** Why, as the agent gave it; null for a person's hold. */
+  holdReason: string | null
 }
 
 declare module 'claude-code' {

@@ -26,6 +26,8 @@ When all of that passes, the next prompt carries a reminder to the agent. The ag
 
 `/breakpoint hold 18:20Z` (the next 18:20 UTC) or `/breakpoint hold 45` (minutes) holds the mod: until then it sends no reminder, the ceiling fallback queues no compaction, and any queued compaction is dropped. The line above the prompt shows `held until 18:20Z`, dimmed, and the Issue pane shows the hold with a Clear button. `/breakpoint resume` clears it early; it also lapses on its own. A `checkpoint_and_compact` call the agent makes on purpose still compacts.
 
+The agent can hold the mod itself with its `breakpoint_hold` tool (`until` as `HH:MMZ` or minutes, and a `reason`), for example before a production window it must not compact near. An agent's hold lasts at most 6 hours, shows as `held until 18:20Z by agent` with the reason in the pane, and the agent can clear its own hold with `{ clear: true }`. A hold you set stands: the agent can neither clear nor shorten it.
+
 ## Which issue
 
 `SUBSTRATE_ISSUE_REF`, then the nearest `.substrate-issue` file, then the live claim of `SUBSTRATE_HOLDER`. A successful `sb issue claim <ref>` in the session switches to that issue.
