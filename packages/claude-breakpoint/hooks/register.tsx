@@ -631,7 +631,6 @@ export const register: Register = (on, options) => {
         ? `last ${latest.kind} ${ago(now - latest.at)}`
         : null
 
-    const isGraphical = e.surface !== 'terminal'
     const meta = [claimText(issue, now), event].filter(Boolean).join(' · ')
     const status = p.queued
       ? { text: 'compacting after this turn', color: 'warning' }
@@ -647,14 +646,9 @@ export const register: Register = (on, options) => {
     // One line on every surface: the title is the part that gives way.
     return (
       <Box flexDirection="row" alignItems="center" gap={1} width="100%" overflow="hidden">
-        {isGraphical ? (
-          // A tinted chip, not a border: a border's edges are rows of their own.
-          <Box backgroundColor="promptBorder" paddingX={1} flexShrink={0}>
-            <Button key="open" plain label={issue.ref} onPress={open} />
-          </Box>
-        ) : (
-          <Button key="open" plain label={issue.ref} onPress={open} />
-        )}
+        <Button key="open" plain label={issue.ref} onPress={open}>
+          <Text bold>{issue.ref}</Text>
+        </Button>
         <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
           <Text wrap="truncate-end" maxLines={1}>
             {issue.title}

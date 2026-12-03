@@ -505,7 +505,6 @@ export const register: Register = (on, options) => {
     const firstDue = promises
       .map(p => ({ p, due: dueAt(p.key, p.at) }))
       .sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity))[0]
-    const isGraphical = e.surface !== 'terminal'
     const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
     const lead = questions.length ? plural(questions.length, 'question') : plural(promises.length, 'promise')
     const detail = [
@@ -520,15 +519,9 @@ export const register: Register = (on, options) => {
     // One line on every surface: the detail is the part that gives way.
     return (
       <Box flexDirection="row" alignItems="center" gap={1} width="100%" overflow="hidden">
-        {isGraphical ? (
-          // A tinted chip, not a border: a border's edges are rows of their own.
-          <Box flexDirection="row" alignItems="center" gap={1} backgroundColor="promptBorder" paddingX={1} flexShrink={0}>
-            <Text color={questions.length ? 'warning' : 'subtle'}>●</Text>
-            <Button key="open" plain label={lead} onPress={open} />
-          </Box>
-        ) : (
-          <Button key="open" plain label={lead} onPress={open} />
-        )}
+        <Button key="open" plain label={lead} onPress={open}>
+          <Text bold>{lead}</Text>
+        </Button>
         <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
           <Text dimColor wrap="truncate-end" maxLines={1}>
             {detail}
