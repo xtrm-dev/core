@@ -349,3 +349,57 @@ test('a ref that could read as an option or a shell word is refused', () => {
   for (const ok of ['CORE-2877', 'xtrm-12', 'iss:abc.1']) expect(isSafeRef(ok)).toBe(true)
   for (const bad of ['--help', '-x', 'a b', 'a;rm', '$(x)', '', 'x'.repeat(81)]) expect(isSafeRef(bad)).toBe(false)
 })
+
+test('a compaction another plugin answered still resets breakpoint, through PostCompact', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { SUBSTRATE_ISSUE_REF: 'XTRM-7', HOME: '/home/t' })
+  const ok = (data: unknown) => ({
+    value: { exitCode: 0, stdout: JSON.stringify({ ok: true, data }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  })
+  on('process.run', (_, e) => {
+    const verb = e.argv.slice(1, 3).join(' ')
+    if (verb === 'issue show') {
+      return ok({ id: 'iss_1', humanRef: 'XTRM-7', title: 'Wire the issue pane', lifecycleState: 'open', claim: null, operationalContext: { recent: [] }, pullRequests: [] })
+    }
+    if (verb === 'project list') return ok([{ id: 'prj_xtrm', prefix: 'XTRM' }])
+
+    return ok({ sequence: 5 })
+  })
+  on('fs.read', () => ({ value: JSON.stringify({ checkouts: {} }) }))
+  on('session.usage', () => ({ value: { startedAt: now - 120 * MIN, context: { window: 200_000, percent: 60 }, rateLimits: [] } }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__breakpoint__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // A plugin above answers the compaction itself: breakpoint's session.compact never runs.
+  on('session.compact', () => ({ skip: 'answered above' }) as never)
+  on('classic.PostCompact', () => ({}) as never)
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const queued = await $.tool.run({ tool: 'mcp__breakpoint__checkpoint_and_compact', tool_use_id: 'c', summary: 'done', next: 'go on' } as never)
+  expect(queued.deny).toBeUndefined()
+  const before = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await before.find({ type: 'Text', text: /compacting after this turn/ }))?.text).toContain('compacting')
+  await before.unmount()
+
+  // The compaction reaches breakpoint already answered: it leaves the state alone.
+  await $.session.compact({ trigger: 'manual', messages: [] })
+  const skipped = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await skipped.find({ type: 'Text', text: /compacting after this turn/ }))?.text).toContain('compacting')
+  await skipped.unmount()
+
+  // A subagent's compaction does not reset the main conversation.
+  await $.classic.PostCompact({ trigger: 'auto', compact_summary: 'sub', agent_id: 'sub-1' })
+  const sub = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await sub.find({ type: 'Text', text: /compacting after this turn/ }))?.text).toContain('compacting')
+  await sub.unmount()
+
+  await $.classic.PostCompact({ trigger: 'manual', compact_summary: 'summary' })
+
+  const after = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await after.find({ type: 'Text', text: /compacting after this turn/ })).toBeUndefined()
+  await after.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ type: 'Text', text: /Waiting for a break/ }))?.text).toContain('Waiting')
+  await pane.unmount()
+})
