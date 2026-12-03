@@ -505,23 +505,39 @@ export const register: Register = (on, options) => {
     const firstDue = promises
       .map(p => ({ p, due: dueAt(p.key, p.at) }))
       .sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity))[0]
-    const qLabel = `${questions.length} question${questions.length === 1 ? '' : 's'} waiting on you`
-    const pLabel = `${promises.length} promise${promises.length === 1 ? '' : 's'} without a timer`
+    const isGraphical = e.surface !== 'terminal'
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+    const lead = questions.length ? plural(questions.length, 'question') : plural(promises.length, 'promise')
+    const detail = [
+      questions.length ? `waiting on you · oldest ${span(now - oldest)}` : 'without a timer',
+      questions.length && promises.length ? `${plural(promises.length, 'promise')} without a timer` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    const due = firstDue?.due != null ? firstDue : null
+    const open = () => $.ui.open({ id: PANE, title: 'Operator desk' })
 
+    // One line on every surface: the detail is the part that gives way.
     return (
-      <Box flexDirection="row" gap={1}>
-        <Button
-          key="open"
-          plain
-          label={questions.length ? qLabel : pLabel}
-          onPress={() => $.ui.open({ id: PANE, title: 'Operator desk' })}
-        />
-        {questions.length > 0 && <Text dimColor>· oldest {span(now - oldest)}</Text>}
-        {questions.length > 0 && promises.length > 0 && <Text dimColor>· {pLabel}</Text>}
-        {firstDue?.due != null && (
-          <Text color={firstDue.due < now ? 'error' : 'warning'}>
-            · {firstDue.p.key} {firstDue.due < now ? 'overdue' : `in ${span(firstDue.due - now)}`}
+      <Box flexDirection="row" alignItems="center" gap={1} width="100%" overflow="hidden">
+        {isGraphical ? (
+          <Box borderStyle="round" borderColor={questions.length ? 'warning' : 'subtle'} paddingX="xs" flexShrink={0}>
+            <Button key="open" plain label={lead} onPress={open} />
+          </Box>
+        ) : (
+          <Button key="open" plain label={lead} onPress={open} />
+        )}
+        <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+          <Text dimColor wrap="truncate-end" maxLines={1}>
+            {detail}
           </Text>
+        </Box>
+        {due && due.due !== null && (
+          <Box flexShrink={0}>
+            <Text color={due.due < now ? 'error' : 'warning'} maxLines={1}>
+              {due.p.key} {due.due < now ? 'overdue' : `in ${span(due.due - now)}`}
+            </Text>
+          </Box>
         )}
       </Box>
     )

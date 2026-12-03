@@ -78,7 +78,8 @@ test('a question and a promise from the agent show above the prompt and in the p
 
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const band = await $.ui.mount({ ...BAND, surface })
-    expect((await band.find({ key: 'open' }))?.text).toBe('1 question waiting on you')
+    expect((await band.find({ key: 'open' }))?.text).toBe('1 question')
+    expect((await band.find({ type: 'Text', text: /waiting on you/ }))?.text).toContain('oldest')
     expect((await band.find({ type: 'Text', text: /18:00Z/ }))?.text).toContain('18:00Z')
     await band.unmount()
 

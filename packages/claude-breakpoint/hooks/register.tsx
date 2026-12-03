@@ -631,26 +631,49 @@ export const register: Register = (on, options) => {
         ? `last ${latest.kind} ${ago(now - latest.at)}`
         : null
 
+    const isGraphical = e.surface !== 'terminal'
+    const meta = [claimText(issue, now), event].filter(Boolean).join(' · ')
+    const status = p.queued
+      ? { text: 'compacting after this turn', color: 'warning' }
+      : v.state === 'held' && p.holdUntil !== null
+        ? { text: `held until ${hhmmZ(p.holdUntil)}${p.holdBy === 'agent' ? ' by agent' : ''}`, color: undefined }
+        : v.state === 'ready'
+          ? { text: 'break ready', color: 'success' }
+          : v.state === 'ceiling'
+            ? { text: 'checkpoint due', color: 'warning' }
+            : null
+    const open = () => $.ui.open({ id: PANE, title: 'Issue' })
+
+    // One line on every surface: the title is the part that gives way.
     return (
-      <Box flexDirection="row" gap={1}>
-        <Button key="open" plain label={issue.ref} onPress={() => $.ui.open({ id: PANE, title: 'Issue' })} />
-        <Box flexShrink={1}>
-          <Text wrap="truncate-end">{issue.title}</Text>
-        </Box>
-        <Text dimColor>· {claimText(issue, now)}</Text>
-        {event && <Text dimColor={!recent}>· {event}</Text>}
-        {p.queued ? (
-          <Box flexDirection="row" gap={1}>
-            <Text color="warning">· compacting after this turn</Text>
-            <Button key="cancel" plain label="Cancel" onPress={() => update($, policyAtom, q => ({ ...q, queued: null }))} />
+      <Box flexDirection="row" alignItems="center" gap={1} width="100%" overflow="hidden">
+        {isGraphical ? (
+          <Box borderStyle="round" borderColor="subtle" paddingX="xs" flexShrink={0}>
+            <Button key="open" plain label={issue.ref} onPress={open} />
           </Box>
-        ) : v.state === 'held' && p.holdUntil !== null ? (
-          <Text dimColor>· held until {hhmmZ(p.holdUntil)}{p.holdBy === 'agent' ? ' by agent' : ''}</Text>
-        ) : v.state === 'ready' ? (
-          <Text color="success">· break ready</Text>
-        ) : v.state === 'ceiling' ? (
-          <Text color="warning">· checkpoint due</Text>
-        ) : null}
+        ) : (
+          <Button key="open" plain label={issue.ref} onPress={open} />
+        )}
+        <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+          <Text wrap="truncate-end" maxLines={1}>
+            {issue.title}
+          </Text>
+        </Box>
+        <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+          {meta && (
+            <Text dimColor wrap="truncate-end" maxLines={1}>
+              {meta}
+            </Text>
+          )}
+          {status && (
+            <Text color={status.color} dimColor={!status.color} maxLines={1}>
+              · {status.text}
+            </Text>
+          )}
+          {p.queued && (
+            <Button key="cancel" plain label="Cancel" onPress={() => update($, policyAtom, q => ({ ...q, queued: null }))} />
+          )}
+        </Box>
       </Box>
     )
   })
