@@ -1,0 +1,56 @@
+{
+  "name": "operator-desk",
+  "version": "0.3.5",
+  "description": "Questions waiting on the operator and promises made to them, above the prompt and in a pane, with reminders to the agent that cost no extra turn.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "questionTurns": {
+      "type": "number",
+      "title": "Question reminder after (turns)",
+      "description": "Operator-silent turns before an open question is reminded; 0 turns question reminders off.",
+      "default": 5
+    },
+    "promiseTurns": {
+      "type": "number",
+      "title": "Promise reminder after (turns)",
+      "description": "Turns before a promise with no timer and no journal entry is reminded; 0 turns promise reminders off.",
+      "default": 5
+    },
+    "remindRoles": {
+      "type": "string",
+      "title": "Roles reminded",
+      "description": "Comma-separated pm_role.py roles whose agent gets reminders; 'all' for every session. The line and pane show in every session.",
+      "default": "manager,lead"
+    },
+    "questionRefs": {
+      "type": "string",
+      "title": "Question issues",
+      "description": "Comma-separated issue refs whose operator blockers count, besides the session's bound issue.",
+      "default": ""
+    },
+    "operatorNames": {
+      "type": "string",
+      "title": "Operator names",
+      "description": "Comma-separated names that address the operator in chat.",
+      "default": ""
+    },
+    "packDir": {
+      "type": "string",
+      "title": "project-management pack",
+      "description": "Folder holding scripts/pm_question.py; empty means ~/.xtrm/skills/optional/project-management/project-management.",
+      "default": ""
+    },
+    "pollSeconds": {
+      "type": "number",
+      "title": "Poll interval (seconds)",
+      "description": "How often Substrate is read for operator blockers.",
+      "default": 120
+    },
+    "substrateCwd": {
+      "type": "string",
+      "title": "Substrate checkout",
+      "description": "Folder sb runs in to reach the Substrate server; empty means the session's folder when the server maps it, else your core checkout.",
+      "default": ""
+    }
+  }
+}
