@@ -1,0 +1,35 @@
+# breakpoint
+
+Shows the Substrate issue a Claude Code session works on, and compacts the session at natural break points instead of at an arbitrary token count.
+
+## What you see
+
+- **A line above the prompt:** the issue ref, its title, the time left on the claim, and the last event that counts as a break (`result recorded 4m ago`, `PR #377 merged 2m ago`). It adds `break ready` when compacting would pay off, and `compacting after this turn` with a Cancel button when one is queued. Click the ref to open the pane.
+- **The Issue pane** (`/issue`): state and priority, the claim holder and expiry, the contract's SUCCESS line, the journal timeline, linked PRs, and the compaction status: why it is or isn't time, the breaks counted, and the last compaction's token counts. In the desktop app's widget form it shrinks to the ref, the claim and the last break.
+
+## When it compacts
+
+A break is a `result` or `handoff` journal entry, a merged PR, the issue closing or the claim being released (each enough alone), or two `milestone` entries. When a break lands, the mod checks:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Floor | 40% | Below this share of the context window a break is noted, nothing more. |
+| Cold-cache floor | 25% | The floor after an idle gap longer than the cache lifetime (60 min), when the next request misses the cache anyway. |
+| Cooldown | 60 min and 15 turns | Minimum gap between compactions. |
+| Ceiling | 75% | Past this, a checkpoint is requested at once, break or not. After two unanswered requests it compacts without a handoff (turn off with *Compact at the ceiling without a handoff*). |
+
+When all of that passes, the next prompt carries a reminder to the agent. The agent calls the `checkpoint_and_compact` tool with its handoff: summary, goal, next action and open promises. The tool writes a `handoff` entry with `sb journal append` and queues the compaction for the end of the turn. Substrate's own SessionStart hook loads the resume summary afterwards.
+
+`/breakpoint` asks for a checkpoint now.
+
+## Holding around a production window
+
+`/breakpoint hold 18:20Z` (the next 18:20 UTC) or `/breakpoint hold 45` (minutes) holds the mod: until then it sends no reminder, the ceiling fallback queues no compaction, and any queued compaction is dropped. The line above the prompt shows `held until 18:20Z`, dimmed, and the Issue pane shows the hold with a Clear button. `/breakpoint resume` clears it early; it also lapses on its own. A `checkpoint_and_compact` call the agent makes on purpose still compacts.
+
+## Which issue
+
+`SUBSTRATE_ISSUE_REF`, then the nearest `.substrate-issue` file, then the live claim of `SUBSTRATE_HOLDER`. A successful `sb issue claim <ref>` in the session switches to that issue.
+
+## Needs
+
+`sqlite3` and `sb` on the PATH, and Substrate's database at `~/.xtrm/state.db` (set *Substrate database* to point elsewhere). The mod only reads the database; its one write is the handoff, through `sb`.

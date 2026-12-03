@@ -1,0 +1,62 @@
+{
+  "name": "breakpoint",
+  "version": "0.3.1",
+  "description": "Shows the Substrate issue a session works on, read live through sb, and compacts the session at natural break points: a result, a merged PR, a closed issue.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "floorPercent": {
+      "type": "number",
+      "title": "Floor (%)",
+      "description": "Below this share of the context window a break is noted but never compacts.",
+      "default": 40
+    },
+    "coldFloorPercent": {
+      "type": "number",
+      "title": "Cold-cache floor (%)",
+      "description": "The floor after an idle gap longer than the cache lifetime, when the next request misses the cache anyway.",
+      "default": 25
+    },
+    "ceilingPercent": {
+      "type": "number",
+      "title": "Ceiling (%)",
+      "description": "Past this the session is asked to checkpoint at once, break or not.",
+      "default": 75
+    },
+    "cooldownMinutes": {
+      "type": "number",
+      "title": "Cooldown (minutes)",
+      "description": "Minimum time between compactions.",
+      "default": 60
+    },
+    "cooldownTurns": {
+      "type": "number",
+      "title": "Cooldown (turns)",
+      "description": "Minimum turns between compactions.",
+      "default": 15
+    },
+    "cacheTtlMinutes": {
+      "type": "number",
+      "title": "Cache lifetime (minutes)",
+      "description": "Idle time after which the prompt cache is assumed cold.",
+      "default": 60
+    },
+    "ceilingFallback": {
+      "type": "boolean",
+      "title": "Compact at the ceiling without a handoff",
+      "description": "After two unanswered reminders past the ceiling, compact anyway.",
+      "default": true
+    },
+    "pollSeconds": {
+      "type": "number",
+      "title": "Poll interval (seconds)",
+      "description": "How often Substrate is read for events from elsewhere.",
+      "default": 120
+    },
+    "substrateCwd": {
+      "type": "string",
+      "title": "Substrate checkout",
+      "description": "Folder sb runs in to reach the Substrate server; empty means the session's folder when the server maps it, else your core checkout.",
+      "default": ""
+    }
+  }
+}
