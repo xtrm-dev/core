@@ -8,6 +8,7 @@
 const WORD = '\\p{L}\\p{N}_'
 const B = `(?:(?<=[${WORD}])(?![${WORD}])|(?<![${WORD}])(?=[${WORD}]))`
 const U = (src: string, flags = ''): RegExp =>
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- `src` is always a pattern literal from this file; the tokens expand to constant classes.
   new RegExp(src.replaceAll('{B}', B).replaceAll('{W}', `[${WORD}]`).replaceAll('{w}', WORD), `${flags}u`)
 
 const Q_CAP = 300
@@ -70,6 +71,7 @@ export async function detectQuestions(
   operatorNames: readonly string[] = [],
 ): Promise<{ qid: string; q: string }[]> {
   const names = operatorNames.filter(n => n.length > 2)
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- every name passes through escapeRe, so it matches as plain text.
   const nameRe = names.length ? new RegExp(`\\b(${names.map(escapeRe).join('|')})\\b`, 'i') : null
   const body = String(text ?? '').replace(FENCE_RE, ' ')
   const lines = body
