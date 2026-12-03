@@ -140,9 +140,6 @@ HOOKS = [
     ("action_gate.py", "SessionStart", None, "--event start"),
     ("action_gate.py", "PreToolUse", "Bash|Agent|.*specialist_dispatch", "--event pre"),
     ("action_gate.py", "PostToolUse", "Read", "--event post"),
-    ("operator-questions.py", "UserPromptSubmit", None, "--event prompt"),
-    ("operator-questions.py", "Stop", None, "--event stop"),
-    ("promise-check.py", "Stop", None, "--event stop"),
 ]
 # Hook files the pack no longer ships, and what took their place: a settings entry still naming one is STALE.
 RETIRED_HOOKS = {"checkpoint_warn.py": "the breakpoint mod (claude-mods marketplace); remove the entry"}

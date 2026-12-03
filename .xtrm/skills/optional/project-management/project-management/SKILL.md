@@ -143,8 +143,8 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
 14. **Status board** (operator, 2026-10-26; skill `status-board-keeper`): one page, data changed only through its store by the `status_board_sync` timer
     and the keeper (an hourly Haiku subagent given the cycle's verified facts). Never a republish or a daily page. The keeper copies, never judges.
 15. **Pending operator items are Status board `questions` rows** (operator, 2026-10-28): doc `<manager or lead name>`, rows `{id, ref, by, q, rec, why}`,
-    one row per question, refreshed after 5 turns without follow-up, removed once answered. `hooks/operator-questions.py` (XTRM-763) reminds after N
-    silent turns (`operator_question_turns`, default 5) and names `scripts/pm_question.py add|refresh|close --ref <ref> --q <text> --rec <text>`, which
+    one row per question, refreshed after 5 turns without follow-up, removed once answered. The `operator-desk` mod (or, without it,
+    `hooks/operator-questions.py`, XTRM-763) reminds after N silent turns (default 5) and names `scripts/pm_question.py add|refresh|close --ref <ref> --q <text> --rec <text>`, which
     writes the Substrate blocker/decision AND the row. Cron prompts start with `[cron`.
 16. **Worker audits and research become review pages** (operator, 2026-10-28, 2026-10-31): skill `here-now`, never a Claude artifact; the project's visual
     style skill (light grey page, white cards). Point the `questions` row at it; a file path is not a deliverable.

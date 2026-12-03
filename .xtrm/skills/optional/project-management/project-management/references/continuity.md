@@ -39,8 +39,9 @@ Read after every compaction, before a resume or a day-boundary handover.
   then name). Workers and reviewers get no resume steps from these hooks.
    - Checkpoints come from the `breakpoint` mod (above), not a hook: ONE structured `handoff` entry, the handover itself and no file, its
      lists in `summary` and its goal, next action and open promises in their own fields, verified against live state, then the compaction.
-   - `promise-check.py` is the Stop hook for the promise rule above (settings: `promise_check_turns`, default 15, 0 = off; one reminder per promise); the operator wires it
-     next to `operator-questions.py --event stop` in the `Stop` block.
+   - Promises and operator questions come from the `operator-desk` mod (`packages/claude-operator-desk`): it flags a promise with no timer
+     and no journal entry, and an unanswered operator question, and its reminder rides on the next prompt. Without the mod,
+     `promise-check.py` (`promise_check_turns`, default 15) and `operator-questions.py` do the same as Stop hooks.
    - `post_compact.py` prints the resume steps after a compaction or a start, then the project's private `post_compact_extra` text file (its
      own fleet rules); with `post_compact_nudge` true it also types `post_compact_nudge_text` into `$TMUX_PANE`.
    - `action_gate.py` blocks the gated actions (merges, launches, attests, dispatches) until the session has re-read its role references.

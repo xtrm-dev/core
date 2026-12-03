@@ -338,10 +338,10 @@ The pack ships four Claude Code hooks in `project-management/hooks/`. The operat
 |---|---|---|
 | `post_compact.py` | `SessionStart` (`compact`, `startup`) | prints the role's resume steps, then the text of `post_compact_extra`; types `post_compact_nudge_text` into the pane when `post_compact_nudge` is true |
 | `action_gate.py` | `SessionStart`, `PreToolUse` (`Bash\|Agent\|.*specialist_dispatch`), `PostToolUse` (`Read`) | blocks the `gated_commands` and `gated_tools` until the session has read its `refread_files` (reset at start and after compaction), and runs the pending-message guard |
-| `operator-questions.py` | `UserPromptSubmit`, `Stop` | the operator-question reminder (SKILL.md rule 15) |
-| `promise-check.py` | `Stop` (and optionally `UserPromptSubmit` with `--event prompt`, so an operator turn restarts its count) | flags a promise to the operator bound to a time or event that has no later `CronCreate` and no journal entry naming its key time (`references/continuity.md`) |
+| `operator-questions.py` | `UserPromptSubmit`, `Stop` | optional, superseded by the `operator-desk` mod: the operator-question reminder (SKILL.md rule 15) |
+| `promise-check.py` | `Stop` (and optionally `UserPromptSubmit` with `--event prompt`) | optional, superseded by the `operator-desk` mod: flags a promise to the operator bound to a time or event with no later `CronCreate` and no journal entry naming its key time |
 
-Checkpoints and self-compaction are not a hook: install the `breakpoint` mod (claude-mods marketplace) in Claude Code sessions (`references/continuity.md`). A settings block that still wires `checkpoint_warn.py` points at a file that no longer exists: remove those two entries (`pm_check.py --hooks` reports them as STALE).
+Checkpoints and self-compaction are not a hook: install the `breakpoint` mod (`packages/claude-breakpoint`) in Claude Code sessions (`references/continuity.md`). Operator questions and promises come from the `operator-desk` mod (`packages/claude-operator-desk`), which ports `operator-questions.py` and `promise-check.py` with reminders that ride on the next prompt instead of costing a turn; the two Python hooks still ship for a session without the mod, and `pm_check.py --hooks` no longer requires them. `scripts/remove_pm_hooks.py` removes their entries (and any `checkpoint_warn.py` one) from settings: a dry run by default, `--apply` writes the change after saving a `.bak`. A settings block that still wires `checkpoint_warn.py` points at a file that no longer exists: remove those two entries (`pm_check.py --hooks` reports them as STALE).
 
 The pending-message guard: before a gated action, the items pending for this session (routed operator comments not
 yet delivered, open operator questions it owns), younger than `pending_max_age_s`, are shown once in a deny. A retry
@@ -367,13 +367,6 @@ Wire them with this block (replace `<pack>` with the pack directory; merge it wi
     ],
     "PostToolUse": [
       {"matcher": "Read", "hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/action_gate.py --event post"}]}
-    ],
-    "UserPromptSubmit": [
-      {"hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/operator-questions.py --event prompt"}]}
-    ],
-    "Stop": [
-      {"hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/operator-questions.py --event stop"},
-                 {"type": "command", "command": "python3 <pack>/project-management/hooks/promise-check.py --event stop"}]}
     ]
   }
 }

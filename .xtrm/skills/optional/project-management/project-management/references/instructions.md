@@ -172,7 +172,7 @@ same-scope follow-up may stay, at most three issues).
   receiver before its next gated command (`action_gate.py`).
 - **Question to the operator:** `pm_question.py add --ref <ref> --q <text> --rec <text>` writes a Substrate blocker and a
   status-board `questions` row; the board helper posts one `@operator` comment. After 5 silent turns the
-  `operator-questions` hook reminds the session.
+  `operator-desk` mod (or, without it, the `operator-questions` hook) reminds the session.
 - **Operator answer on the status board:** it goes to the session that owns the question, else to the manager.
 
 ## 9. Session start, compaction and handover
@@ -191,8 +191,8 @@ same-scope follow-up may stay, at most three issues).
 | `post_compact.py` | session start, after compaction | role line, common goal, resume steps |
 | `action_gate.py` | before gated commands | blocks until the references are read; shows pending messages once |
 | `breakpoint` (mod, not a hook) | at a natural break past 40 % of context; at once past 75 % | one `handoff` entry through `checkpoint_and_compact`, then the compaction (`references/continuity.md`) |
-| `operator-questions.py` | each turn | reminds about an unanswered operator question |
-| `promise-check.py` | when a turn ends | after `promise_check_turns` turns, reminds once about a promise bound to a time or event with no timer and no journal entry |
+| `operator-desk` (mod; without it `operator-questions.py`) | each turn | reminds about an unanswered operator question |
+| `operator-desk` (mod; without it `promise-check.py`) | when a turn ends | after `promise_check_turns` turns, reminds once about a promise bound to a time or event with no timer and no journal entry |
 
 **Handover** (`references/handover.md`): the outgoing manager settles, collects reports, writes the handoff, launches its
 successor with `--role manager`, hands over crons and the claim on `manager_issue` in order, and exits; the successor reaps
