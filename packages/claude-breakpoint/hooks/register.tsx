@@ -312,15 +312,15 @@ const requestCheckpoint = async ($: EngineInterface): Promise<void> => {
 }
 
 // A compaction happened: restart the cooldown, drop the queue and the breaks.
-// Both session.compact and PostCompact land here; a second call within a
-// minute keeps the token counts the first one had.
+// Both session.compact and PostCompact land here for one compaction; the
+// second, seconds later, keeps the token counts the first one recorded.
 const markCompacted = async (
   $: EngineInterface,
   tokens: { before: number | null; after: number | null } | null,
 ): Promise<void> => {
   const now = await $.clock.now()
   await update($, policyAtom, p => {
-    const isRepeat = p.lastCompactAt !== null && now - p.lastCompactAt < 60_000
+    const isRepeat = p.lastCompactAt !== null && now - p.lastCompactAt < 5_000
 
     return {
       ...p,

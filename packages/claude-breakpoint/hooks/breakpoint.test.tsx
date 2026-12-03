@@ -382,6 +382,18 @@ test('a compaction another plugin answered still resets breakpoint, through Post
   expect((await before.find({ type: 'Text', text: /compacting after this turn/ }))?.text).toContain('compacting')
   await before.unmount()
 
+  // The compaction reaches breakpoint already answered: it leaves the state alone.
+  await $.session.compact({ trigger: 'manual', messages: [] })
+  const skipped = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await skipped.find({ type: 'Text', text: /compacting after this turn/ }))?.text).toContain('compacting')
+  await skipped.unmount()
+
+  // A subagent's compaction does not reset the main conversation.
+  await $.classic.PostCompact({ trigger: 'auto', compact_summary: 'sub', agent_id: 'sub-1' })
+  const sub = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await sub.find({ type: 'Text', text: /compacting after this turn/ }))?.text).toContain('compacting')
+  await sub.unmount()
+
   await $.classic.PostCompact({ trigger: 'manual', compact_summary: 'summary' })
 
   const after = await $.ui.mount({ ...BAND, surface: 'desktop' })
