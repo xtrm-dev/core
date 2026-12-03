@@ -27,6 +27,18 @@ export type Promise_ = {
   remindedTurn: number | null
 }
 
+export type ResolveOutcome = 'kept' | 'dropped' | 'not_a_promise' | 'not_a_question'
+
+// An item the agent cleared with the resolve tool; the operator can undo it.
+export type Resolution = {
+  qid: string
+  kind: 'promise' | 'question'
+  text: string
+  outcome: ResolveOutcome
+  reason: string
+  at: number
+}
+
 export type Desk = {
   role: string
   silentTurns: number
@@ -43,6 +55,7 @@ declare module 'claude-code' {
       questions: Shaped<Question[]>
       promises: Shaped<Promise_[]>
       desk: Shaped<Desk>
+      resolved: Shaped<Resolution[]>
     }
   }
 }
