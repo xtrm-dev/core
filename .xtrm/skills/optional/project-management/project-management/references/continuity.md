@@ -6,18 +6,28 @@ Read after every compaction, before a resume or a day-boundary handover.
   MMD-2331 seq 1913; sun01-coord ruling 2026-11-01: the 24 h rotation of rule 35 stays for leads and workers). The handover is autonomous:
   `references/handover.md`.
 - Compact 2-3 times a day at a quiet point, never within 20 min of a window: write a checkpoint `handoff` first
-  (`sb journal append <ref> --kind handoff`), compact, re-arm `/goal`.
-- **Compact yourself** (operator, 2026-11-17): the manager and every lead decide when to compact, without waiting for the operator. After the
-  handoff entry, run in one command, then end the turn (the detached shell types `/compact` into your own pane once the turn is over):
-  ```
-  (setsid sh -c 'sleep 20; tmux send-keys -t "${TMUX_PANE:?}" -l /compact; sleep 1; tmux send-keys -t "${TMUX_PANE:?}" Enter' >/dev/null 2>&1 &)
-  ```
-  The post-compact hook prints the resume checklist and the nudge types the resume prompt. A Pi session compacts the same way.
-  The command needs `tmux` outside a sandbox: if your shell runs sandboxed, run it with the sandbox off, or nothing is typed.
-- The hooks enforce this, not a line in this file (operator 2026-11-16, XTRM-802/XTRM-804): `checkpoint_warn.py`'s FINAL message requires the
-  checkpoint `handoff` to carry the goal prompt (key `goal`) and `open_promises[{promise,due_utc,timer_id}]`, and reads the session's bound issue
-  in state.db to say whether the newest GOAL PROMPT handoff is newer than its newest `decision` (it is not when the goal was left for after the
-  compaction); `post_compact.py` step 2 prints that saved goal prompt back for re-injection, with a WARNING naming both seqs when it is stale,
+  (`sb journal append <ref> --kind handoff`), compact, re-arm `/goal`. Before a window, hold `breakpoint` past it: call its
+  `breakpoint_hold` tool with `until` (`HH:MMZ`, 20 min after the window) and the reason. While held it sends no reminder and does
+  not compact, not even past its ceiling; clear your hold early with `{ clear: true }`. An agent's hold lasts at most 6 h; the
+  operator's own (`/breakpoint hold`) stands over it.
+- **Compact yourself** (operator, 2026-11-17): the manager and every lead decide when to compact, without waiting for the operator.
+  - **Claude Code:** the `breakpoint` mod (`packages/claude-breakpoint` in xtrm-dev/core, installed as `breakpoint@xtrm`) does it. It watches the bound issue for natural
+    breaks (a `result` or `handoff` entry, a merged PR, the issue closed or the claim released; two `milestone`s), and once the context is past
+    its floor (40%, 25% after an idle gap longer than the cache lifetime) and its cooldown (60 min and 15 turns) it reminds the session.
+    Call its `checkpoint_and_compact` tool with the handoff: `summary` (the handover itself: SHAs, windows, workers and reap conditions,
+    crons, monitors, questions, PRs), `goal`, `next`, `open_promises`, and `completed`/`blocked` lists. It writes the `handoff` entry through
+    `sb journal append` and compacts when the turn ends. Past its ceiling (75%) it asks at once. `/breakpoint` asks on demand. It runs in
+    any Claude Code session bound to an issue, workers included (a worker's own compaction rule is in `references/worker.md`).
+  - **Pi** (and Claude Code without the mod): after the handoff entry, run in one command, then end the turn (the detached shell types
+    `/compact` into your own pane once the turn is over):
+    ```
+    (setsid sh -c 'sleep 20; tmux send-keys -t "${TMUX_PANE:?}" -l /compact; sleep 1; tmux send-keys -t "${TMUX_PANE:?}" Enter' >/dev/null 2>&1 &)
+    ```
+    The command needs `tmux` outside a sandbox: if your shell runs sandboxed, run it with the sandbox off, or nothing is typed.
+  - After the compaction: in Claude Code the post-compact hook prints the resume checklist; a Pi session's resume nudge is below.
+- The checkpoint `handoff` carries the goal prompt (key `goal`) and `open_promises[{promise,due_utc,timer_id}]` (operator 2026-11-16,
+  XTRM-802/XTRM-804). With `breakpoint` installed its `checkpoint_and_compact` tool takes both as fields of the handoff (only `summary` and `next` are required, so name them); without the mod
+  nothing checks it before the compaction. `post_compact.py` step 2 prints that saved goal prompt back for re-injection, with a WARNING naming both seqs when it is stale,
   instead of asking for a rewrite after the compaction; `promise-check.py` (Stop) flags an "I will … <time or event>" promise with no later
   CronCreate and no journal entry naming its key time. Each of them resolves the session's own bound issue (`.substrate-issue`,
   `SUBSTRATE_ISSUE_REF`): a lead gets its workstream epic, never another issue's ref.
@@ -26,12 +36,12 @@ Read after every compaction, before a resume or a day-boundary handover.
   worktree with `pm_session.py init --issue <ref>` (kept out of git by `.git/info/exclude`); keep a long-TTL claim for the edit gate, renewed with `sb issue renew`.
 - **Session hooks** (operator, 2026-10-31) are part of the pack, in `project-management/hooks/`, wired by the operator in
   `~/.claude/settings.json` (`references/setup.md`, "8. Session hooks"). They act by the session role (`scripts/pm_role.py`: role file, launch role,
-  then name). Workers and reviewers get no checkpoint or resume steps.
-   - `checkpoint_warn.py` warns at the `checkpoint_thresholds` (default 70% EARLY, 85% FINAL) of the window and asks for ONE structured
-     `handoff` entry, the handover itself and no file (SHAs, windows, workers and reap conditions, crons, monitors, questions, PRs, goal prompt,
-     open promises, next action), verified against live state, then the self-compaction above.
-   - `promise-check.py` is the Stop hook for the promise rule above (settings: `promise_check_turns`, default 15, 0 = off; one reminder per promise); the operator wires it
-     next to `operator-questions.py --event stop` in the `Stop` block.
+  then name). Workers and reviewers get no resume steps from these hooks.
+   - Checkpoints come from the `breakpoint` mod (above), not a hook: ONE structured `handoff` entry, the handover itself and no file, its
+     lists in `summary` and its goal, next action and open promises in their own fields, verified against live state, then the compaction.
+   - Promises and operator questions come from the `operator-desk` mod (`packages/claude-operator-desk`): it flags a promise with no timer
+     and no journal entry, and an unanswered operator question, and its reminder rides on the next prompt. Without the mod,
+     `promise-check.py` (`promise_check_turns`, default 15) and `operator-questions.py` do the same as Stop hooks.
    - `post_compact.py` prints the resume steps after a compaction or a start, then the project's private `post_compact_extra` text file (its
      own fleet rules); with `post_compact_nudge` true it also types `post_compact_nudge_text` into `$TMUX_PANE`.
    - `action_gate.py` blocks the gated actions (merges, launches, attests, dispatches) until the session has re-read its role references.
@@ -50,8 +60,8 @@ Read after every compaction, before a resume or a day-boundary handover.
    - Install the PreToolUse guard `compress_guard.py` (matcher `mcp__bili__compress`) in `.claude/settings.local.json` before launch; until then
      make no `compress` call.
    - Recovery: `decompress {blockId, full: true, toFile}`.
-- **A Pi session compacts by the same rule as a Claude one:** `/compact` sent into its pane through tmux, by itself, its lead or the manager, at a
-  clear checkpoint. After compaction the session gets a resume nudge (`sb issue resume <ref>`, renew the claim with `sb issue renew <ref>`, report);
+- **A Pi session (or a Claude Code one without `breakpoint`) compacts at a clear checkpoint with `/compact` sent into its pane through tmux**,
+  by itself, its lead or the manager. After compaction the session gets a resume nudge (`sb issue resume <ref>`, renew the claim with `sb issue renew <ref>`, report);
   the sender's post-compaction steps include it.
 - Session crons survive compaction, not process exit. Background sleeps die at the task cap (30 min for Monitor, about 2 h for bash); use
   `systemd-run --user` transient units for durable timers.

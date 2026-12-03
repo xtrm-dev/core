@@ -171,6 +171,7 @@ status-board-keeper. "doc" = named in the doctrine text only (an agent reads it;
 | `PM_TIMEZONE` | `timezone` | IANA zone the window fields are written in | BA, TK, doc | `Europe/Paris` |
 | `PM_CI_WORKFLOW` | `ci_workflow` | CI workflow file of the delivery repo | BA | `ci.yml` |
 | `PM_OPERATOR_QUESTION_TURNS` | `operator_question_turns` | operator-silent turns before the operator-question reminder (default `5`, `0` = hook off). The hook acts only for a session whose cwd is inside `repo_dir`/`match_dirs`, or with `PM_PROJECT` set; addressing names come from `operator_names`/`operator_handle` | hook | `5` |
+| `PM_PROMISE_CHECK_TURNS` | `promise_check_turns` | turns before `promise-check.py` reminds about a promise with no timer and no journal entry (default `15`, `0` = hook off); managers and leads only | hook | `15` |
 | `PM_QUESTION_OWNER` | `question_owner` | Status board `questions/<owner>` doc of this session (default: `manager` for the manager, so its successor inherits the doc; else the session name without its `<repo>-xt-<runtime>-` prefix, e.g. `SB-120-api-lead`) | hook, CLI | `SB-120-api-lead` |
 | `PM_MANAGER_ISSUE` | `manager_issue` | Substrate issue whose claim holder keeps the manager role while two managers are live; the manager claims it (default: `epic`) | hooks, routing | `SB-100` |
 | `PM_CLAIM_TTL_MS` | `claim_ttl_ms` | claim TTL the session hooks use and advise, in ms (default `3600000`) | hooks | `3600000` |
@@ -193,11 +194,9 @@ status-board-keeper. "doc" = named in the doctrine text only (an agent reads it;
 | `PM_GATED_COMMANDS` | `gated_commands` | `[regex]` | Bash commands blocked until the references are read and the pending check passes (default: `gh pr merge`, `xt claude` or `xt pi` launches, `sb issue attest`) | hooks |
 | `PM_GATED_TOOLS` | `gated_tools` | `[fnmatch]` | tool names gated the same way (default `Agent`, `*specialist_dispatch`) | hooks |
 | `PM_POST_COMPACT_NUDGE` | `post_compact_nudge` | bool | the post-compact hook also types `post_compact_nudge_text` into `$TMUX_PANE` (default `false`) | hooks |
-| `PM_CHECKPOINT_THRESHOLDS` | `checkpoint_thresholds` | `[fraction]` | context fractions of the EARLY and FINAL checkpoint warnings (default `[0.70, 0.85]`) | hooks |
 | `PM_OPERATOR_NAMES` | `operator_names` | `[name]` | every name that identifies the operator: the lane matches comment authors against it (lower case), the question hook treats it as addressing the operator. Default `[operator_name]` | BA (lane), hook |
 | `PM_GOAL_REFS` | `goal_refs` | `[text]` | further pointers to the common goal, printed as they are | hooks, doc |
 | `PM_LAUNCH_ROLES` | `launch_roles` | `{launch role: role}` | launch role (specialist name) -> pack role, merged over the defaults (`manager`, `lead`, `board-helper`, alias `board-audit-runner`) | all |
-| `PM_TOOLS_REMINDER_THRESHOLDS` | `tools_reminder_thresholds` | `[fraction]` | context fractions at which `checkpoint_warn.py` adds the role's tool cards (default `[0.35, 0.60]`; `[]` off); manager, leads, workers | hooks |
 | `PM_TOOL_CARDS_EXTRA` | `tool_cards_extra` | `{role or "all": [line]}` | the project's own tool cards, added to the pack's (`scripts/pm_tools.py`): for example the project's production-change rule | hooks, `pm_session.py` |
 | `PM_MATCH_DIRS` | `match_dirs` | `[path]` | extra directories that belong to the project (project choice, routing) | all |
 | `PM_AGENT_HOST_INFO` | `agent_host_info` | path | the agent host's info file (default `~/.xtrm/run/agent-host.json`; env `XTRM_AGENT_HOST_URL` overrides the URL) | PM, BA (lane), TK |
@@ -339,8 +338,10 @@ The pack ships four Claude Code hooks in `project-management/hooks/`. The operat
 |---|---|---|
 | `post_compact.py` | `SessionStart` (`compact`, `startup`) | prints the role's resume steps, then the text of `post_compact_extra`; types `post_compact_nudge_text` into the pane when `post_compact_nudge` is true |
 | `action_gate.py` | `SessionStart`, `PreToolUse` (`Bash\|Agent\|.*specialist_dispatch`), `PostToolUse` (`Read`) | blocks the `gated_commands` and `gated_tools` until the session has read its `refread_files` (reset at start and after compaction), and runs the pending-message guard |
-| `checkpoint_warn.py` | `PostToolUse` (`*`), `UserPromptSubmit` | warns at each `checkpoint_thresholds` fraction of the context window and asks for one structured `handoff` entry, then a self-compaction (`references/continuity.md`); adds the role's tool cards at each `tools_reminder_thresholds` fraction |
-| `operator-questions.py` | `UserPromptSubmit`, `Stop` | the operator-question reminder (SKILL.md rule 15) |
+| `operator-questions.py` | `UserPromptSubmit`, `Stop` | optional, superseded by the `operator-desk` mod: the operator-question reminder (SKILL.md rule 15) |
+| `promise-check.py` | `Stop` (and optionally `UserPromptSubmit` with `--event prompt`) | optional, superseded by the `operator-desk` mod: flags a promise to the operator bound to a time or event with no later `CronCreate` and no journal entry naming its key time |
+
+Checkpoints and self-compaction are not a hook: install the `breakpoint` mod (`packages/claude-breakpoint`) in Claude Code sessions (`references/continuity.md`). Operator questions and promises come from the `operator-desk` mod (`packages/claude-operator-desk`), which ports `operator-questions.py` and `promise-check.py` with reminders that ride on the next prompt instead of costing a turn; the two Python hooks still ship for a session without the mod, and `pm_check.py --hooks` no longer requires them. `scripts/remove_pm_hooks.py` removes their entries (and any `checkpoint_warn.py` one) from settings: a dry run by default, `--apply` writes the change after saving a `.bak`. A settings block that still wires `checkpoint_warn.py` points at a file that no longer exists: remove those two entries (`pm_check.py --hooks` reports them as STALE).
 
 The pending-message guard: before a gated action, the items pending for this session (routed operator comments not
 yet delivered, open operator questions it owns), younger than `pending_max_age_s`, are shown once in a deny. A retry
@@ -365,15 +366,7 @@ Wire them with this block (replace `<pack>` with the pack directory; merge it wi
       {"matcher": "Bash|Agent|.*specialist_dispatch", "hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/action_gate.py --event pre"}]}
     ],
     "PostToolUse": [
-      {"matcher": "Read", "hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/action_gate.py --event post"}]},
-      {"matcher": "*", "hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/checkpoint_warn.py"}]}
-    ],
-    "UserPromptSubmit": [
-      {"hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/checkpoint_warn.py"},
-                 {"type": "command", "command": "python3 <pack>/project-management/hooks/operator-questions.py --event prompt"}]}
-    ],
-    "Stop": [
-      {"hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/operator-questions.py --event stop"}]}
+      {"matcher": "Read", "hooks": [{"type": "command", "command": "python3 <pack>/project-management/hooks/action_gate.py --event post"}]}
     ]
   }
 }

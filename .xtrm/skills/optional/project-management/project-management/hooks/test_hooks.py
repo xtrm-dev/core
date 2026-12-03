@@ -1,4 +1,4 @@
-"""Tests for hooks/post_compact.py, hooks/action_gate.py and hooks/checkpoint_warn.py. No network, no sb, no tmux."""
+"""Tests for hooks/post_compact.py and hooks/action_gate.py. No network, no sb, no tmux."""
 import io
 import json
 import os
@@ -18,13 +18,12 @@ import pm_question  # noqa: E402
 import pm_hook_common as common  # noqa: E402
 import post_compact  # noqa: E402
 import action_gate  # noqa: E402
-import checkpoint_warn  # noqa: E402
 
 CLEARED = ("PM_PROJECT", "XTMUX_AGENT_ROLE", "PM_GOAL_DOC", "PM_JIRA_EPIC", "PM_GOAL_REFS", "PM_LAUNCH_ROLES",
            "SUBSTRATE_HOLDER", "XTRM_SESSION_NAME", "SUBSTRATE_ISSUE_REF", "TMUX_PANE", "XTRM_ROLE",
-           "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "ANTHROPIC_BASE_URL", "PM_CLAIM_TTL_MS", "PM_EPIC", "PM_MANAGER_ISSUE",
+           "PM_CLAIM_TTL_MS", "PM_EPIC", "PM_MANAGER_ISSUE",
            "PM_LANE_DIR", "PM_REFREAD_FILES", "PM_GATED_COMMANDS", "PM_GATED_TOOLS", "PM_POST_COMPACT_EXTRA",
-           "PM_POST_COMPACT_NUDGE", "PM_POST_COMPACT_NUDGE_TEXT", "PM_PENDING_MAX_AGE_S", "PM_CHECKPOINT_THRESHOLDS",
+           "PM_POST_COMPACT_NUDGE", "PM_POST_COMPACT_NUDGE_TEXT", "PM_PENDING_MAX_AGE_S",
            "PM_STATUS_BOARD_SITE", "PM_QUESTION_OWNER", "PM_ROUTE_ROLES", "PM_OPERATOR_QUESTION_REFS", "SUBSTRATE_DB")
 
 
@@ -168,8 +167,7 @@ def test_no_project_is_silent(env, tmp_path):
 def test_no_project_subprocess_exits_zero_silently(env, tmp_path):
     env.role_file("manager")
     e = {**os.environ, "PM_CONFIG": str(tmp_path / "missing.json")}
-    for script, args in (("post_compact.py", ["--mode", "compact"]), ("action_gate.py", ["--event", "pre"]),
-                         ("checkpoint_warn.py", [])):
+    for script, args in (("post_compact.py", ["--mode", "compact"]), ("action_gate.py", ["--event", "pre"])):
         r = subprocess.run([sys.executable, str(HOOKS / script), *args], input=json.dumps({"cwd": str(env.wt)}),
                            text=True, capture_output=True, env=e, cwd=str(env.wt), timeout=30)
         assert r.returncode == 0 and r.stdout == "" and r.stderr == "", (script, r)
@@ -423,91 +421,6 @@ def test_pending_guard_source_error_fails_open(env, monkeypatch):
     assert pre(env) == ""
 
 
-# ---------------------------------------------------------------- checkpoint_warn
-def transcript(env, used, model="m1"):
-    p = env.tmp / "t.jsonl"
-    p.write_text(json.dumps({"message": {"role": "assistant", "model": model,
-                                         "usage": {"input_tokens": used, "output_tokens": 0}}}) + "\n")
-    return str(p)
-
-
-def warn(env, used, event="PostToolUse"):
-    feed(env.mp, {"cwd": str(env.wt), "session_id": "s1", "hook_event_name": event,
-                  "transcript_path": transcript(env, used)})
-    out = io.StringIO()
-    checkpoint_warn.run(out)
-    pm_config._RAW = pm_config._CACHE = None
-    return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"] if out.getvalue() else ""
-
-
-def test_checkpoint_thresholds_fire_once_and_rearm(env, monkeypatch):
-    env.role_file("manager")
-    env.set(tools_reminder_thresholds=[])
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    assert warn(env, 50_000) == ""
-    early = warn(env, 72_000)
-    assert "CONTEXT CHECKPOINT (EARLY)" in early
-    assert warn(env, 74_000) == ""
-    assert "CONTEXT CHECKPOINT (FINAL)" in warn(env, 86_000)
-    assert warn(env, 90_000) == ""
-    assert warn(env, 20_000) == ""                       # compacted: re-armed
-    assert "EARLY" in warn(env, 71_000)
-
-
-def test_checkpoint_thresholds_from_config(env, monkeypatch):
-    env.role_file("lead")
-    env.set(checkpoint_thresholds=[0.5], tools_reminder_thresholds=[])
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    assert "FINAL" in warn(env, 55_000)
-
-
-def test_checkpoint_ref_fallback(env, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    env.role_file("manager")
-    env.set(manager_issue="EP-3", tools_reminder_thresholds=[])
-    assert "handoff entry on EP-3 (the manager issue from the project config" in warn(env, 80_000)
-    env.role_file("lead")
-    msg = warn(env, 99_000)
-    assert "bind your own epic first" in msg and "EP-3" not in msg
-    (env.wt / ".substrate-issue").write_text("EP-8\n")
-    (env.home / ".local" / "state" / "xtrm-pm-hooks" / "ctx-warn" / "s1.json").unlink()
-    assert "handoff entry on EP-8:" in warn(env, 80_000)
-
-
-def test_checkpoint_skips_workers_and_no_project(env, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    env.role_file("worker")
-    out = warn(env, 90_000)
-    assert "CHECKPOINT" not in out and "TOOLS CHECK" in out  # a worker gets the tools reminder only
-    env.role_file("manager")
-    env.set(repo_dir=str(env.tmp / "elsewhere"))
-    assert warn(env, 90_000) == ""
-
-
-def test_tools_reminder_fires_once_per_threshold_and_rearms(env, monkeypatch):
-    env.role_file("lead")
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    assert warn(env, 20_000) == ""
-    first = warn(env, 36_000)
-    assert "TOOLS CHECK at 36% context (lead)" in first and "journal-search" in first and "pr-reviewer" in first
-    assert "--help" in first  # the journal-search card states the discovery rule, not a fixed flag set
-    assert warn(env, 40_000) == ""
-    assert "TOOLS CHECK" in warn(env, 61_000)
-    assert "EARLY" in warn(env, 71_000) and "TOOLS CHECK" not in warn(env, 72_000)
-    assert warn(env, 15_000) == ""                       # compacted: re-armed
-    assert "TOOLS CHECK" in warn(env, 36_000)
-
-
-def test_tools_reminder_off_and_project_extra(env, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    env.role_file("worker")
-    env.set(tools_reminder_thresholds=[0.35], tool_cards_extra={"all": ["make targets: production only through make"]})
-    assert "make targets: production only through make" in warn(env, 40_000)
-    env.role_file("board_helper")
-    env.set(tools_reminder_thresholds=[0.35])
-    assert warn(env, 90_000) == ""                       # the board helper runs on pi; no reminder from this hook
-
-
 # ---------------------------------------------------------------- goal and promises (XTRM-804)
 GOAL_DB_SCHEMA = """
 CREATE TABLE projects (id TEXT PRIMARY KEY, prefix TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at INT);
@@ -547,55 +460,6 @@ def goal_row(seq, text, **extra):
 
 def decision(seq, summary="a decision"):
     return (seq, "decision", {"summary": summary})
-
-
-def test_checkpoint_final_demands_the_goal_and_says_it_is_missing(env, monkeypatch):
-    env.role_file("manager")
-    goal_db(env, [decision(4)])
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    msg = warn(env, 90_000)
-    assert "GOAL PROMPT, in this SAME handoff entry" in msg
-    assert "open_promises[{promise, due_utc, timer_id}]" in msg
-    assert "GOAL: NOT satisfied — no GOAL PROMPT handoff on this issue" in msg
-    assert "seq 4" in msg
-    assert "OPEN PROMISES: none recorded in the goal handoff" in msg
-
-
-def test_checkpoint_final_reports_a_satisfied_goal_and_its_promises(env, monkeypatch):
-    env.role_file("lead")
-    goal_db(env, [decision(4), goal_row(9, "LEAD of EP-7: ship the hooks.",
-                                       open_promises=[{"promise": "ask about E1", "due_utc": "2026-11-16T18:00Z",
-                                                       "timer_id": "4d01d735"}])])
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    msg = warn(env, 90_000)
-    assert "GOAL: satisfied now — GOAL PROMPT handoff seq 9" in msg
-    assert "newer than the newest decision (seq 4)" in msg
-    assert "OPEN PROMISES carried: ask about E1 (due 2026-11-16T18:00Z, timer 4d01d735)" in msg
-
-
-def test_checkpoint_final_flags_a_goal_older_than_the_newest_decision(env, monkeypatch):
-    env.role_file("manager")
-    goal_db(env, [goal_row(3, "GOAL before the last decisions"), decision(8, "later")])
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    msg = warn(env, 90_000)
-    assert "GOAL: NOT satisfied — the newest GOAL PROMPT handoff is seq 3" in msg
-    assert "the newest decision is seq 8" in msg
-
-
-def test_checkpoint_early_does_not_run_the_goal_check(env, monkeypatch):
-    env.role_file("manager")
-    goal_db(env, [decision(4)])
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    msg = warn(env, 72_000)
-    assert "CONTEXT CHECKPOINT (EARLY)" in msg and "GOAL: " not in msg
-
-
-def test_checkpoint_goal_check_is_unverified_without_a_store(env, monkeypatch):
-    env.role_file("manager")
-    env.mp.setenv("SUBSTRATE_DB", str(env.tmp / "absent.db"))
-    (env.wt / ".substrate-issue").write_text("EP-7\n")
-    monkeypatch.setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
-    assert "GOAL: unverified" in warn(env, 90_000)
 
 
 def test_post_compact_warns_when_the_saved_goal_is_stale(env):

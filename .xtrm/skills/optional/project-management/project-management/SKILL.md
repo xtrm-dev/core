@@ -143,8 +143,8 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
 14. **Status board** (operator, 2026-10-26; skill `status-board-keeper`): one page, data changed only through its store by the `status_board_sync` timer
     and the keeper (an hourly Haiku subagent given the cycle's verified facts). Never a republish or a daily page. The keeper copies, never judges.
 15. **Pending operator items are Status board `questions` rows** (operator, 2026-10-28): doc `<manager or lead name>`, rows `{id, ref, by, q, rec, why}`,
-    one row per question, refreshed after 5 turns without follow-up, removed once answered. `hooks/operator-questions.py` (XTRM-763) reminds after N
-    silent turns (`operator_question_turns`, default 5) and names `scripts/pm_question.py add|refresh|close --ref <ref> --q <text> --rec <text>`, which
+    one row per question, refreshed after 5 turns without follow-up, removed once answered. The `operator-desk` mod (or, without it,
+    `hooks/operator-questions.py`, XTRM-763) reminds after N silent turns (default 5) and names `scripts/pm_question.py add|refresh|close --ref <ref> --q <text> --rec <text>`, which
     writes the Substrate blocker/decision AND the row. Cron prompts start with `[cron`.
 16. **Worker audits and research become review pages** (operator, 2026-10-28, 2026-10-31): skill `here-now`, never a Claude artifact; the project's visual
     style skill (light grey page, white cards). Point the `questions` row at it; a file path is not a deliverable.
@@ -205,7 +205,7 @@ operator talk, cleanup, handoff, merge lists) are `references/manager.md` §1-§
      `finding` on the project epic. The manager keeps or drops it from that measurement. A session started without the variable says so in its first
      journal entry.
    - Every ~3 h rank sessions by cost (`ccusage`, top 6) and act on the top one. The manager and leads compact at a clear checkpoint (a decision batch, a
-     window close, a handoff entry), never mid-window; context size (~150k) is a cue to find the checkpoint, not a trigger. A lead whose context may be
+     window close, a handoff entry), never mid-window; in Claude Code the `breakpoint` mod finds the checkpoint (a natural break past its 40% floor; at its 75% ceiling, the next quiet point), elsewhere context size (~150k) is a cue to find one, not a trigger. A lead whose context may be
      rotted rotates at a checkpoint: handoff entry first, then a fresh session.
    - When only time-gated work remains, arm ONE background wake and end the turn. Re-homed duties carry their premises as UNVERIFIED: check the one
      load-bearing premise with one command; drop the duty when stale.

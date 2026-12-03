@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tool cards: the one source of "which tools you use, when, and how" for each pack role.
 
-Read by pm_session.py (show, tools), the post-compact hook and the checkpoint hook's tools reminder, so the cards never
+Read by pm_session.py (show, tools) and the post-compact hook, so the cards never
 diverge. A card is one line: the tool, when to use it, the command. A project adds its own lines with the setting
 tool_cards_extra ({role or "all": [line]}); the pack holds no instance data.
 
@@ -79,8 +79,8 @@ def cards(role: str) -> list[str]:
     return out
 
 
-def block(role: str, head: str = "TOOLS") -> list[str]:
-    return [f"{head} ({role}): use them; each line says when"] + [f"  - {c}" for c in cards(role)]
+def block(role: str) -> list[str]:
+    return [f"TOOLS ({role}): use them; each line says when"] + [f"  - {c}" for c in cards(role)]
 
 
 def main(argv: list[str]) -> int:

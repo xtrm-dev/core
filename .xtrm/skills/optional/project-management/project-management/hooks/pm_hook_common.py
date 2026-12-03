@@ -1,4 +1,4 @@
-"""Shared plumbing for the project-management session hooks (post_compact, action_gate, checkpoint_warn).
+"""Shared plumbing for the project-management session hooks (post_compact, action_gate, promise-check).
 
 - Settings come from scripts/pm_config.py (env > config file > default). A config error never crashes a hook: the
   setting helpers below fall back to the default.
