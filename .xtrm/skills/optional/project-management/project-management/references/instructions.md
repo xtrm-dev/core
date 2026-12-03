@@ -192,7 +192,7 @@ same-scope follow-up may stay, at most three issues).
 | `action_gate.py` | before gated commands | blocks until the references are read; shows pending messages once |
 | `breakpoint` (mod, not a hook) | at a natural break past 40 % of context; at once past 75 % | one `handoff` entry through `checkpoint_and_compact`, then the compaction (`references/continuity.md`) |
 | `operator-desk` (mod; without it `operator-questions.py`) | each turn | reminds about an unanswered operator question |
-| `operator-desk` (mod; without it `promise-check.py`) | when a turn ends | after `promise_check_turns` turns, reminds once about a promise bound to a time or event with no timer and no journal entry |
+| `operator-desk` (mod; without it `promise-check.py`) | on the next prompt (the Python hook: when a turn ends) | reminds once about a promise bound to a time or event with no timer and no journal entry: after 5 turns with the mod (its own setting), after `promise_check_turns` turns with the Python hook |
 
 **Handover** (`references/handover.md`): the outgoing manager settles, collects reports, writes the handoff, launches its
 successor with `--role manager`, hands over crons and the claim on `manager_issue` in order, and exits; the successor reaps

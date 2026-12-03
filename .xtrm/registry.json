@@ -1029,7 +1029,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/continuity.md": {
-          "hash": "5940903e49fa65c5303715fa5c5ea146b06a251dde3a824be31c279c66055ad2",
+          "hash": "cc6674c785b16e1308b4d5ae00c0b01c6eaa6f115203c6d7b63fe0d571d09c29",
           "version": "0.15.3"
         },
         "project-management/project-management/references/eval.md": {
@@ -1041,7 +1041,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "6f151866c82c5fe9337f21e5bf1538138300304643bf7100d829a99158215df0",
+          "hash": "2e6ba232d9df9f88fbc81cb8c32a7a5244cbb5a96704688e8278687fd0d6c2e8",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
@@ -1085,7 +1085,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_check.py": {
-          "hash": "065d67f3ed75a4e749c4dfda857d4186404dab9c01cc2f041c3cc0c65536ddd3",
+          "hash": "2dd0665f723d83fd90fcb921a162c98b2292de45fa5ec8c727529ea61f2f6eb6",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_config.py": {
@@ -1121,7 +1121,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/remove_pm_hooks.py": {
-          "hash": "4e96214a38a2143b8ce20ddaac0df692245b40c12876b290b60fb1498ca509c4",
+          "hash": "9097533d77834056d46003b21786cfffcec9ca321abb15fb1bcb2094d7c4f535",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/route_target.py": {

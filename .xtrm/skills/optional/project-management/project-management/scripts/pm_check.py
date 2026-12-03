@@ -142,7 +142,7 @@ HOOKS = [
     ("action_gate.py", "PostToolUse", "Read", "--event post"),
 ]
 # Hook files the pack no longer ships, and what took their place: a settings entry still naming one is STALE.
-RETIRED_HOOKS = {"checkpoint_warn.py": "the breakpoint mod (claude-mods marketplace); remove the entry"}
+RETIRED_HOOKS = {"checkpoint_warn.py": "the breakpoint mod (breakpoint@xtrm, packages/claude-breakpoint); remove the entry"}
 # Per-project state that two projects must never share: they would overwrite each other.
 UNIQUE_KEYS = ("lane_dir", "state_dir", "status_board_state_dir", "status_board_site", "repo_dir")
 

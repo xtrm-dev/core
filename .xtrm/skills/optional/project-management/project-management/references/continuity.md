@@ -11,7 +11,7 @@ Read after every compaction, before a resume or a day-boundary handover.
   not compact, not even past its ceiling; clear your hold early with `{ clear: true }`. An agent's hold lasts at most 6 h; the
   operator's own (`/breakpoint hold`) stands over it.
 - **Compact yourself** (operator, 2026-11-17): the manager and every lead decide when to compact, without waiting for the operator.
-  - **Claude Code:** the `breakpoint` mod (claude-mods marketplace, `plugins/breakpoint`) does it. It watches the bound issue for natural
+  - **Claude Code:** the `breakpoint` mod (`packages/claude-breakpoint` in xtrm-dev/core, installed as `breakpoint@xtrm`) does it. It watches the bound issue for natural
     breaks (a `result` or `handoff` entry, a merged PR, the issue closed or the claim released; two `milestone`s), and once the context is past
     its floor (40%, 25% after an idle gap longer than the cache lifetime) and its cooldown (60 min and 15 turns) it reminds the session.
     Call its `checkpoint_and_compact` tool with the handoff: `summary` (the handover itself: SHAs, windows, workers and reap conditions,
@@ -26,7 +26,7 @@ Read after every compaction, before a resume or a day-boundary handover.
     The command needs `tmux` outside a sandbox: if your shell runs sandboxed, run it with the sandbox off, or nothing is typed.
   - After the compaction: in Claude Code the post-compact hook prints the resume checklist; a Pi session's resume nudge is below.
 - The checkpoint `handoff` carries the goal prompt (key `goal`) and `open_promises[{promise,due_utc,timer_id}]` (operator 2026-11-16,
-  XTRM-802/XTRM-804). With `breakpoint` installed its `checkpoint_and_compact` tool asks for both as fields of the handoff; without the mod
+  XTRM-802/XTRM-804). With `breakpoint` installed its `checkpoint_and_compact` tool takes both as fields of the handoff (only `summary` and `next` are required, so name them); without the mod
   nothing checks it before the compaction. `post_compact.py` step 2 prints that saved goal prompt back for re-injection, with a WARNING naming both seqs when it is stale,
   instead of asking for a rewrite after the compaction; `promise-check.py` (Stop) flags an "I will … <time or event>" promise with no later
   CronCreate and no journal entry naming its key time. Each of them resolves the session's own bound issue (`.substrate-issue`,
