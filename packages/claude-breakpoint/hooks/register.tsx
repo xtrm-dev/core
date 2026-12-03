@@ -311,6 +311,31 @@ const requestCheckpoint = async ($: EngineInterface): Promise<void> => {
   $.clock.after(0, () => void $.prompt.submit({ text }))
 }
 
+// A compaction happened: restart the cooldown, drop the queue and the breaks.
+// Both session.compact and PostCompact land here; a second call within a
+// minute keeps the token counts the first one had.
+const markCompacted = async (
+  $: EngineInterface,
+  tokens: { before: number | null; after: number | null } | null,
+): Promise<void> => {
+  const now = await $.clock.now()
+  await update($, policyAtom, p => {
+    const isRepeat = p.lastCompactAt !== null && now - p.lastCompactAt < 60_000
+
+    return {
+      ...p,
+      lastCompactAt: now,
+      turnsSince: 0,
+      lastTokensBefore: tokens ? tokens.before : isRepeat ? p.lastTokensBefore : null,
+      lastTokensAfter: tokens ? tokens.after : isRepeat ? p.lastTokensAfter : null,
+      queued: null,
+      nudgedScore: 0,
+      ceilingNudges: 0,
+    }
+  })
+  await update($, breaksAtom, () => [])
+}
+
 export const register: Register = (on, options) => {
   settings = settingsFrom(options)
 
@@ -594,18 +619,18 @@ export const register: Register = (on, options) => {
   on('session.compact', async ($, e, next) => {
     const res = await next(e)
     if (e.agentId || e.trigger === 'precompute' || res.skip !== undefined) return res
-    const now = await $.clock.now()
-    await update($, policyAtom, p => ({
-      ...p,
-      lastCompactAt: now,
-      turnsSince: 0,
-      lastTokensBefore: res.tokensBefore ?? null,
-      lastTokensAfter: res.tokensAfter ?? null,
-      queued: null,
-      nudgedScore: 0,
-      ceilingNudges: 0,
-    }))
-    await update($, breaksAtom, () => [])
+    await markCompacted($, { before: res.tokensBefore ?? null, after: res.tokensAfter ?? null })
+
+    return res
+  }).catch(($, e, next) => next(e))
+
+  // The engine raises PostCompact after every compaction of the main
+  // conversation, past any plugin that answers session.compact above this one
+  // (the built-in sec-default seats itself outermost on a machine with managed
+  // settings), so the cooldown and the queue reset either way.
+  on('classic.PostCompact', async ($, e, next) => {
+    const res = await next(e)
+    if (!e.agent_id) await markCompacted($, null)
 
     return res
   }).catch(($, e, next) => next(e))
