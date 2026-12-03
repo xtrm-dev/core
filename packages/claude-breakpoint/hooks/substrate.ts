@@ -4,7 +4,8 @@ import type { Candidate, Claim, IssueView, JournalRow, PrRow } from '../types'
 import { sbJson } from './sb'
 
 // Refs go into argv; anything outside this set is refused.
-const SAFE_REF = /^[A-Za-z0-9._:-]{1,80}$/
+// A leading letter or digit: a ref never reads as an option.
+const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/
 
 export const isSafeRef = (ref: string): boolean => SAFE_REF.test(ref)
 
@@ -51,7 +52,9 @@ let projects: Map<string, string> | null = null
 // sb accepts a ref from a project other than the checkout's.
 export async function projectIdOf($: EngineInterface, place: string | undefined, ref: string): Promise<string | undefined> {
   if (!projects) {
-    const list = await sbJson<{ id: string; prefix: string }[]>($, ['project', 'list'], place).catch(() => [])
+    // A failed read is not cached: the next call asks again.
+    const list = await sbJson<{ id: string; prefix: string }[]>($, ['project', 'list'], place).catch(() => null)
+    if (!list) return undefined
     projects = new Map(list.map(p => [p.prefix.toUpperCase(), p.id]))
   }
 

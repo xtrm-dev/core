@@ -444,6 +444,8 @@ export const register: Register = (on, options) => {
     if (!summary || !nextAction) return { deny: 'summary and next are required; nothing was recorded or queued.' }
     const asked = str(input.ref)
     if (asked && isSafeRef(asked) && asked !== (await read($, refAtom))) {
+      const found = await readIssue($, await placeOf($), asked, await $.clock.now()).catch(() => null)
+      if (!found) return { deny: `issue ${asked} was not found; nothing was recorded or queued.` }
       await update($, refAtom, () => asked)
       await refresh($)
     }
@@ -482,7 +484,7 @@ export const register: Register = (on, options) => {
     if (e.tool === 'Bash') {
       const cmd = e.command
       const touchesSb = /(^|[\s;&|(])sb\s/.test(cmd)
-      const merge = cmd.match(/\bgh\s+pr\s+merge(?:\s+([^\s-]\S*))?/)
+      const merge = cmd.match(/(?:^|[;&|(\n])\s*gh\s+pr\s+merge(?:\s+([^\s-]\S*))?/)
       if (ok && merge) {
         const n = merge[1]?.match(/(\d+)\/?$/)?.[1]
         const now = await $.clock.now()

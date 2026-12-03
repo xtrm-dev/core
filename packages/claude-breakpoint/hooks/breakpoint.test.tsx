@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import type { BreakEvent, Policy } from '../types'
 import { DEFAULTS, evaluate, parseHold } from './policy'
+import { isSafeRef } from './substrate'
 
 const MIN = 60_000
 
@@ -342,4 +343,9 @@ test('the agent holds breakpoint with its tool; a person hold outranks it', asyn
   await $.command.run({ ...cmd, args: 'hold 19:00Z' })
   expect((await hold({ clear: true })).deny).toContain('person')
   expect((await hold({ until: '18:00Z', reason: 'shorter' })).text).toContain('that hold stands')
+})
+
+test('a ref that could read as an option or a shell word is refused', () => {
+  for (const ok of ['CORE-2877', 'xtrm-12', 'iss:abc.1']) expect(isSafeRef(ok)).toBe(true)
+  for (const bad of ['--help', '-x', 'a b', 'a;rm', '$(x)', '', 'x'.repeat(81)]) expect(isSafeRef(bad)).toBe(false)
 })

@@ -6,7 +6,8 @@ import { sbJson, sbPlace } from './sb'
 import { detectQuestions, dueAt, extractPromises, isInjectedText, promiseVerdict, shellQuote } from './detect'
 
 const PANE = 'operator-desk'
-const SAFE_REF = /^[A-Za-z0-9._:-]{1,80}$/
+// A leading letter or digit: a ref never reads as an option.
+const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/
 
 const INITIAL_DESK: Desk = {
   role: 'worker',
@@ -270,11 +271,11 @@ const openPromises = (ps: readonly Promise_[], desk: Desk): Promise_[] =>
   ps.filter(p => !desk.dismissed.includes(p.qid) && p.timerAt === null && p.journalAt === null && p.keptAt === null)
 
 const questionCommand = async ($: EngineInterface, q: Question, stale: boolean): Promise<string> => {
-  const script = `${await packDir($)}/scripts/pm_question.py`
-  if (stale) return `python3 ${script} refresh --id ${q.qid}`
+  const script = shellQuote(`${await packDir($)}/scripts/pm_question.py`)
+  if (stale) return `python3 ${script} refresh --id=${shellQuote(q.qid)}`
   const ref = q.ref || boundRef || '<issue-ref>'
 
-  return `python3 ${script} add --id ${q.qid} --ref ${shellQuote(ref)} --q ${shellQuote(q.q)} --rec ${shellQuote(q.rec || '<your recommendation>')}`
+  return `python3 ${script} add --id=${shellQuote(q.qid)} --ref=${shellQuote(ref)} --q=${shellQuote(q.q)} --rec=${shellQuote(q.rec || '<your recommendation>')}`
 }
 
 // The reminder the agent reads on its next prompt: what pm_question.py files,
@@ -346,11 +347,15 @@ const answer = async ($: EngineInterface, q: Question, text: string): Promise<vo
   if (!reply) return
   if (q.source === 'journal' && q.ref) {
     const run = await $.process.run(
-      ['python3', `${await packDir($)}/scripts/pm_question.py`, 'close', '--ref', q.ref, '--id', q.qid, '--answer', reply],
+      ['python3', `${await packDir($)}/scripts/pm_question.py`, 'close', `--ref=${q.ref}`, `--id=${q.qid}`, `--answer=${reply}`],
       { timeoutMs: 30_000, ...(cwd ? { cwd } : {}) },
     )
     if (run.exitCode !== 0) {
       $.ui.toast(`Answer sent to the agent; closing ${q.qid} failed: ${(run.stderr || run.stdout).trim().slice(0, 120)}`)
+      // The journal still holds it open: the agent closes it, and the desk keeps it until then.
+      sendLater($, `Answer to "${q.q}" (${q.qid}): ${reply}\n[operator-desk] Closing it in the journal failed; close it with pm_question.py close --ref=${q.ref} --id=${q.qid}.`)
+
+      return
     }
   }
   await update($, questionsAtom, all => all.filter(x => x.qid !== q.qid))
