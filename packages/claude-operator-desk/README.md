@@ -29,6 +29,14 @@ They go only to the roles in *Roles reminded* (default `manager,lead`, from `pm_
 
 The mod tells your prompts from injected ones by the engine's prompt origin, plus the Python hook's prefix list for text typed into a pane. A question's board row counts as current when the session saw `pm_question.py add` or `refresh` for it, or when its blocker was filed within the window. The mod doesn't read the here.now board itself.
 
+## When the agent clears an item
+
+The reminders give each item's id. The agent calls `mcp__operator-desk__resolve` with that id, an outcome and a one-line reason when it can vouch for the item:
+- a promise: `kept`, `dropped`, or `not_a_promise` when the sentence was never a commitment;
+- a question taken from chat: `not_a_question`.
+
+An operator blocker filed in the journal is refused: only your answer closes it. Each cleared item is listed under *Cleared by the agent* in the pane, with the reason and an **Undo** button that puts it back.
+
 ## Needs
 
 `sb` on the PATH. Substrate is read live through `sb … --json`, which forwards to the Substrate server (`sb remote`), never from a local `state.db`. sb runs in the session's folder when the server maps that checkout, else in your core checkout (setting *Substrate checkout*).

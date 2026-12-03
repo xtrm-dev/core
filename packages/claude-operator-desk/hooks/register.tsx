@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Desk, Promise_, Question } from '../types'
+import type { Desk, Promise_, Question, Resolution, ResolveOutcome } from '../types'
 import { sbJson, sbPlace } from './sb'
 import { detectQuestions, dueAt, extractPromises, isInjectedText, promiseVerdict, shellQuote } from './detect'
 
@@ -23,6 +23,11 @@ const INITIAL_DESK: Desk = {
 const questionsAtom = atom({ plugin: 'operator-desk', key: 'questions' } as const, [], { shape: 'questions-1' })
 const promisesAtom = atom({ plugin: 'operator-desk', key: 'promises' } as const, [], { shape: 'promises-2' })
 const deskAtom = atom({ plugin: 'operator-desk', key: 'desk' } as const, INITIAL_DESK, { shape: 'desk-1' })
+const resolvedAtom = atom({ plugin: 'operator-desk', key: 'resolved' } as const, [] as Resolution[], { shape: 'resolved-1' })
+
+const RESOLVE_TOOL = 'resolve'
+const RESOLVE_TOOL_ID = `mcp__operator-desk__${RESOLVE_TOOL}`
+const OUTCOMES: readonly ResolveOutcome[] = ['kept', 'dropped', 'not_a_promise', 'not_a_question']
 
 type Settings = {
   questionTurns: number
@@ -303,7 +308,7 @@ const reminderText = async ($: EngineInterface): Promise<string | null> => {
           `${i + 1}. ${q.q}  (id ${q.qid})\n   ${stale ? 'refresh the stale row' : 'file the row'}: ${await questionCommand($, q, stale)}\n   Jira: hand the board helper an @operator comment for the Jira ticket of ${q.ref || boundRef || '<issue-ref>'}, exact text: ${JSON.stringify(q.q)}`,
         )
       }
-      lines.push('Run it once, then continue your task. If a question is no longer open, ignore it.')
+      lines.push(`Run it once, then continue your task. If one taken from chat was never a question to the operator, call ${RESOLVE_TOOL_ID} with its id, outcome not_a_question and a one-line reason.`)
       await update($, questionsAtom, all =>
         all.map(q => (due.some(d => d.qid === q.qid) ? { ...q, remindedTurn: desk.silentTurns } : q)),
       )
@@ -317,10 +322,10 @@ const reminderText = async ($: EngineInterface): Promise<string | null> => {
       lines.push(
         `[operator-desk] You promised the operator something bound to a moment, and it has no timer and no journal entry${boundRef ? ` on ${boundRef}` : ''}:`,
       )
-      for (const [i, p] of due.slice(0, 3).entries()) lines.push(`${i + 1}. "${p.text}"\n   key: ${p.key}`)
+      for (const [i, p] of due.slice(0, 3).entries()) lines.push(`${i + 1}. "${p.text}"\n   key: ${p.key} · id ${p.qid}`)
       askedAbout = due.slice(0, 3).map(p => p.qid)
       lines.push(
-        `A promise in chat is lost at compaction. For each one: CronCreate a timer that fires it (or name the existing timer's id), and sb journal append ${ref} --kind decision --semantic '{"summary":"promise: <text> due <key>","due_utc":"<UTC>","timer_id":"<cron id>"}'. If it is already kept or dropped, say so in one line.`,
+        `A promise in chat is lost at compaction. For each one: CronCreate a timer that fires it (or name the existing timer's id), and sb journal append ${ref} --kind decision --semantic '{"summary":"promise: <text> due <key>","due_utc":"<UTC>","timer_id":"<cron id>"}'. If one is already kept, dropped, or was never a promise, call ${RESOLVE_TOOL_ID} with its id, the outcome and a one-line reason.`,
       )
       await update($, promisesAtom, all =>
         all.map(p => (due.some(d => d.qid === p.qid) ? { ...p, remindedTurn: desk.totalTurns } : p)),
@@ -370,8 +375,48 @@ const remindPromise = ($: EngineInterface, p: Promise_): void => {
   askedAbout = [p.qid]
   sendLater(
     $,
-    `[operator-desk] You promised: "${p.text}" (key ${p.key}). Set a CronCreate timer that fires it and record it in the journal${boundRef ? ` on ${boundRef}` : ''} with its due time and timer id, or say it is kept or dropped.`,
+    `[operator-desk] You promised: "${p.text}" (key ${p.key}, id ${p.qid}). Set a CronCreate timer that fires it and record it in the journal${boundRef ? ` on ${boundRef}` : ''} with its due time and timer id, or call ${RESOLVE_TOOL_ID} with the id, the outcome (kept, dropped, not_a_promise) and a one-line reason.`,
   )
+}
+
+// The agent clears an item it can vouch for. Operator blockers from the
+// journal are the operator's to answer, so the agent cannot clear those.
+const resolveItem = async (
+  $: EngineInterface,
+  qid: string,
+  outcome: ResolveOutcome,
+  reason: string,
+): Promise<{ text: string } | { deny: string }> => {
+  const [qs, ps, desk, now] = await Promise.all([read($, questionsAtom), read($, promisesAtom), read($, deskAtom), $.clock.now()])
+  const p = ps.find(x => x.qid === qid)
+  const q = qs.find(x => x.qid === qid)
+  if (!p && !q) {
+    const open = [...openPromises(ps, desk).map(x => x.qid), ...openQuestions(qs, desk).map(x => x.qid)]
+    return { deny: `No open item ${qid}. Open ids: ${open.join(', ') || 'none'}.` }
+  }
+  if (p) {
+    if (outcome === 'not_a_question') return { deny: `${qid} is a promise: use kept, dropped or not_a_promise.` }
+    if (outcome === 'kept') await markKept($, [qid])
+    else await dismiss($, qid)
+  } else if (q) {
+    if (q.source === 'journal') {
+      return { deny: `${qid} is an operator blocker in the journal (${q.ref}); only the operator's answer closes it.` }
+    }
+    if (outcome !== 'not_a_question') return { deny: `${qid} is a question: the only outcome is not_a_question.` }
+    await dismiss($, qid)
+  }
+  const item: Resolution = { qid, kind: p ? 'promise' : 'question', text: p?.text ?? q?.q ?? '', outcome, reason, at: now }
+  await update($, resolvedAtom, list => [...list.filter(r => r.qid !== qid), item].slice(-30))
+
+  return { text: `Resolved ${qid} as ${outcome}; the operator sees it in /desk and can undo it.` }
+}
+
+const undoResolve = async ($: EngineInterface, r: Resolution): Promise<void> => {
+  await update($, resolvedAtom, list => list.filter(x => x.qid !== r.qid))
+  await update($, deskAtom, d => ({ ...d, dismissed: d.dismissed.filter(x => x !== r.qid) }))
+  if (r.outcome === 'kept') {
+    await update($, promisesAtom, ps => ps.map(p => (p.qid === r.qid ? { ...p, keptAt: null } : p)))
+  }
 }
 
 export const register: Register = (on, options) => {
@@ -380,6 +425,24 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
     await $.command.register({ name: 'desk', description: 'Show questions waiting on you and promises made to you' })
+    await $.tool.register({
+      name: RESOLVE_TOOL,
+      isDeferred: false,
+      description: [
+        'Clear an item operator-desk tracks when you can vouch for it: a promise you kept or dropped, a sentence it misread as a promise (not_a_promise), or a chat line it misread as a question to the operator (not_a_question).',
+        'Give the id from the reminder and a one-line reason; the operator sees it in /desk and can undo it.',
+        'Operator blockers filed in the journal are not yours to clear: only the operator\'s answer closes them. Do not use this to silence a real open promise; set its timer instead.',
+      ].join(' '),
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'The item id from the reminder (q-… or p-…).' },
+          outcome: { type: 'string', enum: [...OUTCOMES], description: 'kept, dropped, not_a_promise, or not_a_question.' },
+          reason: { type: 'string', description: 'One line on why, shown to the operator.' },
+        },
+        required: ['id', 'outcome', 'reason'],
+      },
+    }).catch(() => undefined) // fail open: the desk works without the tool
     const role = await resolveRole($)
     await update($, deskAtom, d => ({ ...d, role }))
     await refresh($)
@@ -387,6 +450,17 @@ export const register: Register = (on, options) => {
 
     return next(e)
   })
+
+  on('tool.run', { tool: RESOLVE_TOOL_ID }, async ($, e) => {
+    const input = e as unknown as Record<string, unknown>
+    const id = typeof input.id === 'string' ? input.id.trim() : ''
+    const outcome = input.outcome as ResolveOutcome
+    const reason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 300) : ''
+    if (!id || !OUTCOMES.includes(outcome) || !reason) return { deny: 'id, outcome and reason are required; nothing was cleared.' }
+    const out = await resolveItem($, id, outcome, reason)
+
+    return 'deny' in out ? out : { result: { resolved: id, outcome }, text: out.text }
+  }).catch(() => ({ deny: 'operator-desk failed to clear the item; nothing changed.' }))
 
   on('command.run', { command: 'desk' }, async $ => {
     await $.ui.open({ id: PANE, title: 'Operator desk' })
@@ -545,10 +619,11 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
-    const [qs, ps, desk, now] = await Promise.all([
+    const [qs, ps, desk, resolved, now] = await Promise.all([
       read($, questionsAtom),
       read($, promisesAtom),
       read($, deskAtom),
+      read($, resolvedAtom),
       $.clock.now(),
     ])
     const questions = openQuestions(qs, desk)
@@ -633,6 +708,24 @@ export const register: Register = (on, options) => {
             )
           })}
         </Box>
+
+        {resolved.length > 0 && (
+          <Box flexDirection="column" gap={1}>
+            <Text weight="semibold">Cleared by the agent</Text>
+            {resolved
+              .slice()
+              .reverse()
+              .map(r => (
+                <Box flexDirection="column">
+                  <Text dimColor>{r.text}</Text>
+                  <Text dimColor>
+                    {r.outcome.replaceAll('_', ' ')} · {ago(now - r.at)} · {r.reason}
+                  </Text>
+                  <Button key={`undo-${r.qid}`} plain label="Undo" onPress={() => undoResolve($, r)} />
+                </Box>
+              ))}
+          </Box>
+        )}
 
         <Box flexDirection="row" gap={2}>
           <Button key="refresh" plain label="Refresh" onPress={() => refresh($)} />

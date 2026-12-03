@@ -174,3 +174,66 @@ test('an operator blocker read live through sb is waiting until a decision answe
   expect(await band.find({ key: 'open' })).toBeUndefined()
   await band.unmount()
 })
+
+test('the agent clears a misread promise with the resolve tool, and the operator can undo it', async ($, on) => {
+  const now = 10_000 * MIN
+  const clock = mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  on('process.run', (_, e) => {
+    const stdout = String(e.argv[1]).endsWith('pm_role.py') ? 'manager (role file)\n' : '[]'
+
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const tools: string[] = []
+  on('tool.register', (_, e) => {
+    tools.push(e.name)
+
+    return { value: { tool: `mcp__operator-desk__${e.name}` } }
+  })
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+
+  await $.session.start({ cwd: '/w', surface: 'desktop', isInteractive: true })
+  expect(tools).toContain('resolve')
+  await $.turn.complete({
+    answer: 'The plan: I will merge after the 18:00Z acceptance.',
+    durationMs: 1000,
+    isAborted: false,
+    turnId: 't1',
+    reason: 'answer',
+  })
+  await clock.advance(MIN)
+
+  const resolve = (args: Record<string, unknown>) =>
+    $.tool.run({ tool: 'mcp__operator-desk__resolve', tool_use_id: 'r', ...args } as never)
+  const before = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await before.find({ type: 'Text', text: /18:00Z/ }))?.text).toContain('18:00Z')
+  await before.unmount()
+
+  expect((await resolve({ id: 'p-nope', outcome: 'dropped', reason: 'x' })).deny).toContain('No open item')
+  expect((await resolve({ id: 'p-nope', outcome: 'dropped' })).deny).toContain('required')
+
+  // Read the promise's id from the pane's Kept button key.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const keptKey = String((await pane.find({ type: 'Button', text: 'Kept' }))?.key ?? '')
+  await pane.unmount()
+  const id = keptKey.replace(/^kept-/, '')
+  expect(id).toMatch(/^p-/)
+  expect((await resolve({ id, outcome: 'not_a_question', reason: 'x' })).deny).toContain('is a promise')
+  const ok = await resolve({ id, outcome: 'not_a_promise', reason: 'a plan, not a commitment' })
+  expect(ok.text).toContain('Resolved')
+
+  const after = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await after.find({ type: 'Text', text: /18:00Z/ })).toBeUndefined()
+  await after.unmount()
+
+  const shown = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await shown.find({ type: 'Text', text: /a plan, not a commitment/ }))?.text).toContain('not a promise')
+  await shown.press({ key: `undo-${id}` })
+  await shown.unmount()
+
+  const back = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await back.find({ type: 'Text', text: /18:00Z/ }))?.text).toContain('18:00Z')
+  await back.unmount()
+})
