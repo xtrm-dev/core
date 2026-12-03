@@ -403,3 +403,77 @@ test('a compaction another plugin answered still resets breakpoint, through Post
   expect((await pane.find({ type: 'Text', text: /Waiting for a break/ }))?.text).toContain('Waiting')
   await pane.unmount()
 })
+
+test('a session binds to the open claim its SUBSTRATE_HOLDER already holds', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { SUBSTRATE_HOLDER: 'w2w9', HOME: '/home/t' })
+  const ok = (data: unknown) => ({
+    value: { exitCode: 0, stdout: JSON.stringify({ ok: true, data }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  })
+  const issue = (ref: string, holder: string | null) => ({
+    id: `iss_${ref}`, humanRef: ref, title: `Work on ${ref}`, lifecycleState: 'open',
+    claim: holder ? { holder, expiresAt: now + 30 * MIN, releasedAt: null } : null,
+    operationalContext: { recent: [] }, pullRequests: [],
+  })
+  on('process.run', (_, e) => {
+    const verb = e.argv.slice(1, 3).join(' ')
+    if (verb === 'project show') return ok({ id: 'prj_xtrm' })
+    if (verb === 'project list') return ok([{ id: 'prj_xtrm', prefix: 'XTRM' }])
+    if (verb === 'issue query') {
+      return ok({
+        rows: [
+          { humanRef: 'XTRM-8', title: 'Someone else', claimState: 'claimed', lastActivityAt: now - MIN },
+          { humanRef: 'XTRM-9', title: 'Mine', claimState: 'claimed', lastActivityAt: now - 2 * MIN },
+          { humanRef: 'XTRM-10', title: 'Free', claimState: 'none', lastActivityAt: now },
+        ],
+        hasMore: false,
+      })
+    }
+    if (verb === 'issue show') {
+      const ref = e.argv[3] ?? ''
+      return ok(issue(ref, ref === 'XTRM-9' ? 'w2w9' : ref === 'XTRM-8' ? 'other' : null))
+    }
+
+    return ok({})
+  })
+  on('fs.read', () => ({ value: JSON.stringify({ checkouts: {} }) }))
+  on('session.usage', () => ({ value: { startedAt: now - 120 * MIN, context: { window: 200_000, percent: 30 }, rateLimits: [] } }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__breakpoint__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ key: 'open' }))?.text).toBe('XTRM-9')
+  await band.unmount()
+})
+
+test('a holder with no claim is looked up once, not on every poll', async ($, on) => {
+  const now = 10_000 * MIN
+  const clock = mock.clock(on, { now })
+  mock.env(on, { SUBSTRATE_HOLDER: 'nobody', HOME: '/home/t' })
+  let holderScans = 0
+  on('process.run', (_, e) => {
+    const verb = e.argv.slice(1, 3).join(' ')
+    if (verb === 'issue query' && e.argv.includes('200')) holderScans += 1
+    const data =
+      verb === 'project show' ? { id: 'prj_xtrm' }
+      : verb === 'issue query' ? { rows: [{ humanRef: 'XTRM-8', title: 'Other', claimState: 'claimed', lastActivityAt: now }], hasMore: false }
+      : verb === 'issue show' ? { id: 'iss_8', humanRef: 'XTRM-8', title: 'Other', lifecycleState: 'open', claim: { holder: 'other', expiresAt: now + MIN, releasedAt: null }, operationalContext: { recent: [] }, pullRequests: [] }
+      : []
+
+    return { value: { exitCode: 0, stdout: JSON.stringify({ ok: true, data }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.read', () => ({ value: JSON.stringify({ checkouts: {} }) }))
+  on('session.usage', () => ({ value: { startedAt: now - 120 * MIN, context: { window: 200_000, percent: 30 }, rateLimits: [] } }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__breakpoint__${e.name}` } }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(5 * MIN)
+  expect(holderScans).toBe(1)
+  await clock.advance(6 * MIN)
+  expect(holderScans).toBe(2)
+})
