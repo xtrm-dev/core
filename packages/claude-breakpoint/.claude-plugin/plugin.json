@@ -1,6 +1,6 @@
 {
   "name": "breakpoint",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Shows the Substrate issue a session works on, read live through sb, and compacts the session at natural break points: a result, a merged PR, a closed issue.",
   "types": "./types/index.d.ts",
   "userConfig": {

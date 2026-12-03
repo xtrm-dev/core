@@ -16,7 +16,7 @@ import {
   type Verdict,
 } from './policy'
 import { sbJson, sbPlace } from './sb'
-import { appendHandoff, candidateIssues, isSafeRef, projectIdOf, readIssue } from './substrate'
+import { appendHandoff, candidateIssues, claimedBy, isSafeRef, projectIdOf, readIssue } from './substrate'
 
 const PLUGIN = 'breakpoint'
 const PANE = 'breakpoint'
@@ -126,6 +126,14 @@ const resolveRef = async ($: EngineInterface): Promise<string | null> => {
     const found = await $.fs.ancestors({ names: ['.substrate-issue'], of: cwd }).catch(() => [])
     const fromFile = str(found[0]?.content.split('\n')[0])
     if (fromFile && isSafeRef(fromFile)) return fromFile
+  }
+  // A claim this session's holder already has, made before the mod loaded.
+  const holder = str(await $.env.get('SUBSTRATE_HOLDER'))
+  if (holder && isSafeRef(holder)) {
+    const place = await placeOf($)
+    const project = await placeProject($, place)
+    const fromClaim = await claimedBy($, place, project, holder, await $.clock.now()).catch(() => null)
+    if (fromClaim) return fromClaim
   }
   return null
 }
@@ -742,7 +750,7 @@ export const register: Register = (on, options) => {
             ))}
           </Box>
           <Text dimColor>
-            Sessions bind on their own through SUBSTRATE_ISSUE_REF, a .substrate-issue file, or a live claim.
+            Sessions bind on their own through SUBSTRATE_ISSUE_REF, a .substrate-issue file, an open claim held by SUBSTRATE_HOLDER, or an sb issue claim run in the session.
           </Text>
           {lastError && <Text color="error">{lastError}</Text>}
         </Box>

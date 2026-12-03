@@ -178,3 +178,38 @@ export async function appendHandoff(
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
 }
+
+// The open issue whose live claim this holder has, if any. sb has no query by
+// holder, so read the claimed rows of the board and match the holder on each.
+export async function claimedBy(
+  $: EngineInterface,
+  place: string | undefined,
+  projectId: string,
+  holder: string,
+  now: number,
+): Promise<string | null> {
+  const claimed: QueryRow[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 3; page++) {
+    const args = ['issue', 'query', '--project', projectId, '--lifecycle', 'open', '--limit', '200']
+    const got = await sbJson<{ rows: QueryRow[]; nextCursor?: string | null; hasMore?: boolean }>(
+      $,
+      cursor ? [...args, '--cursor', cursor] : args,
+      place,
+    )
+    claimed.push(...got.rows.filter(r => r.claimState && r.claimState !== 'none'))
+    if (!got.hasMore || !got.nextCursor) break
+    cursor = got.nextCursor
+  }
+  claimed.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+  for (const row of claimed.slice(0, 12)) {
+    const ref = row.humanRef ?? row.locator ?? ''
+    if (!isSafeRef(ref)) continue
+    const d = await sbJson<ShowData>($, ['issue', 'show', ref], place).catch(() => null)
+    const c = d?.claim
+    const expiresAt = toMs(c?.expiresAt)
+    if (c?.holder === holder && !c.releasedAt && (expiresAt === null || expiresAt > now)) return ref
+  }
+
+  return null
+}
