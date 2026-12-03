@@ -648,7 +648,8 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="row" alignItems="center" gap={1} width="100%" overflow="hidden">
         {isGraphical ? (
-          <Box borderStyle="round" borderColor="subtle" paddingX="xs" flexShrink={0}>
+          // A tinted chip, not a border: a border's edges are rows of their own.
+          <Box backgroundColor="promptBorder" paddingX={1} flexShrink={0}>
             <Button key="open" plain label={issue.ref} onPress={open} />
           </Box>
         ) : (
