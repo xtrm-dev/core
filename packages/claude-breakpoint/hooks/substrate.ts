@@ -201,8 +201,9 @@ export async function claimedBy(
     if (!got.hasMore || !got.nextCursor) break
     cursor = got.nextCursor
   }
+  // Most recently active first, stopping at the first match.
   claimed.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
-  for (const row of claimed.slice(0, 12)) {
+  for (const row of claimed.slice(0, 40)) {
     const ref = row.humanRef ?? row.locator ?? ''
     if (!isSafeRef(ref)) continue
     const d = await sbJson<ShowData>($, ['issue', 'show', ref], place).catch(() => null)

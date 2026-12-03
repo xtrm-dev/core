@@ -119,6 +119,9 @@ const addBreaks = async ($: EngineInterface, events: BreakEvent[]): Promise<void
   })
 }
 
+const HOLDER_MISS_MS = 10 * 60_000
+let holderMiss: { holder: string; at: number } | null = null
+
 const resolveRef = async ($: EngineInterface): Promise<string | null> => {
   const fromEnv = str(await $.env.get('SUBSTRATE_ISSUE_REF'))
   if (fromEnv && isSafeRef(fromEnv)) return fromEnv
@@ -128,12 +131,16 @@ const resolveRef = async ($: EngineInterface): Promise<string | null> => {
     if (fromFile && isSafeRef(fromFile)) return fromFile
   }
   // A claim this session's holder already has, made before the mod loaded.
+  // The holder is only compared, never passed to sb. A miss is remembered for
+  // ten minutes, so an unbound session does not read the board on every poll.
   const holder = str(await $.env.get('SUBSTRATE_HOLDER'))
-  if (holder && isSafeRef(holder)) {
+  const now = await $.clock.now()
+  if (holder && holder.length <= 200 && !(holderMiss && holderMiss.holder === holder && now - holderMiss.at < HOLDER_MISS_MS)) {
     const place = await placeOf($)
     const project = await placeProject($, place)
-    const fromClaim = await claimedBy($, place, project, holder, await $.clock.now()).catch(() => null)
+    const fromClaim = await claimedBy($, place, project, holder, now).catch(() => null)
     if (fromClaim) return fromClaim
+    holderMiss = { holder, at: now }
   }
   return null
 }
