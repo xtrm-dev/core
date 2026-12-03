@@ -1121,7 +1121,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/remove_pm_hooks.py": {
-          "hash": "9097533d77834056d46003b21786cfffcec9ca321abb15fb1bcb2094d7c4f535",
+          "hash": "fc48081ba4ce4592258d73b9fa5bcda4f74caf7b654d4550264da00763d5422d",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/route_target.py": {

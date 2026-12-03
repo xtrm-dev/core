@@ -107,10 +107,14 @@ def main(argv):
             # Write through a symlink to its target, and keep the file's mode.
             target = os.path.realpath(path)
             tmp = f'{target}.tmp'
-            with open(tmp, 'w') as f:
+            # Create the temp file with the target's mode, so a 0600 file is
+            # never readable by others, not even for a moment.
+            mode = os.stat(target).st_mode & 0o7777
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+            os.fchmod(fd, mode)
+            with os.fdopen(fd, 'w') as f:
                 json.dump(settings, f, indent=2)
                 f.write('\n')
-            shutil.copymode(target, tmp)
             os.replace(tmp, target)
             print(f'  backup: {backup}')
     if total and not apply:
