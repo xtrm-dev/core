@@ -30,8 +30,8 @@ The agent can hold the mod itself with its `breakpoint_hold` tool (`until` as `H
 
 ## Which issue
 
-`SUBSTRATE_ISSUE_REF`, then the nearest `.substrate-issue` file, then the live claim of `SUBSTRATE_HOLDER`. A successful `sb issue claim <ref>` in the session switches to that issue.
+`SUBSTRATE_ISSUE_REF`, then the nearest `.substrate-issue` file, then the live claim of `SUBSTRATE_HOLDER`. A successful `sb issue claim <ref>` in the session switches to that issue, and with none bound the pane lists the project's open issues to pick from.
 
 ## Needs
 
-`sqlite3` and `sb` on the PATH, and Substrate's database at `~/.xtrm/state.db` (set *Substrate database* to point elsewhere). The mod only reads the database; its one write is the handoff, through `sb`.
+`sb` on the PATH. Substrate is read live through `sb … --json`, which forwards to the Substrate server (`sb remote`), never from a local `state.db`. sb runs in the session's folder when the server maps that checkout, else in your core checkout (setting *Substrate checkout*).

@@ -31,4 +31,6 @@ The mod tells your prompts from injected ones by the engine's prompt origin, plu
 
 ## Needs
 
-`sqlite3` and `python3` on the PATH, Substrate's database at `~/.xtrm/state.db`, and the project-management pack at `~/.xtrm/skills/optional/project-management/project-management` (each can be changed in the settings).
+`sb` on the PATH. Substrate is read live through `sb … --json`, which forwards to the Substrate server (`sb remote`), never from a local `state.db`. sb runs in the session's folder when the server maps that checkout, else in your core checkout (setting *Substrate checkout*).
+
+`python3` and the project-management pack at `~/.xtrm/skills/optional/project-management/project-management` (setting *project-management pack*), for `pm_role.py` and `pm_question.py`.
