@@ -269,11 +269,23 @@ const refresh = ($: EngineInterface): Promise<void> =>
 const remindsHere = (role: string): boolean =>
   settings.remindRoles.includes('all') || settings.remindRoles.includes(role)
 
-const openQuestions = (qs: readonly Question[], desk: Desk): Question[] =>
-  qs.filter(q => !desk.dismissed.includes(q.qid))
+// `cleared` holds the ids the agent resolved. They hide chat items only: a
+// journal blocker stays open whatever the agent said about its id, so filing a
+// question and clearing it cannot hide it from the operator.
+const openQuestions = (qs: readonly Question[], desk: Desk, cleared: readonly string[] = []): Question[] =>
+  qs.filter(q => !desk.dismissed.includes(q.qid) && !(q.source === 'chat' && cleared.includes(q.qid)))
 
-const openPromises = (ps: readonly Promise_[], desk: Desk): Promise_[] =>
-  ps.filter(p => !desk.dismissed.includes(p.qid) && p.timerAt === null && p.journalAt === null && p.keptAt === null)
+const openPromises = (ps: readonly Promise_[], desk: Desk, cleared: readonly string[] = []): Promise_[] =>
+  ps.filter(
+    p =>
+      !desk.dismissed.includes(p.qid) &&
+      !cleared.includes(p.qid) &&
+      p.timerAt === null &&
+      p.journalAt === null &&
+      p.keptAt === null,
+  )
+
+const clearedIds = async ($: EngineInterface): Promise<string[]> => (await read($, resolvedAtom)).map(r => r.qid)
 
 const questionCommand = async ($: EngineInterface, q: Question, stale: boolean): Promise<string> => {
   const script = shellQuote(`${await packDir($)}/scripts/pm_question.py`)
@@ -286,13 +298,13 @@ const questionCommand = async ($: EngineInterface, q: Question, stale: boolean):
 // The reminder the agent reads on its next prompt: what pm_question.py files,
 // and the board helper hand-off (rule 15). No extra turn is spent on it.
 const reminderText = async ($: EngineInterface): Promise<string | null> => {
-  const [qs, ps, desk] = await Promise.all([read($, questionsAtom), read($, promisesAtom), read($, deskAtom)])
+  const [qs, ps, desk, cleared] = await Promise.all([read($, questionsAtom), read($, promisesAtom), read($, deskAtom), clearedIds($)])
   if (!remindsHere(desk.role)) return null
   const lines: string[] = []
   const n = settings.questionTurns
   if (n > 0 && desk.silentTurns >= n) {
     const windowStart = desk.stops.length > n ? (desk.stops[desk.stops.length - n - 1] ?? 0) : 0
-    const due = openQuestions(qs, desk).filter(
+    const due = openQuestions(qs, desk, cleared).filter(
       q =>
         desk.silentTurns - (q.source === 'chat' ? q.askedTurn : 0) >= n &&
         (q.remindedTurn === null || desk.silentTurns - q.remindedTurn >= n) &&
@@ -308,7 +320,7 @@ const reminderText = async ($: EngineInterface): Promise<string | null> => {
           `${i + 1}. ${q.q}  (id ${q.qid})\n   ${stale ? 'refresh the stale row' : 'file the row'}: ${await questionCommand($, q, stale)}\n   Jira: hand the board helper an @operator comment for the Jira ticket of ${q.ref || boundRef || '<issue-ref>'}, exact text: ${JSON.stringify(q.q)}`,
         )
       }
-      lines.push(`Run it once, then continue your task. If one taken from chat was never a question to the operator, call ${RESOLVE_TOOL_ID} with its id, outcome not_a_question and a one-line reason.`)
+      lines.push(`Run it once, then continue your task. If a question is no longer open, ignore it. If one taken from chat was never a question to the operator, call ${RESOLVE_TOOL_ID} with its id, outcome not_a_question and a one-line reason.`)
       await update($, questionsAtom, all =>
         all.map(q => (due.some(d => d.qid === q.qid) ? { ...q, remindedTurn: desk.silentTurns } : q)),
       )
@@ -316,7 +328,7 @@ const reminderText = async ($: EngineInterface): Promise<string | null> => {
   }
   const pn = settings.promiseTurns
   if (pn > 0) {
-    const due = openPromises(ps, desk).filter(p => desk.totalTurns - p.turn >= pn && p.remindedTurn === null)
+    const due = openPromises(ps, desk, cleared).filter(p => desk.totalTurns - p.turn >= pn && p.remindedTurn === null)
     if (due.length) {
       const ref = boundRef ?? '<ref>'
       lines.push(
@@ -387,36 +399,38 @@ const resolveItem = async (
   outcome: ResolveOutcome,
   reason: string,
 ): Promise<{ text: string } | { deny: string }> => {
-  const [qs, ps, desk, now] = await Promise.all([read($, questionsAtom), read($, promisesAtom), read($, deskAtom), $.clock.now()])
-  const p = ps.find(x => x.qid === qid)
+  // Read the journal first: a chat question filed with the same id is now a blocker.
+  await refresh($)
+  const [qs, ps, desk, cleared, now] = await Promise.all([
+    read($, questionsAtom),
+    read($, promisesAtom),
+    read($, deskAtom),
+    clearedIds($),
+    $.clock.now(),
+  ])
   const q = qs.find(x => x.qid === qid)
-  if (!p && !q) {
-    const open = [...openPromises(ps, desk).map(x => x.qid), ...openQuestions(qs, desk).map(x => x.qid)]
+  if (q?.source === 'journal') {
+    return { deny: `${qid} is an operator blocker in the journal (${q.ref}); only the operator's answer closes it.` }
+  }
+  const openQ = openQuestions(qs, desk, cleared).find(x => x.qid === qid)
+  const openP = openPromises(ps, desk, cleared).find(x => x.qid === qid)
+  if (!openQ && !openP) {
+    const open = [...openPromises(ps, desk, cleared).map(x => x.qid), ...openQuestions(qs, desk, cleared).map(x => x.qid)]
     return { deny: `No open item ${qid}. Open ids: ${open.join(', ') || 'none'}.` }
   }
-  if (p) {
-    if (outcome === 'not_a_question') return { deny: `${qid} is a promise: use kept, dropped or not_a_promise.` }
-    if (outcome === 'kept') await markKept($, [qid])
-    else await dismiss($, qid)
-  } else if (q) {
-    if (q.source === 'journal') {
-      return { deny: `${qid} is an operator blocker in the journal (${q.ref}); only the operator's answer closes it.` }
-    }
-    if (outcome !== 'not_a_question') return { deny: `${qid} is a question: the only outcome is not_a_question.` }
-    await dismiss($, qid)
-  }
-  const item: Resolution = { qid, kind: p ? 'promise' : 'question', text: p?.text ?? q?.q ?? '', outcome, reason, at: now }
-  await update($, resolvedAtom, list => [...list.filter(r => r.qid !== qid), item].slice(-30))
+  if (openP && outcome === 'not_a_question') return { deny: `${qid} is a promise: use kept, dropped or not_a_promise.` }
+  if (openQ && outcome !== 'not_a_question') return { deny: `${qid} is a question: the only outcome is not_a_question.` }
+  // The clear lives only in its own record: it never touches the operator's
+  // dismissals or Kept marks, so Undo removes exactly what it added.
+  askedAbout = askedAbout.filter(x => x !== qid)
+  const item: Resolution = { qid, kind: openP ? 'promise' : 'question', text: openP?.text ?? openQ?.q ?? '', outcome, reason, at: now }
+  await update($, resolvedAtom, list => [...list.filter(r => r.qid !== qid), item].slice(-100))
 
   return { text: `Resolved ${qid} as ${outcome}; the operator sees it in /desk and can undo it.` }
 }
 
 const undoResolve = async ($: EngineInterface, r: Resolution): Promise<void> => {
   await update($, resolvedAtom, list => list.filter(x => x.qid !== r.qid))
-  await update($, deskAtom, d => ({ ...d, dismissed: d.dismissed.filter(x => x !== r.qid) }))
-  if (r.outcome === 'kept') {
-    await update($, promisesAtom, ps => ps.map(p => (p.qid === r.qid ? { ...p, keptAt: null } : p)))
-  }
 }
 
 export const register: Register = (on, options) => {
@@ -576,8 +590,9 @@ export const register: Register = (on, options) => {
       read($, deskAtom),
       $.clock.now(),
     ])
-    const questions = openQuestions(qs, desk)
-    const promises = openPromises(ps, desk)
+    const cleared = await clearedIds($)
+    const questions = openQuestions(qs, desk, cleared)
+    const promises = openPromises(ps, desk, cleared)
     if (questions.length === 0 && promises.length === 0) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const oldest = questions.reduce((m, q) => Math.min(m, q.askedAt), Infinity)
@@ -626,15 +641,16 @@ export const register: Register = (on, options) => {
       read($, resolvedAtom),
       $.clock.now(),
     ])
-    const questions = openQuestions(qs, desk)
-    const promises = ps.filter(p => !desk.dismissed.includes(p.qid))
+    const cleared = resolved.map(r => r.qid)
+    const questions = openQuestions(qs, desk, cleared)
+    const promises = ps.filter(p => !desk.dismissed.includes(p.qid) && !cleared.includes(p.qid))
     const reminds = remindsHere(desk.role)
 
     if (e.props.placement === 'widget') {
       return (
         <Box flexDirection="column">
           <Text bold>{questions.length} waiting on you</Text>
-          <Text dimColor>{openPromises(ps, desk).length} promises without a timer</Text>
+          <Text dimColor>{openPromises(ps, desk, cleared).length} promises without a timer</Text>
         </Box>
       )
     }
