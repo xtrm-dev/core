@@ -79,8 +79,8 @@ def cards(role: str) -> list[str]:
     return out
 
 
-def block(role: str, head: str = "TOOLS") -> list[str]:
-    return [f"{head} ({role}): use them; each line says when"] + [f"  - {c}" for c in cards(role)]
+def block(role: str) -> list[str]:
+    return [f"TOOLS ({role}): use them; each line says when"] + [f"  - {c}" for c in cards(role)]
 
 
 def main(argv: list[str]) -> int:

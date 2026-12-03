@@ -171,6 +171,7 @@ status-board-keeper. "doc" = named in the doctrine text only (an agent reads it;
 | `PM_TIMEZONE` | `timezone` | IANA zone the window fields are written in | BA, TK, doc | `Europe/Paris` |
 | `PM_CI_WORKFLOW` | `ci_workflow` | CI workflow file of the delivery repo | BA | `ci.yml` |
 | `PM_OPERATOR_QUESTION_TURNS` | `operator_question_turns` | operator-silent turns before the operator-question reminder (default `5`, `0` = hook off). The hook acts only for a session whose cwd is inside `repo_dir`/`match_dirs`, or with `PM_PROJECT` set; addressing names come from `operator_names`/`operator_handle` | hook | `5` |
+| `PM_PROMISE_CHECK_TURNS` | `promise_check_turns` | turns before `promise-check.py` reminds about a promise with no timer and no journal entry (default `15`, `0` = hook off); managers and leads only | hook | `15` |
 | `PM_QUESTION_OWNER` | `question_owner` | Status board `questions/<owner>` doc of this session (default: `manager` for the manager, so its successor inherits the doc; else the session name without its `<repo>-xt-<runtime>-` prefix, e.g. `SB-120-api-lead`) | hook, CLI | `SB-120-api-lead` |
 | `PM_MANAGER_ISSUE` | `manager_issue` | Substrate issue whose claim holder keeps the manager role while two managers are live; the manager claims it (default: `epic`) | hooks, routing | `SB-100` |
 | `PM_CLAIM_TTL_MS` | `claim_ttl_ms` | claim TTL the session hooks use and advise, in ms (default `3600000`) | hooks | `3600000` |

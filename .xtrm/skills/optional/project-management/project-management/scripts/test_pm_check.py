@@ -82,6 +82,19 @@ class Hooks(unittest.TestCase):
         self.assertIn("STALE   hook checkpoint_warn.py", out)
         self.assertIn("1 stale entry", out)
 
+    def test_two_retired_entries_and_a_lookalike(self):
+        settings = pm_check.hooks_snippet(pm_check.HOOKS)
+        old = "python3 /p/project-management/hooks/checkpoint_warn.py"
+        settings["hooks"]["PostToolUse"].append({"matcher": "*", "hooks": [{"type": "command", "command": old}]})
+        settings["hooks"]["UserPromptSubmit"][0]["hooks"].append({"type": "command", "command": old})
+        settings["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "python3 /x/my_checkpoint_warn.py.bak"})
+        path = self.root / "claude" / "settings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings))
+        code, out = self.run_hooks()
+        self.assertEqual(code, 1)
+        self.assertIn("2 stale entries", out)
+
     def test_snippet_groups_by_event_and_matcher(self):
         block = pm_check.hooks_snippet(pm_check.HOOKS, pack="/p")["hooks"]
         self.assertEqual([g.get("matcher") for g in block["SessionStart"]], ["compact", "startup", None])

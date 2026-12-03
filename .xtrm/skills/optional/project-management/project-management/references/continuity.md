@@ -6,7 +6,10 @@ Read after every compaction, before a resume or a day-boundary handover.
   MMD-2331 seq 1913; sun01-coord ruling 2026-11-01: the 24 h rotation of rule 35 stays for leads and workers). The handover is autonomous:
   `references/handover.md`.
 - Compact 2-3 times a day at a quiet point, never within 20 min of a window: write a checkpoint `handoff` first
-  (`sb journal append <ref> --kind handoff`), compact, re-arm `/goal`.
+  (`sb journal append <ref> --kind handoff`), compact, re-arm `/goal`. The window rule wins over `breakpoint`, which does not know
+  about windows: within 20 min of one, answer its reminder with one line (`skip: window at <HH:MMZ>`) and compact after the window.
+  Its ceiling fallback still compacts after two skipped reminders past 75%, so on a window day turn that fallback off
+  (the mod's "Compact at the ceiling without a handoff" option, `ceilingFallback`) until the window closes.
 - **Compact yourself** (operator, 2026-11-17): the manager and every lead decide when to compact, without waiting for the operator.
   - **Claude Code:** the `breakpoint` mod (claude-mods marketplace, `plugins/breakpoint`) does it. It watches the bound issue for natural
     breaks (a `result` or `handoff` entry, a merged PR, the issue closed or the claim released; two `milestone`s), and once the context is past
@@ -21,8 +24,7 @@ Read after every compaction, before a resume or a day-boundary handover.
     (setsid sh -c 'sleep 20; tmux send-keys -t "${TMUX_PANE:?}" -l /compact; sleep 1; tmux send-keys -t "${TMUX_PANE:?}" Enter' >/dev/null 2>&1 &)
     ```
     The command needs `tmux` outside a sandbox: if your shell runs sandboxed, run it with the sandbox off, or nothing is typed.
-  - Claude Code only: after the compaction the post-compact hook prints the resume checklist and the nudge types the resume prompt. A Pi
-    session gets its resume nudge from the sender (below).
+  - After the compaction: in Claude Code the post-compact hook prints the resume checklist; a Pi session's resume nudge is below.
 - The checkpoint `handoff` carries the goal prompt (key `goal`) and `open_promises[{promise,due_utc,timer_id}]` (operator 2026-11-16,
   XTRM-802/XTRM-804). With `breakpoint` installed its `checkpoint_and_compact` tool asks for both as fields of the handoff; without the mod
   nothing checks it before the compaction. `post_compact.py` step 2 prints that saved goal prompt back for re-injection, with a WARNING naming both seqs when it is stale,

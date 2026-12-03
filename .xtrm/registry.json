@@ -1029,7 +1029,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/continuity.md": {
-          "hash": "81c84fa3c98bdeee4361ee55ba48254bd5d6388c52253c35bad133ed0aefe8a0",
+          "hash": "679496cf86511631e806eba3de5f0db95bca15c54b693ce4d9c2aec0ee2d8153",
           "version": "0.15.3"
         },
         "project-management/project-management/references/eval.md": {
@@ -1041,7 +1041,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "6560974fa951c1a0bbc32ea9b55bcef58cf30da9159ba03fcd30242f27f0e434",
+          "hash": "71bcdce6d6b718488df36974abdb63a69b911b0ede24ba35b504f39de0e6b698",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
@@ -1065,7 +1065,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/setup.md": {
-          "hash": "b057804f876d527f510c505ab48ec49fbd41281be3b9e2ce1be37dea03f100c0",
+          "hash": "b1bbdee62abffad54a2198fc43269bdad290cc81e5fd0ae812c37ba23cd6064a",
           "version": "0.15.3"
         },
         "project-management/project-management/references/substrate.md": {
@@ -1085,7 +1085,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_check.py": {
-          "hash": "511100cf88873280f2001a5adbb46c179e28601c6dd2420ca62daed6020b9b83",
+          "hash": "11a8e6f302a1def7b23f27e5e907f852fbaceeca2a749305436f8bfb3dc50f6c",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_config.py": {
@@ -1109,7 +1109,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_tools.py": {
-          "hash": "a3e7a423d34e5b2206862ff5f0a37cb146aa111c84024202bf23de0554b8c0b5",
+          "hash": "471de303968494dd2dccefacc36127202eaace2c3df629440daa698c0e728dc1",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_wakes.py": {
@@ -1129,7 +1129,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/SKILL.md": {
-          "hash": "1004f36da8c19f60667ce97b98578ec2ba5f60015794455ead65bd5838de4fe3",
+          "hash": "43031096c3ad59ef7fcf76e2b3d7413be509a760dfa44c79dc9392c44664b6c3",
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/references/integration.md": {

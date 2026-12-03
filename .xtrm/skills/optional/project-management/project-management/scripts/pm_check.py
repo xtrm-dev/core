@@ -78,6 +78,7 @@ SETTINGS = [
     ("PM_MATCH_DIRS", True, (), (PM, BA, TK), "extra directories that belong to the project"),
     ("PM_AGENT_HOST_INFO", False, (), (PM, BA), "xtrm agent host info file (default ~/.xtrm/run/agent-host.json)"),
     ("PM_OPERATOR_QUESTION_TURNS", False, (), (PM,), "operator-silent turns before the question reminder"),
+    ("PM_PROMISE_CHECK_TURNS", False, (), (PM,), "turns before the promise reminder (default 15, 0 = off)"),
     ("PM_QUESTION_OWNER", False, (), (PM,), "Status board questions/<owner> doc of this session"),
     ("PM_OPERATOR_INJECTED_PATTERNS", True, (), (PM,), "prompts that are not the operator"),
     ("PM_OPERATOR_QUESTION_REFS", True, (), (PM,), "Substrate refs whose operator blockers the hook watches"),
@@ -283,7 +284,8 @@ def retired_hooks(settings: dict) -> list[tuple[str, str]]:
                 continue
             for h in group.get("hooks") or []:
                 cmd = str(h.get("command") or "") if isinstance(h, dict) else ""
-                out += [(event, name) for name in RETIRED_HOOKS if name in cmd]
+                files = {word.rsplit("/", 1)[-1] for word in cmd.split()}
+                out += [(event, name) for name in RETIRED_HOOKS if name in files]
     return out
 
 
