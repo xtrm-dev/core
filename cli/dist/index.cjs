@@ -80199,6 +80199,10 @@ var REGENERABLE_SEGMENTS = /* @__PURE__ */ new Set([
   ".next",
   ".turbo"
 ]);
+var DIST_SEGMENT_RE = /^dist(-[a-z0-9][a-z0-9._-]*)?$/i;
+function isRegenerableSegment(segment) {
+  return REGENERABLE_SEGMENTS.has(segment) || DIST_SEGMENT_RE.test(segment);
+}
 var RUNTIME_STATE_FILES = /* @__PURE__ */ new Set([
   ".xtrm/session-meta.json",
   ".xtrm/debug.db",
@@ -80300,7 +80304,7 @@ function classifyPath(path101, ctx) {
   return isScaffoldPath(path101, ctx) ? "exempt" : "work";
 }
 function classifyIgnored(path101, ctx) {
-  if (path101.split("/").some((segment) => REGENERABLE_SEGMENTS.has(segment))) return "artifact";
+  if (path101.split("/").some((segment) => isRegenerableSegment(segment))) return "artifact";
   if (RUNTIME_STATE_FILES.has(path101)) return "exempt";
   if (RUNTIME_STATE_NAMES.has(path101)) return "exempt";
   if (RUNTIME_STATE_PREFIXES.some((prefix) => path101.startsWith(prefix))) return "exempt";
