@@ -254,87 +254,118 @@ export interface CreateBody {
 }
 
 /**
- * The bare flags `gh pr create` gives a value, in both spellings. A token that
- * names one of these is never a value: the token after it is, and it must be
- * skipped so an unrelated flag's dash-leading value (`--reviewer -bobby`) is not
- * read as a create flag (CORE-2890 review, third round).
+ * The flags `gh pr create` gives a value, in both spellings. The scanner walks
+ * every token in gh's own grammar so the readers agree with the parser that
+ * actually runs: a value is a value even when it starts with `-`, and a bundled
+ * shorthand (`-db hi` is `-d` plus `-b hi`) names the body gh will send
+ * (CORE-2890 review, third and fifth rounds).
  *
- * The list is this command's own flag set. An unknown flag is treated as a
- * boolean, which can only cost a miss: the readers then see the argv as before,
- * never a value as a flag.
+ * The lists are this command's own flag set. An unknown flag is treated as a
+ * boolean, and an unknown shorthand inside a cluster is walked past: both can
+ * only cost a miss, never a value read as a flag.
  */
-const CREATE_VALUE_FLAGS = new Set([
-    '--title', '-t',
-    '--body', '-b',
-    '--body-file', '-F',
-    '--head', '-H',
-    '--base', '-B',
-    '--reviewer', '-r',
-    '--assignee', '-a',
-    '--label', '-l',
-    '--milestone', '-m',
-    '--project', '-p',
-    '--template', '-T',
-    '--recover',
-    '--repo', '-R',
-]);
+const LONG_VALUE_FLAGS: Record<string, string> = {
+    '--title': 'title',
+    '--body': 'body',
+    '--body-file': 'body-file',
+    '--head': 'head',
+    '--base': 'base',
+    '--reviewer': 'reviewer',
+    '--assignee': 'assignee',
+    '--label': 'label',
+    '--milestone': 'milestone',
+    '--project': 'project',
+    '--template': 'template',
+    '--recover': 'recover',
+    '--repo': 'repo',
+};
 
-/**
- * The attached value of a short flag: `-bVALUE` or `-b=VALUE`. gh parses both
- * (`-b hi`, `-b=hi` and `-bhi` all set the body), so the readers must agree with
- * it or a later short form is missed and the marker is written into a token gh
- * never sends (CORE-2890 review, second round).
- */
-function shortInlineValue(arg: string, short: string): string | null {
-    if (arg.startsWith('--') || !arg.startsWith(short) || arg.length <= short.length) return null;
-    const rest = arg.slice(short.length);
-    return rest.startsWith('=') ? rest.slice(1) : rest;
-}
+const SHORT_VALUE_FLAGS: Record<string, string> = {
+    t: 'title',
+    b: 'body',
+    F: 'body-file',
+    H: 'head',
+    B: 'base',
+    r: 'reviewer',
+    a: 'assignee',
+    l: 'label',
+    m: 'milestone',
+    p: 'project',
+    T: 'template',
+    R: 'repo',
+};
 
-/** Where a flag's value lives in the argv: the flag token, and the value. */
+/** Where a flag's value lives, and how to write a replacement back in place. */
 interface FlagHit {
+    /** The token that names the flag. */
     at: number;
+    /** The value gh would send. */
     value: string;
+    /**
+     * The token prefix to keep when the value is rewritten inside the flag token
+     * (`--body=`, `-b=`, `-b`, `-db`); null when the value is the next token.
+     */
+    prefix: string | null;
 }
 
 /**
- * The LAST occurrence of a flag in an argv, in any spelling gh accepts:
- * `--flag value`, `--flag=value`, `-f value`, `-f=value`, `-fVALUE`.
- * The next token after a bare flag is a VALUE, never a flag: `--body -x` means "-x".
- * The value of every OTHER value-taking flag is stepped over, because a reviewer
- * or label that happens to start with `-b` is still that flag's value.
+ * Every value-taking create flag in an argv, LAST occurrence per flag.
+ *
+ * Single-dash tokens are pflag shorthand clusters: `-db` is `-d` (draft) plus
+ * `-b` (body), and the first value-taking shorthand consumes the rest of the
+ * token as its value (`-dbhi` is body `hi`). Treating the token as an opaque
+ * boolean was a silent misread: the marker went to a body gh never sends, or the
+ * ref fell back to the checkout branch.
  */
-function lastFlag(argv: string[], long: string, short?: string): FlagHit | null {
-    let found: FlagHit | null = null;
+function createFlagHits(argv: string[]): Map<string, FlagHit> {
+    const hits = new Map<string, FlagHit>();
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index];
-        if (!arg) continue;
-        if (arg === long || (short && arg === short)) {
-            if (index + 1 < argv.length) found = { at: index, value: argv[index + 1] };
-            index += 1;
-            continue;
-        }
-        const longInline = arg.startsWith(`${long}=`) ? arg.slice(long.length + 1) : null;
-        if (longInline !== null) {
-            found = { at: index, value: longInline };
-            continue;
-        }
-        if (short) {
-            const inline = shortInlineValue(arg, short);
-            if (inline !== null) {
-                found = { at: index, value: inline };
-                continue;
+        if (!arg || arg === '-') continue;
+        if (arg === '--') break; // a later token is a positional, not a flag
+        if (arg.startsWith('--')) {
+            const equals = arg.indexOf('=');
+            const name = equals >= 0 ? arg.slice(0, equals) : arg;
+            const kind = LONG_VALUE_FLAGS[name];
+            if (!kind) continue; // boolean or unknown: no value to step over
+            if (equals >= 0) {
+                hits.set(kind, { at: index, value: arg.slice(equals + 1), prefix: `${name}=` });
+            } else if (index + 1 < argv.length) {
+                hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+                index += 1;
             }
+            continue;
         }
-        // Some other create flag that takes its value as the next token.
-        if (CREATE_VALUE_FLAGS.has(arg)) index += 1;
+        if (!arg.startsWith('-')) continue; // a positional
+        const cluster = arg.slice(1);
+        for (let letter = 0; letter < cluster.length; letter += 1) {
+            const kind = SHORT_VALUE_FLAGS[cluster[letter] ?? ''];
+            if (!kind) continue; // boolean shorthand, or one we do not know
+            const written = cluster.slice(letter + 1);
+            if (written) {
+                const equals = written.startsWith('=');
+                hits.set(kind, {
+                    at: index,
+                    value: equals ? written.slice(1) : written,
+                    prefix: equals ? `-${cluster.slice(0, letter + 1)}=` : `-${cluster.slice(0, letter + 1)}`,
+                });
+            } else if (index + 1 < argv.length) {
+                hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+                index += 1;
+            }
+            break; // the value shorthand consumes the rest of the cluster
+        }
     }
-    return found;
+    return hits;
+}
+
+function lastHit(argv: string[], kind: string): FlagHit | null {
+    return createFlagHits(argv).get(kind) ?? null;
 }
 
 /** The last value of a flag in an argv, in any spelling gh accepts. */
-function lastFlagValue(argv: string[], long: string, short?: string): string | null {
-    return lastFlag(argv, long, short)?.value ?? null;
+function lastFlagValue(argv: string[], kind: string): string | null {
+    return lastHit(argv, kind)?.value ?? null;
 }
 
 /**
@@ -347,12 +378,13 @@ export function readCreateBody(
     argv: string[],
     readFile: (file: string) => string = (file) => readFileSync(file, 'utf8'),
 ): CreateBody {
-    const body = lastFlagValue(argv, '--body', '-b');
-    const file = lastFlagValue(argv, '--body-file', '-F');
+    const hits = createFlagHits(argv);
+    const body = hits.get('body')?.value ?? null;
+    const file = hits.get('body-file')?.value ?? null;
     // gh takes the last body flag it sees; keep that order rather than a fixed
     // precedence, so `--body-file f --body text` reads the text.
-    const bodyAt = lastIndexOfFlag(argv, '--body', '-b');
-    const fileAt = lastIndexOfFlag(argv, '--body-file', '-F');
+    const bodyAt = hits.get('body')?.at ?? -1;
+    const fileAt = hits.get('body-file')?.at ?? -1;
     if (file !== null && fileAt > bodyAt) {
         if (file === '-') return { text: '', source: 'body-file', file };
         try {
@@ -383,13 +415,9 @@ export function markerRunRefusal(
     return markerRunVerdict(parseIssueMarker(body.text)?.run);
 }
 
-function lastIndexOfFlag(argv: string[], long: string, short?: string): number {
-    return lastFlag(argv, long, short)?.at ?? -1;
-}
-
 /** The `--title` value gh would send, or an empty string. */
 export function readCreateTitle(argv: string[]): string {
-    return lastFlagValue(argv, '--title', '-t') ?? '';
+    return lastFlagValue(argv, 'title') ?? '';
 }
 
 /**
@@ -399,7 +427,7 @@ export function readCreateTitle(argv: string[]): string {
  * from the branch this checkout happens to sit on.
  */
 export function readCreateHead(argv: string[]): string {
-    const head = (lastFlagValue(argv, '--head', '-H') ?? '').trim();
+    const head = (lastFlagValue(argv, 'head') ?? '').trim();
     if (!head) return '';
     const colon = head.lastIndexOf(':');
     return (colon >= 0 ? head.slice(colon + 1) : head).trim();
@@ -599,21 +627,15 @@ export function deriveMarkerArgv(input: {
  * every other token survive.
  */
 function withBodyValue(argv: string[], text: string): string[] | null {
-    const hit = lastFlag(argv, '--body', '-b');
+    const hit = lastHit(argv, 'body');
     if (!hit) return null;
     const out = argv.slice();
-    const arg = out[hit.at] ?? '';
-    if (arg === '--body' || arg === '-b') {
+    if (hit.prefix === null) {
         if (hit.at + 1 >= out.length) return null;
         out[hit.at + 1] = text;
         return out;
     }
-    if (arg.startsWith('--body=')) {
-        out[hit.at] = `--body=${text}`;
-        return out;
-    }
-    const rest = arg.slice(2);
-    out[hit.at] = rest.startsWith('=') ? `-b=${text}` : `-b${text}`;
+    out[hit.at] = `${hit.prefix}${text}`;
     return out;
 }
 

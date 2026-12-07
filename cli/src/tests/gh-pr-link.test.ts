@@ -1528,6 +1528,37 @@ describe('the attached short forms (CORE-2890 review, second round)', () => {
         expect(body).toContain(result.derived.marker);
     });
 
+    it('reads a bundled shorthand cluster the way gh does', () => {
+        // gh's pflag: -db is -d (draft) plus -b (body), and the first value-taking
+        // shorthand consumes the rest of the token (CORE-2890 review, fifth round).
+        expect(readCreateBody(['pr', 'create', '-db', 'hi']).text).toBe('hi');
+        expect(readCreateBody(['pr', 'create', '-dbhi']).text).toBe('hi');
+        expect(readCreateBody(['pr', 'create', '-dwb=hi']).text).toBe('hi');
+        expect(readCreateTitle(['pr', 'create', '-dtother', '-db', 'hi'])).toBe('other');
+        expect(readCreateHead(['pr', 'create', '-dHcore-2901-x', '-db', 'hi'])).toBe('core-2901-x');
+        expect(readCreateBody(['pr', 'create', '-db', 'hi', '--body', 'text']).text).toBe('text');
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '-db', 'hi']).text).toBe('hi');
+    });
+
+    it('rewrites the body a bundled cluster actually sends', () => {
+        const separate = deriveMarkerArgv(input(['pr', 'create', '--title', 'wire it (CORE-2900)', '-db', 'hi']));
+        if (!('derived' in separate)) throw new Error(`expected a derivation: ${separate.reason}`);
+        expect(separate.derived.argv).toContain('-db');
+        expect(parseIssueMarker(separate.derived.argv[separate.derived.argv.indexOf('-db') + 1] ?? '')?.issue).toBe('CORE-2900');
+
+        const attached = deriveMarkerArgv(input(['pr', 'create', '--title', 'wire it (CORE-2900)', '-dbhi']));
+        if (!('derived' in attached)) throw new Error(`expected a derivation: ${attached.reason}`);
+        const token = attached.derived.argv.find((arg) => arg.startsWith('-db')) ?? '';
+        expect(parseIssueMarker(token.slice(3))?.issue).toBe('CORE-2900');
+    });
+
+    it('derives from a bundled --head, not from the checkout branch', () => {
+        const argv = ['pr', 'create', '--title', 'wire it', '-db', 'b', '-dHcore-2901-x'];
+        const result = deriveMarkerArgv({ ...input(argv), branch: readCreateHead(argv) || 'core-2900-derive' });
+        if (!('derived' in result)) throw new Error(`expected a derivation: ${result.reason}`);
+        expect(result.derived.ref).toBe('CORE-2901');
+    });
+
     it('derives from an attached --head, not from the checkout branch', () => {
         // identity.ts resolves the branch as --head first, the checkout second.
         const argv = ['pr', 'create', '--title', 'wire it', '--body', 'b', '-Hcore-2901-x'];

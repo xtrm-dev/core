@@ -1232,6 +1232,22 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         expect(bodyOf(createArgs())).toBe(`body text\n\n<!-- xtrm issue=CORE-2901 holder=${HOLDER} run=${RUN} -->`);
     });
 
+    it('writes the marker into the body a bundled shorthand cluster sends', () => {
+        // `-db hi` is `-d` plus `-b hi` to gh's pflag; a scanner that reads the
+        // cluster as one opaque flag rewrote a body gh never sends (round 5).
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'wire it (CORE-2900)', '-db', 'body text'],
+            { HOME: root, PI_SESSION_ID: RUN },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        const sent = lastCreate();
+        const at = sent.indexOf('-db');
+        expect(at).toBeGreaterThan(-1);
+        expect(sent[at + 1]).toBe(`body text\n\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
+    });
+
     it('derives even when the body holds marker-looking text the parser does not read', () => {
         // Review round 4: a cheap "already has one" gate skipped these and left
         // the create unattributable. The parser is the only judge.

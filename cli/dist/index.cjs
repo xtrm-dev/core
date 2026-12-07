@@ -65899,72 +65899,88 @@ function parseCreatedPrUrl(stdout) {
   }
   return found;
 }
-var CREATE_VALUE_FLAGS = /* @__PURE__ */ new Set([
-  "--title",
-  "-t",
-  "--body",
-  "-b",
-  "--body-file",
-  "-F",
-  "--head",
-  "-H",
-  "--base",
-  "-B",
-  "--reviewer",
-  "-r",
-  "--assignee",
-  "-a",
-  "--label",
-  "-l",
-  "--milestone",
-  "-m",
-  "--project",
-  "-p",
-  "--template",
-  "-T",
-  "--recover",
-  "--repo",
-  "-R"
-]);
-function shortInlineValue(arg, short) {
-  if (arg.startsWith("--") || !arg.startsWith(short) || arg.length <= short.length) return null;
-  const rest = arg.slice(short.length);
-  return rest.startsWith("=") ? rest.slice(1) : rest;
-}
-function lastFlag(argv, long, short) {
-  let found = null;
+var LONG_VALUE_FLAGS = {
+  "--title": "title",
+  "--body": "body",
+  "--body-file": "body-file",
+  "--head": "head",
+  "--base": "base",
+  "--reviewer": "reviewer",
+  "--assignee": "assignee",
+  "--label": "label",
+  "--milestone": "milestone",
+  "--project": "project",
+  "--template": "template",
+  "--recover": "recover",
+  "--repo": "repo"
+};
+var SHORT_VALUE_FLAGS = {
+  t: "title",
+  b: "body",
+  F: "body-file",
+  H: "head",
+  B: "base",
+  r: "reviewer",
+  a: "assignee",
+  l: "label",
+  m: "milestone",
+  p: "project",
+  T: "template",
+  R: "repo"
+};
+function createFlagHits(argv) {
+  const hits = /* @__PURE__ */ new Map();
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (!arg) continue;
-    if (arg === long || short && arg === short) {
-      if (index + 1 < argv.length) found = { at: index, value: argv[index + 1] };
-      index += 1;
-      continue;
-    }
-    const longInline = arg.startsWith(`${long}=`) ? arg.slice(long.length + 1) : null;
-    if (longInline !== null) {
-      found = { at: index, value: longInline };
-      continue;
-    }
-    if (short) {
-      const inline = shortInlineValue(arg, short);
-      if (inline !== null) {
-        found = { at: index, value: inline };
-        continue;
+    if (!arg || arg === "-") continue;
+    if (arg === "--") break;
+    if (arg.startsWith("--")) {
+      const equals = arg.indexOf("=");
+      const name = equals >= 0 ? arg.slice(0, equals) : arg;
+      const kind = LONG_VALUE_FLAGS[name];
+      if (!kind) continue;
+      if (equals >= 0) {
+        hits.set(kind, { at: index, value: arg.slice(equals + 1), prefix: `${name}=` });
+      } else if (index + 1 < argv.length) {
+        hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+        index += 1;
       }
+      continue;
     }
-    if (CREATE_VALUE_FLAGS.has(arg)) index += 1;
+    if (!arg.startsWith("-")) continue;
+    const cluster = arg.slice(1);
+    for (let letter = 0; letter < cluster.length; letter += 1) {
+      const kind = SHORT_VALUE_FLAGS[cluster[letter] ?? ""];
+      if (!kind) continue;
+      const written = cluster.slice(letter + 1);
+      if (written) {
+        const equals = written.startsWith("=");
+        hits.set(kind, {
+          at: index,
+          value: equals ? written.slice(1) : written,
+          prefix: equals ? `-${cluster.slice(0, letter + 1)}=` : `-${cluster.slice(0, letter + 1)}`
+        });
+      } else if (index + 1 < argv.length) {
+        hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+        index += 1;
+      }
+      break;
+    }
   }
-  return found;
+  return hits;
 }
-function lastFlagValue(argv, long, short) {
-  return lastFlag(argv, long, short)?.value ?? null;
+function lastHit(argv, kind) {
+  return createFlagHits(argv).get(kind) ?? null;
+}
+function lastFlagValue(argv, kind) {
+  return lastHit(argv, kind)?.value ?? null;
 }
 function readCreateBody(argv, readFile2 = (file2) => (0, import_node_fs4.readFileSync)(file2, "utf8")) {
-  const body = lastFlagValue(argv, "--body", "-b");
-  const file2 = lastFlagValue(argv, "--body-file", "-F");
-  const bodyAt = lastIndexOfFlag(argv, "--body", "-b");
-  const fileAt = lastIndexOfFlag(argv, "--body-file", "-F");
+  const hits = createFlagHits(argv);
+  const body = hits.get("body")?.value ?? null;
+  const file2 = hits.get("body-file")?.value ?? null;
+  const bodyAt = hits.get("body")?.at ?? -1;
+  const fileAt = hits.get("body-file")?.at ?? -1;
   if (file2 !== null && fileAt > bodyAt) {
     if (file2 === "-") return { text: "", source: "body-file", file: file2 };
     try {
@@ -65981,14 +65997,11 @@ function markerRunRefusal(argv, readFile2 = (file2) => (0, import_node_fs4.readF
   if (!body.text) return null;
   return markerRunVerdict(parseIssueMarker(body.text)?.run);
 }
-function lastIndexOfFlag(argv, long, short) {
-  return lastFlag(argv, long, short)?.at ?? -1;
-}
 function readCreateTitle(argv) {
-  return lastFlagValue(argv, "--title", "-t") ?? "";
+  return lastFlagValue(argv, "title") ?? "";
 }
 function readCreateHead(argv) {
-  const head = (lastFlagValue(argv, "--head", "-H") ?? "").trim();
+  const head = (lastFlagValue(argv, "head") ?? "").trim();
   if (!head) return "";
   const colon = head.lastIndexOf(":");
   return (colon >= 0 ? head.slice(colon + 1) : head).trim();
@@ -66095,21 +66108,15 @@ function deriveMarkerArgv(input2) {
   return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
 }
 function withBodyValue(argv, text) {
-  const hit = lastFlag(argv, "--body", "-b");
+  const hit = lastHit(argv, "body");
   if (!hit) return null;
   const out = argv.slice();
-  const arg = out[hit.at] ?? "";
-  if (arg === "--body" || arg === "-b") {
+  if (hit.prefix === null) {
     if (hit.at + 1 >= out.length) return null;
     out[hit.at + 1] = text;
     return out;
   }
-  if (arg.startsWith("--body=")) {
-    out[hit.at] = `--body=${text}`;
-    return out;
-  }
-  const rest = arg.slice(2);
-  out[hit.at] = rest.startsWith("=") ? `-b=${text}` : `-b${text}`;
+  out[hit.at] = `${hit.prefix}${text}`;
   return out;
 }
 function defaultRunGit() {
