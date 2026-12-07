@@ -65899,21 +65899,34 @@ function parseCreatedPrUrl(stdout) {
   }
   return found;
 }
-function lastFlagValue(argv, long, short) {
-  let value = null;
+function shortInlineValue(arg, short) {
+  if (arg.startsWith("--") || !arg.startsWith(short) || arg.length <= short.length) return null;
+  const rest = arg.slice(short.length);
+  return rest.startsWith("=") ? rest.slice(1) : rest;
+}
+function lastFlag(argv, long, short) {
+  let found = null;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (!arg) continue;
     if (arg === long || short && arg === short) {
-      if (index + 1 < argv.length) value = argv[index + 1];
+      if (index + 1 < argv.length) found = { at: index, value: argv[index + 1] };
       index += 1;
       continue;
     }
     if (arg.startsWith(`${long}=`)) {
-      value = arg.slice(long.length + 1);
+      found = { at: index, value: arg.slice(long.length + 1) };
+      continue;
+    }
+    if (short) {
+      const inline = shortInlineValue(arg, short);
+      if (inline !== null) found = { at: index, value: inline };
     }
   }
-  return typeof value === "string" ? value : null;
+  return found;
+}
+function lastFlagValue(argv, long, short) {
+  return lastFlag(argv, long, short)?.value ?? null;
 }
 function readCreateBody(argv, readFile2 = (file2) => (0, import_node_fs4.readFileSync)(file2, "utf8")) {
   const body = lastFlagValue(argv, "--body", "-b");
@@ -65937,13 +65950,7 @@ function markerRunRefusal(argv, readFile2 = (file2) => (0, import_node_fs4.readF
   return markerRunVerdict(parseIssueMarker(body.text)?.run);
 }
 function lastIndexOfFlag(argv, long, short) {
-  let at = -1;
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (!arg) continue;
-    if (arg === long || short && arg === short || arg.startsWith(`${long}=`)) at = index;
-  }
-  return at;
+  return lastFlag(argv, long, short)?.at ?? -1;
 }
 function readCreateTitle(argv) {
   return lastFlagValue(argv, "--title", "-t") ?? "";
@@ -66048,24 +66055,28 @@ function deriveMarkerArgv(input2) {
   const text = `${body.text}${separator}${marker}`;
   const parsed = parseIssueMarker(text);
   if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run5) {
-    return { reason: "a fenced block or quote line in the body would swallow the marker, so the create is left as written" };
+    return { reason: "a fenced block in the body would swallow the marker, so the create is left as written" };
   }
   const argv = withBodyValue(input2.argv, text);
   if (!argv) return { reason: "the --body flag has no value the shim can rewrite" };
   return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
 }
 function withBodyValue(argv, text) {
-  const at = lastIndexOfFlag(argv, "--body", "-b");
-  if (at < 0) return null;
+  const hit = lastFlag(argv, "--body", "-b");
+  if (!hit) return null;
   const out = argv.slice();
-  const arg = out[at] ?? "";
-  if (arg.startsWith("--body=")) {
-    out[at] = `--body=${text}`;
+  const arg = out[hit.at] ?? "";
+  if (arg === "--body" || arg === "-b") {
+    if (hit.at + 1 >= out.length) return null;
+    out[hit.at + 1] = text;
     return out;
   }
-  if (arg !== "--body" && arg !== "-b") return null;
-  if (at + 1 >= out.length) return null;
-  out[at + 1] = text;
+  if (arg.startsWith("--body=")) {
+    out[hit.at] = `--body=${text}`;
+    return out;
+  }
+  const rest = arg.slice(2);
+  out[hit.at] = rest.startsWith("=") ? `-b=${text}` : `-b${text}`;
   return out;
 }
 function defaultRunGit() {

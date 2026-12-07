@@ -1446,6 +1446,64 @@ describe('readCreateHead', () => {
         expect(readCreateHead(['pr', 'create', '--head', 'someone:core-2901-x'])).toBe('core-2901-x');
         expect(readCreateHead(['pr', 'create'])).toBe('');
     });
+
+    it('reads the attached short forms gh accepts', () => {
+        expect(readCreateHead(['pr', 'create', '-Hcore-2901-x'])).toBe('core-2901-x');
+        expect(readCreateHead(['pr', 'create', '-H=core-2901-x'])).toBe('core-2901-x');
+        expect(readCreateHead(['pr', 'create', '-H', 'someone:core-2901-x'])).toBe('core-2901-x');
+    });
+});
+
+describe('the attached short forms (CORE-2890 review, second round)', () => {
+    const input = (argv: string[]) => ({
+        argv,
+        title: '',
+        branch: 'core-2900-derive',
+        projects: PROJECTS,
+        holder: 'core-xt-pi-0fln',
+        run: '6b1c4e4e-1111-4111-8111-111111111111',
+    });
+
+    it('reads -bVALUE and -b=VALUE as the body, the last one winning', () => {
+        expect(readCreateBody(['pr', 'create', '-bhi']).text).toBe('hi');
+        expect(readCreateBody(['pr', 'create', '-b=hi']).text).toBe('hi');
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '-bhi']).text).toBe('hi');
+        expect(readCreateBody(['pr', 'create', '-bhi', '--body', 'text']).text).toBe('text');
+    });
+
+    it('reads -tVALUE and -t=VALUE as the title', () => {
+        expect(readCreateTitle(['pr', 'create', '-tWire it (CORE-2900)'])).toBe('Wire it (CORE-2900)');
+        expect(readCreateTitle(['pr', 'create', '-t=Wire it'])).toBe('Wire it');
+    });
+
+    it('reads -F=FILE and -FFILE as the body file, after an earlier --body', () => {
+        const readFile = (file: string) => {
+            if (file === 'notes.md') return 'from file';
+            throw new Error('gone');
+        };
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '-Fnotes.md'], readFile).text).toBe('from file');
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '-F=notes.md'], readFile).text).toBe('from file');
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '-Fnotes.md'], readFile).source).toBe('body-file');
+    });
+
+    it('rewrites the attached body token gh actually sends, so the marker survives', () => {
+        const result = deriveMarkerArgv(input(['pr', 'create', '--title', 'wire it', '--body', 'text', '-b=hi']));
+        if (!('derived' in result)) throw new Error(`expected a derivation: ${result.reason}`);
+        const argv = result.derived.argv;
+        expect(argv.some((arg) => arg.startsWith('-b=') && arg.includes(result.derived.marker))).toBe(true);
+        // The earlier --body keeps its own value: only the last body flag is the create's body.
+        expect(argv).toContain('text');
+        const bodyArg = argv.find((arg) => arg.startsWith('-b=')) ?? '';
+        expect(parseIssueMarker(bodyArg.slice(3))?.issue).toBe('CORE-2900');
+    });
+
+    it('derives from an attached --head, not from the checkout branch', () => {
+        // identity.ts resolves the branch as --head first, the checkout second.
+        const argv = ['pr', 'create', '--title', 'wire it', '--body', 'b', '-Hcore-2901-x'];
+        const result = deriveMarkerArgv({ ...input(argv), branch: readCreateHead(argv) || 'core-2900-derive' });
+        if (!('derived' in result)) throw new Error(`expected a derivation: ${result.reason}`);
+        expect(result.derived.ref).toBe('CORE-2901');
+    });
 });
 
 describe('formatIssueMarker', () => {

@@ -253,23 +253,54 @@ export interface CreateBody {
     file?: string;
 }
 
-/** The last value of `--flag value`, `--flag=value` or a short alias in an argv. */
-function lastFlagValue(argv: string[], long: string, short?: string): string | null {
-    let value: string | null = null;
+/**
+ * The attached value of a short flag: `-bVALUE` or `-b=VALUE`. gh parses both
+ * (`-b hi`, `-b=hi` and `-bhi` all set the body), so the readers must agree with
+ * it or a later short form is missed and the marker is written into a token gh
+ * never sends (CORE-2890 review, second round).
+ */
+function shortInlineValue(arg: string, short: string): string | null {
+    if (arg.startsWith('--') || !arg.startsWith(short) || arg.length <= short.length) return null;
+    const rest = arg.slice(short.length);
+    return rest.startsWith('=') ? rest.slice(1) : rest;
+}
+
+/** Where a flag's value lives in the argv: the flag token, and the value. */
+interface FlagHit {
+    at: number;
+    value: string;
+}
+
+/**
+ * The LAST occurrence of a flag in an argv, in any spelling gh accepts:
+ * `--flag value`, `--flag=value`, `-f value`, `-f=value`, `-fVALUE`.
+ * The next token after a bare flag is a VALUE, never a flag: `--body -x` means "-x".
+ */
+function lastFlag(argv: string[], long: string, short?: string): FlagHit | null {
+    let found: FlagHit | null = null;
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index];
         if (!arg) continue;
         if (arg === long || (short && arg === short)) {
-            // The next token is a VALUE, never a flag: `--body -x` means "-x".
-            if (index + 1 < argv.length) value = argv[index + 1];
+            if (index + 1 < argv.length) found = { at: index, value: argv[index + 1] };
             index += 1;
             continue;
         }
         if (arg.startsWith(`${long}=`)) {
-            value = arg.slice(long.length + 1);
+            found = { at: index, value: arg.slice(long.length + 1) };
+            continue;
+        }
+        if (short) {
+            const inline = shortInlineValue(arg, short);
+            if (inline !== null) found = { at: index, value: inline };
         }
     }
-    return typeof value === 'string' ? value : null;
+    return found;
+}
+
+/** The last value of a flag in an argv, in any spelling gh accepts. */
+function lastFlagValue(argv: string[], long: string, short?: string): string | null {
+    return lastFlag(argv, long, short)?.value ?? null;
 }
 
 /**
@@ -319,13 +350,7 @@ export function markerRunRefusal(
 }
 
 function lastIndexOfFlag(argv: string[], long: string, short?: string): number {
-    let at = -1;
-    for (let index = 0; index < argv.length; index += 1) {
-        const arg = argv[index];
-        if (!arg) continue;
-        if (arg === long || (short && arg === short) || arg.startsWith(`${long}=`)) at = index;
-    }
-    return at;
+    return lastFlag(argv, long, short)?.at ?? -1;
 }
 
 /** The `--title` value gh would send, or an empty string. */
@@ -511,12 +536,12 @@ export function deriveMarkerArgv(input: {
     // newline or CRLF stays exactly as it was (review finding 4).
     const separator = body.text === '' ? '' : body.text.endsWith('\n\n') ? '' : body.text.endsWith('\n') ? '\n' : '\n\n';
     const text = `${body.text}${separator}${marker}`;
-    // The marker must be the one the parser finds: an unclosed fence or a trailing
-    // quote line would swallow it, and a rewritten body with an unreadable marker
-    // is worse than no rewrite (review finding 1).
+    // The marker must be the one the parser finds: an unclosed fence would swallow
+    // it, and a rewritten body with an unreadable marker is worse than no rewrite
+    // (review finding 1).
     const parsed = parseIssueMarker(text);
     if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run) {
-        return { reason: 'a fenced block or quote line in the body would swallow the marker, so the create is left as written' };
+        return { reason: 'a fenced block in the body would swallow the marker, so the create is left as written' };
     }
     const argv = withBodyValue(input.argv, text);
     if (!argv) return { reason: 'the --body flag has no value the shim can rewrite' };
@@ -525,21 +550,26 @@ export function deriveMarkerArgv(input: {
 
 /**
  * Replace the value of the LAST `--body` flag, the one gh and `readCreateBody`
- * both read. The `--body=value` form and the `--body value` form are both written
- * in place, so flag order and every other token survive.
+ * both read. Every spelling gh accepts is written in place, in the same shape
+ * (`--body=value` stays `--body=`, `-bVALUE` stays `-bVALUE`), so flag order and
+ * every other token survive.
  */
 function withBodyValue(argv: string[], text: string): string[] | null {
-    const at = lastIndexOfFlag(argv, '--body', '-b');
-    if (at < 0) return null;
+    const hit = lastFlag(argv, '--body', '-b');
+    if (!hit) return null;
     const out = argv.slice();
-    const arg = out[at] ?? '';
-    if (arg.startsWith('--body=')) {
-        out[at] = `--body=${text}`;
+    const arg = out[hit.at] ?? '';
+    if (arg === '--body' || arg === '-b') {
+        if (hit.at + 1 >= out.length) return null;
+        out[hit.at + 1] = text;
         return out;
     }
-    if (arg !== '--body' && arg !== '-b') return null;
-    if (at + 1 >= out.length) return null;
-    out[at + 1] = text;
+    if (arg.startsWith('--body=')) {
+        out[hit.at] = `--body=${text}`;
+        return out;
+    }
+    const rest = arg.slice(2);
+    out[hit.at] = rest.startsWith('=') ? `-b=${text}` : `-b${text}`;
     return out;
 }
 
