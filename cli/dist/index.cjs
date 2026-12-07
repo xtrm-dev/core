@@ -65899,6 +65899,31 @@ function parseCreatedPrUrl(stdout) {
   }
   return found;
 }
+var CREATE_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "--title",
+  "-t",
+  "--body",
+  "-b",
+  "--body-file",
+  "-F",
+  "--head",
+  "-H",
+  "--base",
+  "-B",
+  "--reviewer",
+  "-r",
+  "--assignee",
+  "-a",
+  "--label",
+  "-l",
+  "--milestone",
+  "-m",
+  "--project",
+  "-p",
+  "--template",
+  "-T",
+  "--recover"
+]);
 function shortInlineValue(arg, short) {
   if (arg.startsWith("--") || !arg.startsWith(short) || arg.length <= short.length) return null;
   const rest = arg.slice(short.length);
@@ -65914,14 +65939,19 @@ function lastFlag(argv, long, short) {
       index += 1;
       continue;
     }
-    if (arg.startsWith(`${long}=`)) {
-      found = { at: index, value: arg.slice(long.length + 1) };
+    const longInline = arg.startsWith(`${long}=`) ? arg.slice(long.length + 1) : null;
+    if (longInline !== null) {
+      found = { at: index, value: longInline };
       continue;
     }
     if (short) {
       const inline = shortInlineValue(arg, short);
-      if (inline !== null) found = { at: index, value: inline };
+      if (inline !== null) {
+        found = { at: index, value: inline };
+        continue;
+      }
     }
+    if (CREATE_VALUE_FLAGS.has(arg)) index += 1;
   }
   return found;
 }
@@ -66051,7 +66081,8 @@ function deriveMarkerArgv(input2) {
   if (!marker) {
     return { reason: `the marker values cannot be written as one marker (issue=${choice.ref}, holder=${holder})` };
   }
-  const separator = body.text === "" ? "" : body.text.endsWith("\n\n") ? "" : body.text.endsWith("\n") ? "\n" : "\n\n";
+  const eol = body.text.endsWith("\r\n") ? "\r\n" : "\n";
+  const separator = body.text === "" || body.text.endsWith(`${eol}${eol}`) ? "" : body.text.endsWith(eol) ? eol : `${eol}${eol}`;
   const text = `${body.text}${separator}${marker}`;
   const parsed = parseIssueMarker(text);
   if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run5) {
@@ -66596,7 +66627,11 @@ function createAndLink(real, args) {
   // CORE-2890: a create naming one Issue but carrying no marker is born
   // unreviewable (review-post refuses it, the merge guard refuses the merge), so
   // write the marker before the create from what the process already knows.
-  const derived = deriveMarker(args);
+  // A body that already carries a marker makes derivation a no-op by contract, and
+  // the subprocess costs a start-up on every create: skip it here, so a create
+  // that is already attributable keeps the latency it had before CORE-2890.
+  const carriesMarker = args.some((arg) => typeof arg === 'string' && arg.includes('xtrm issue='));
+  const derived = carriesMarker ? null : deriveMarker(args);
   if (derived) {
     // The derived run went through markerRunVerdict already (a tmux id is a skip,
     // not a marker), so the check would only re-read the line it just wrote.

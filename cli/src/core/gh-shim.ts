@@ -333,7 +333,11 @@ function createAndLink(real, args) {
   // CORE-2890: a create naming one Issue but carrying no marker is born
   // unreviewable (review-post refuses it, the merge guard refuses the merge), so
   // write the marker before the create from what the process already knows.
-  const derived = deriveMarker(args);
+  // A body that already carries a marker makes derivation a no-op by contract, and
+  // the subprocess costs a start-up on every create: skip it here, so a create
+  // that is already attributable keeps the latency it had before CORE-2890.
+  const carriesMarker = args.some((arg) => typeof arg === 'string' && arg.includes('xtrm issue='));
+  const derived = carriesMarker ? null : deriveMarker(args);
   if (derived) {
     // The derived run went through markerRunVerdict already (a tmux id is a skip,
     // not a marker), so the check would only re-read the line it just wrote.

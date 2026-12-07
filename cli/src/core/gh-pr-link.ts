@@ -254,6 +254,31 @@ export interface CreateBody {
 }
 
 /**
+ * The bare flags `gh pr create` gives a value, in both spellings. A token that
+ * names one of these is never a value: the token after it is, and it must be
+ * skipped so an unrelated flag's dash-leading value (`--reviewer -bobby`) is not
+ * read as a create flag (CORE-2890 review, third round).
+ *
+ * The list is this command's own flag set. An unknown flag is treated as a
+ * boolean, which can only cost a miss: the readers then see the argv as before,
+ * never a value as a flag.
+ */
+const CREATE_VALUE_FLAGS = new Set([
+    '--title', '-t',
+    '--body', '-b',
+    '--body-file', '-F',
+    '--head', '-H',
+    '--base', '-B',
+    '--reviewer', '-r',
+    '--assignee', '-a',
+    '--label', '-l',
+    '--milestone', '-m',
+    '--project', '-p',
+    '--template', '-T',
+    '--recover',
+]);
+
+/**
  * The attached value of a short flag: `-bVALUE` or `-b=VALUE`. gh parses both
  * (`-b hi`, `-b=hi` and `-bhi` all set the body), so the readers must agree with
  * it or a later short form is missed and the marker is written into a token gh
@@ -275,6 +300,8 @@ interface FlagHit {
  * The LAST occurrence of a flag in an argv, in any spelling gh accepts:
  * `--flag value`, `--flag=value`, `-f value`, `-f=value`, `-fVALUE`.
  * The next token after a bare flag is a VALUE, never a flag: `--body -x` means "-x".
+ * The value of every OTHER value-taking flag is stepped over, because a reviewer
+ * or label that happens to start with `-b` is still that flag's value.
  */
 function lastFlag(argv: string[], long: string, short?: string): FlagHit | null {
     let found: FlagHit | null = null;
@@ -286,14 +313,20 @@ function lastFlag(argv: string[], long: string, short?: string): FlagHit | null 
             index += 1;
             continue;
         }
-        if (arg.startsWith(`${long}=`)) {
-            found = { at: index, value: arg.slice(long.length + 1) };
+        const longInline = arg.startsWith(`${long}=`) ? arg.slice(long.length + 1) : null;
+        if (longInline !== null) {
+            found = { at: index, value: longInline };
             continue;
         }
         if (short) {
             const inline = shortInlineValue(arg, short);
-            if (inline !== null) found = { at: index, value: inline };
+            if (inline !== null) {
+                found = { at: index, value: inline };
+                continue;
+            }
         }
+        // Some other create flag that takes its value as the next token.
+        if (CREATE_VALUE_FLAGS.has(arg)) index += 1;
     }
     return found;
 }
@@ -533,8 +566,15 @@ export function deriveMarkerArgv(input: {
         return { reason: `the marker values cannot be written as one marker (issue=${choice.ref}, holder=${holder})` };
     }
     // Append without touching a byte the author wrote: no trimming, so a trailing
-    // newline or CRLF stays exactly as it was (review finding 4).
-    const separator = body.text === '' ? '' : body.text.endsWith('\n\n') ? '' : body.text.endsWith('\n') ? '\n' : '\n\n';
+    // newline stays exactly as it was, and the separator follows the body's own
+    // line ending, so a CRLF body is not given a lone LF (review findings 4 and 3).
+    const eol = body.text.endsWith('\r\n') ? '\r\n' : '\n';
+    const separator =
+        body.text === '' || body.text.endsWith(`${eol}${eol}`)
+            ? ''
+            : body.text.endsWith(eol)
+              ? eol
+              : `${eol}${eol}`;
     const text = `${body.text}${separator}${marker}`;
     // The marker must be the one the parser finds: an unclosed fence would swallow
     // it, and a rewritten body with an unreadable marker is worse than no rewrite

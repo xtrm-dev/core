@@ -1438,6 +1438,19 @@ describe('deriveMarkerArgv refuses what the parser or the guard cannot use (CORE
         if (!('derived' in result)) throw new Error(result.reason);
         expect(result.derived.argv[3]).toBe(`body text\n\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
     });
+
+    it('keeps a CRLF body in CRLF, separator included', () => {
+        const result = deriveMarkerArgv(input(['pr', 'create', '--body', 'body text\r\n']));
+        if (!('derived' in result)) throw new Error(result.reason);
+        expect(result.derived.argv[3]).toBe(`body text\r\n\r\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
+        expect(result.derived.argv[3]).not.toContain('\r\n\n');
+    });
+
+    it('keeps a CRLF body that already ends with a blank line as it is', () => {
+        const result = deriveMarkerArgv(input(['pr', 'create', '--body', 'body text\r\n\r\n']));
+        if (!('derived' in result)) throw new Error(result.reason);
+        expect(result.derived.argv[3]).toBe(`body text\r\n\r\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
+    });
 });
 
 describe('readCreateHead', () => {
@@ -1495,6 +1508,24 @@ describe('the attached short forms (CORE-2890 review, second round)', () => {
         expect(argv).toContain('text');
         const bodyArg = argv.find((arg) => arg.startsWith('-b=')) ?? '';
         expect(parseIssueMarker(bodyArg.slice(3))?.issue).toBe('CORE-2900');
+    });
+
+    it('never reads an unrelated flag value as a create flag', () => {
+        // Every case reproduced from the review: the value starts with a short
+        // flag's letter, so a scanner without value positions rewrites it.
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '--reviewer', '-bobby']).text).toBe('text');
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '--label', '-beta']).text).toBe('text');
+        expect(readCreateBody(['pr', 'create', '--body', 'text', '--base', '-bbeta']).text).toBe('text');
+        expect(readCreateTitle(['pr', 'create', '--body', 'text', '--title', '-bstart notes'])).toBe('-bstart notes');
+        expect(readCreateHead(['pr', 'create', '--body', 'text', '--reviewer', '-Hcore-2901-y'])).toBe('');
+    });
+
+    it('writes no marker into a reviewer value when the body is a separate flag', () => {
+        const result = deriveMarkerArgv(input(['pr', 'create', '--title', 'wire it (CORE-2900)', '--body', 'text', '--reviewer', '-bobby']));
+        if (!('derived' in result)) throw new Error(`expected a derivation: ${result.reason}`);
+        expect(result.derived.argv).toContain('-bobby');
+        const body = result.derived.argv[result.derived.argv.indexOf('--body') + 1] ?? '';
+        expect(body).toContain(result.derived.marker);
     });
 
     it('derives from an attached --head, not from the checkout branch', () => {

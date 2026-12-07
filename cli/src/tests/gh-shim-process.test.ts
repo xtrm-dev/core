@@ -835,6 +835,13 @@ describe('the Issue-to-PR link after gh pr create (CORE-2607)', () => {
         expect(said[0]).toMatch(/cannot resolve the Substrate project for CORE-2607/);
     });
 
+    it('asks no derive for a create that already carries a marker', () => {
+        const repo = scratchRepo();
+        const result = runShim(['pr', 'create', '--body', MARKER_BODY], { HOME: root }, repo.dir);
+        expect(result.status).toBe(0);
+        expect(sbCalls().filter((argv) => argv[1] === 'marker-derive')).toHaveLength(0);
+    });
+
     it('does not link anything when the create itself failed', () => {
         const repo = scratchRepo();
         const result = runShim(['pr', 'create', '--body', MARKER_BODY], { HOME: root, STUB_GH_EXIT: '3' }, repo.dir);
