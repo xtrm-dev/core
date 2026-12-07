@@ -65617,6 +65617,15 @@ function parseIssueMarker(text) {
   const markers = parseIssueMarkers(text);
   return markers.length ? markers[markers.length - 1] : null;
 }
+function formatIssueMarker(marker) {
+  const issue2 = (marker.issue ?? "").trim();
+  const holder = (marker.holder ?? "").trim();
+  const run5 = (marker.run ?? "").trim();
+  for (const value of [issue2, holder, run5]) {
+    if (!value || /[\s<>=]/.test(value)) return null;
+  }
+  return `<!-- xtrm issue=${issue2} holder=${holder} run=${run5} -->`;
+}
 var TMUX_SESSION_ID_PATTERN = /^\$(\d+)$/;
 function markerRunVerdict(run5) {
   const raw = (run5 ?? "").trim();
@@ -65890,27 +65899,88 @@ function parseCreatedPrUrl(stdout) {
   }
   return found;
 }
-function lastFlagValue(argv, long, short) {
-  let value = null;
+var LONG_VALUE_FLAGS = {
+  "--title": "title",
+  "--body": "body",
+  "--body-file": "body-file",
+  "--head": "head",
+  "--base": "base",
+  "--reviewer": "reviewer",
+  "--assignee": "assignee",
+  "--label": "label",
+  "--milestone": "milestone",
+  "--project": "project",
+  "--template": "template",
+  "--recover": "recover",
+  "--repo": "repo"
+};
+var SHORT_VALUE_FLAGS = {
+  t: "title",
+  b: "body",
+  F: "body-file",
+  H: "head",
+  B: "base",
+  r: "reviewer",
+  a: "assignee",
+  l: "label",
+  m: "milestone",
+  p: "project",
+  T: "template",
+  R: "repo"
+};
+function createFlagHits(argv) {
+  const hits = /* @__PURE__ */ new Map();
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (!arg) continue;
-    if (arg === long || short && arg === short) {
-      if (index + 1 < argv.length) value = argv[index + 1];
-      index += 1;
+    if (!arg || arg === "-") continue;
+    if (arg === "--") break;
+    if (arg.startsWith("--")) {
+      const equals = arg.indexOf("=");
+      const name = equals >= 0 ? arg.slice(0, equals) : arg;
+      const kind = LONG_VALUE_FLAGS[name];
+      if (!kind) continue;
+      if (equals >= 0) {
+        hits.set(kind, { at: index, value: arg.slice(equals + 1), prefix: `${name}=` });
+      } else if (index + 1 < argv.length) {
+        hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+        index += 1;
+      }
       continue;
     }
-    if (arg.startsWith(`${long}=`)) {
-      value = arg.slice(long.length + 1);
+    if (!arg.startsWith("-")) continue;
+    const cluster = arg.slice(1);
+    for (let letter = 0; letter < cluster.length; letter += 1) {
+      const kind = SHORT_VALUE_FLAGS[cluster[letter] ?? ""];
+      if (!kind) continue;
+      const written = cluster.slice(letter + 1);
+      if (written) {
+        const equals = written.startsWith("=");
+        hits.set(kind, {
+          at: index,
+          value: equals ? written.slice(1) : written,
+          prefix: equals ? `-${cluster.slice(0, letter + 1)}=` : `-${cluster.slice(0, letter + 1)}`
+        });
+      } else if (index + 1 < argv.length) {
+        hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+        index += 1;
+      }
+      break;
     }
   }
-  return typeof value === "string" ? value : null;
+  return hits;
+}
+function lastHit(argv, kind) {
+  return createFlagHits(argv).get(kind) ?? null;
+}
+function lastFlagValue(argv, kind) {
+  return lastHit(argv, kind)?.value ?? null;
 }
 function readCreateBody(argv, readFile2 = (file2) => (0, import_node_fs4.readFileSync)(file2, "utf8")) {
-  const body = lastFlagValue(argv, "--body", "-b");
-  const file2 = lastFlagValue(argv, "--body-file", "-F");
-  const bodyAt = lastIndexOfFlag(argv, "--body", "-b");
-  const fileAt = lastIndexOfFlag(argv, "--body-file", "-F");
+  const hits = createFlagHits(argv);
+  const body = hits.get("body")?.value ?? null;
+  const file2 = hits.get("body-file")?.value ?? null;
+  const bodyAt = hits.get("body")?.at ?? -1;
+  const fileAt = hits.get("body-file")?.at ?? -1;
   if (file2 !== null && fileAt > bodyAt) {
     if (file2 === "-") return { text: "", source: "body-file", file: file2 };
     try {
@@ -65927,17 +65997,14 @@ function markerRunRefusal(argv, readFile2 = (file2) => (0, import_node_fs4.readF
   if (!body.text) return null;
   return markerRunVerdict(parseIssueMarker(body.text)?.run);
 }
-function lastIndexOfFlag(argv, long, short) {
-  let at = -1;
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (!arg) continue;
-    if (arg === long || short && arg === short || arg.startsWith(`${long}=`)) at = index;
-  }
-  return at;
-}
 function readCreateTitle(argv) {
-  return lastFlagValue(argv, "--title", "-t") ?? "";
+  return lastFlagValue(argv, "title") ?? "";
+}
+function readCreateHead(argv) {
+  const head = (lastFlagValue(argv, "head") ?? "").trim();
+  if (!head) return "";
+  const colon = head.lastIndexOf(":");
+  return (colon >= 0 ? head.slice(colon + 1) : head).trim();
 }
 function issueRefsInText(text, projectPrefixes) {
   const source = typeof text === "string" ? text : "";
@@ -65994,6 +66061,63 @@ function chooseIssueRef(input2) {
     source: null,
     reason: `--title and the current branch name different Issues (${all.join(", ")}); keep one xtrm marker in the PR body`
   };
+}
+function deriveMarkerArgv(input2) {
+  const body = readCreateBody(input2.argv, input2.readFile);
+  if (body.source === "none") {
+    return { reason: "the create passes no inline --body, so there is nowhere to write a marker" };
+  }
+  if (body.source === "body-file") {
+    return { reason: "the create reads its body from --body-file, which the shim does not rewrite" };
+  }
+  if (parseIssueMarkers(body.text).length > 0) {
+    return { reason: "the create body already names an Issue in an xtrm marker" };
+  }
+  const holder = (input2.holder ?? "").trim();
+  if (!holder) {
+    return { reason: "SUBSTRATE_HOLDER is not set, so the create has no holder to attribute" };
+  }
+  const run5 = (input2.run ?? "").trim();
+  if (!run5) {
+    return { reason: "the process carries no worker runtime session id (PI_SESSION_ID, CLAUDE_SESSION_ID or CODEX_SESSION_ID)" };
+  }
+  const badRun = markerRunVerdict(run5);
+  if (badRun) return { reason: badRun };
+  const projects = typeof input2.projects === "function" ? input2.projects() : input2.projects;
+  const choice = chooseIssueRef({ title: input2.title, branch: input2.branch, projects });
+  if (!choice.ref) return { reason: choice.reason ?? "the create names no Issue ref" };
+  if (choice.source === "marker" || choice.source === null) {
+    return { reason: "the create body already names an Issue in an xtrm marker" };
+  }
+  if (!ISSUE_REF_PATTERN.test(choice.ref)) {
+    return { reason: `the create names '${choice.ref}', which review-post and the merge guard do not accept as a marker ref` };
+  }
+  const marker = formatIssueMarker({ issue: choice.ref, holder, run: run5 });
+  if (!marker) {
+    return { reason: `the marker values cannot be written as one marker (issue=${choice.ref}, holder=${holder})` };
+  }
+  const eol = body.text.endsWith("\r\n") ? "\r\n" : "\n";
+  const separator = body.text === "" || body.text.endsWith(`${eol}${eol}`) ? "" : body.text.endsWith(eol) ? eol : `${eol}${eol}`;
+  const text = `${body.text}${separator}${marker}`;
+  const parsed = parseIssueMarker(text);
+  if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run5) {
+    return { reason: "a fenced block in the body would swallow the marker, so the create is left as written" };
+  }
+  const argv = withBodyValue(input2.argv, text);
+  if (!argv) return { reason: "the --body flag has no value the shim can rewrite" };
+  return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
+}
+function withBodyValue(argv, text) {
+  const hit = lastHit(argv, "body");
+  if (!hit) return null;
+  const out = argv.slice();
+  if (hit.prefix === null) {
+    if (hit.at + 1 >= out.length) return null;
+    out[hit.at + 1] = text;
+    return out;
+  }
+  out[hit.at] = `${hit.prefix}${text}`;
+  return out;
 }
 function defaultRunGit() {
   return (args, cwd) => {
@@ -66455,6 +66579,24 @@ function markerRefusal(args) {
 }
 
 /**
+ * The create's argv with a derived marker appended, or null when derivation is
+ * not possible (CORE-2890). Fail-open like every other check here: no holder, no
+ * runtime session id, no single ref, an existing marker, a --body-file body, or a
+ * slow/absent xt all leave the create exactly as the author wrote it.
+ */
+function deriveMarker(args) {
+  const answer = xtJson(
+    ['identity', 'marker-derive', '--argv', JSON.stringify(args), '--cwd', process.cwd()],
+    markerCheckTimeoutMs(),
+  );
+  if (answer.status !== 0 || !answer.data || answer.data.derived !== true) return null;
+  const next = answer.data.argv;
+  if (!Array.isArray(next) || next.length !== args.length) return null;
+  if (next.some((item) => typeof item !== 'string')) return null;
+  return next;
+}
+
+/**
  * Refuse a write verb whose effective marker carries a tmux session id in run=.
  * One message for create and edit (CORE-2622): the create refusal is pointless
  * if a pr edit can set the same marker a command later. Fail-open on an absent,
@@ -66491,7 +66633,23 @@ function linkCreatedPr(stdout, args) {
  */
 function createAndLink(real, args) {
   if (args.indexOf('--help') >= 0 || args.indexOf('-h') >= 0) { pass(real, args); return; }
-  refuseBadRun(args, 'create the pull request');
+  // CORE-2890: a create naming one Issue but carrying no marker is born
+  // unreviewable (review-post refuses it, the merge guard refuses the merge), so
+  // write the marker before the create from what the process already knows.
+  // No in-shim shortcut: whether a body already carries a marker is decided by the
+  // fence-aware parser in deriveMarkerArgv, and every cheap approximation (a
+  // substring over the argv, or over the body text) is wrong for a fenced, quoted,
+  // title-only or prose marker. A wrong "already has one" leaves the create
+  // marker-less, which is the defect this step removes (review round 4). The
+  // subprocess is the price; it costs one start per create that carries a body.
+  const derived = deriveMarker(args);
+  if (derived) {
+    // The derived run went through markerRunVerdict already (a tmux id is a skip,
+    // not a marker), so the check would only re-read the line it just wrote.
+    args = derived;
+  } else {
+    refuseBadRun(args, 'create the pull request');
+  }
   const run = spawnSync(real, args, { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
   if (run.error) die('cannot run ' + real + ': ' + run.error.message);
   const out = typeof run.stdout === 'string' ? run.stdout : '';
@@ -78948,6 +79106,13 @@ function createHelpCommand() {
       "    Allow or refuse a merge; called by the gh shim and by the xtrm-review-gate hook.",
       "    Allows only a reviewer-App review at the current head (or PARTIAL plus a Journal",
       "    decision). Override: XTRM_MERGE_GUARD_OVERRIDE=<reason>, coordinator/operator only.",
+      "  xt identity marker-derive --argv <json> [--cwd <dir>]",
+      "    The marker a create should be born with, derived from --title or the",
+      "    current branch, SUBSTRATE_HOLDER and the worker runtime session id, or",
+      "    the reason there is none. Called by the gh shim before a create with an",
+      "    inline --body: a PR born without a marker cannot be reviewed or merged",
+      "    (review-post and the merge guard both refuse it). Fail-open: every skip",
+      "    leaves the create byte-identical.",
       "  xt identity marker-check --argv <json> [--cwd <dir>]",
       "    Refuse a gh pr create/edit whose xtrm marker puts a tmux session id",
       "    ($0, $1, $7 - what XTRM_SESSION_ID carries, quoted or not) in run=; the",
@@ -85425,6 +85590,38 @@ function createIdentityCommand() {
     }
     const refusal = markerRunRefusal(argv, (file2) => (0, import_node_fs30.readFileSync)(import_node_path55.default.resolve(opts.cwd, file2), "utf8"));
     emit({ ok: true, refusal });
+  });
+  identity.command("marker-derive").description("Derive the xtrm marker a create should be born with, from its title or branch (called by the gh shim)").requiredOption("--argv <json>", "The gh argv the shim is about to run, as a JSON array").option("--cwd <dir>", "Directory for the branch lookup and sb", process.cwd()).option("--json", "Emit JSON", false).action((opts) => {
+    const emit = (result2) => {
+      console.log(JSON.stringify(result2, null, opts.json ? 2 : 0));
+      process.exit(result2.derived ? 0 : 1);
+    };
+    let argv;
+    try {
+      const parsed = JSON.parse(opts.argv);
+      if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+        throw new Error("the argv must be a JSON array of strings");
+      }
+      argv = parsed;
+    } catch (error62) {
+      emit({ derived: false, reason: `cannot read the gh argv: ${error62.message}` });
+      return;
+    }
+    let branch = readCreateHead(argv);
+    if (!branch) {
+      const branchResult = defaultRunGit()(["rev-parse", "--abbrev-ref", "HEAD"], opts.cwd);
+      const current = branchResult.status === 0 ? branchResult.stdout.trim() : "";
+      branch = current === "HEAD" ? "" : current;
+    }
+    const result = deriveMarkerArgv({
+      argv,
+      title: readCreateTitle(argv),
+      branch,
+      projects: () => listProjects(),
+      holder: process.env.SUBSTRATE_HOLDER,
+      run: resolveWorkerSessionId(process.env)
+    });
+    emit("derived" in result ? { derived: true, ...result.derived } : { derived: false, reason: result.reason });
   });
   identity.command("merge-check").description("Allow or refuse a merge: the reviewer App's latest review must be at the current head").option("--repo <owner/name>", "Repository (with --pr)").option("--pr <number>", "Pull request number (with --repo)").option("--gh-args <json>", "A gh argv as a JSON array; the target is resolved the way gh resolves it").option("--cwd <dir>", "Directory for the cwd-PR fallback", process.cwd()).option("--json", "Emit JSON", false).action(async (opts) => {
     let repo = (opts.repo ?? "").trim();

@@ -34,6 +34,15 @@
  * range belongs to `issue link pr`, which writes the T2 rows. T1 runs first and
  * T2 only after it: a failed T1 means the link is incomplete, and one warning is
  * the whole report.
+ *
+ * A create that names one ref but carries no marker used to be born unattributable:
+ * `review-post` refuses a review on a marker-less PR and the merge guard refuses the
+ * merge, so the author had to paste the marker by hand after the fact (CORE-2890).
+ * `deriveMarkerArgv` writes the marker the author would have pasted, from the same
+ * two sources plus the holder (`SUBSTRATE_HOLDER`) and the worker's own runtime
+ * session id, and the shim applies it BEFORE gh runs. Every skip leaves the create
+ * byte-identical: no inline body, an existing marker, no holder, no session id, or
+ * a title and branch that disagree.
  */
 
 import { runReceipt, listProjects, resolveReceiptProject, withReceiptProject, type ReceiptProjectDeps, type SbProject } from './sb-receipt.js';
@@ -45,7 +54,7 @@ import {
     type DispatcherIdentityDeps,
 } from './dispatcher-identity.js';
 import { resolveWorkerSessionId } from './session-identity.js';;
-import { parseIssueMarker, parseIssueMarkers, markerRunVerdict } from './review-posting.js';
+import { parseIssueMarker, parseIssueMarkers, markerRunVerdict, formatIssueMarker, ISSUE_REF_PATTERN } from './review-posting.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -244,23 +253,119 @@ export interface CreateBody {
     file?: string;
 }
 
-/** The last value of `--flag value`, `--flag=value` or a short alias in an argv. */
-function lastFlagValue(argv: string[], long: string, short?: string): string | null {
-    let value: string | null = null;
+/**
+ * The flags `gh pr create` gives a value, in both spellings. The scanner walks
+ * every token in gh's own grammar so the readers agree with the parser that
+ * actually runs: a value is a value even when it starts with `-`, and a bundled
+ * shorthand (`-db hi` is `-d` plus `-b hi`) names the body gh will send
+ * (CORE-2890 review, third and fifth rounds).
+ *
+ * The lists are this command's own flag set. An unknown flag is treated as a
+ * boolean, and an unknown shorthand inside a cluster is walked past: both can
+ * only cost a miss, never a value read as a flag.
+ */
+const LONG_VALUE_FLAGS: Record<string, string> = {
+    '--title': 'title',
+    '--body': 'body',
+    '--body-file': 'body-file',
+    '--head': 'head',
+    '--base': 'base',
+    '--reviewer': 'reviewer',
+    '--assignee': 'assignee',
+    '--label': 'label',
+    '--milestone': 'milestone',
+    '--project': 'project',
+    '--template': 'template',
+    '--recover': 'recover',
+    '--repo': 'repo',
+};
+
+const SHORT_VALUE_FLAGS: Record<string, string> = {
+    t: 'title',
+    b: 'body',
+    F: 'body-file',
+    H: 'head',
+    B: 'base',
+    r: 'reviewer',
+    a: 'assignee',
+    l: 'label',
+    m: 'milestone',
+    p: 'project',
+    T: 'template',
+    R: 'repo',
+};
+
+/** Where a flag's value lives, and how to write a replacement back in place. */
+interface FlagHit {
+    /** The token that names the flag. */
+    at: number;
+    /** The value gh would send. */
+    value: string;
+    /**
+     * The token prefix to keep when the value is rewritten inside the flag token
+     * (`--body=`, `-b=`, `-b`, `-db`); null when the value is the next token.
+     */
+    prefix: string | null;
+}
+
+/**
+ * Every value-taking create flag in an argv, LAST occurrence per flag.
+ *
+ * Single-dash tokens are pflag shorthand clusters: `-db` is `-d` (draft) plus
+ * `-b` (body), and the first value-taking shorthand consumes the rest of the
+ * token as its value (`-dbhi` is body `hi`). Treating the token as an opaque
+ * boolean was a silent misread: the marker went to a body gh never sends, or the
+ * ref fell back to the checkout branch.
+ */
+function createFlagHits(argv: string[]): Map<string, FlagHit> {
+    const hits = new Map<string, FlagHit>();
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index];
-        if (!arg) continue;
-        if (arg === long || (short && arg === short)) {
-            // The next token is a VALUE, never a flag: `--body -x` means "-x".
-            if (index + 1 < argv.length) value = argv[index + 1];
-            index += 1;
+        if (!arg || arg === '-') continue;
+        if (arg === '--') break; // a later token is a positional, not a flag
+        if (arg.startsWith('--')) {
+            const equals = arg.indexOf('=');
+            const name = equals >= 0 ? arg.slice(0, equals) : arg;
+            const kind = LONG_VALUE_FLAGS[name];
+            if (!kind) continue; // boolean or unknown: no value to step over
+            if (equals >= 0) {
+                hits.set(kind, { at: index, value: arg.slice(equals + 1), prefix: `${name}=` });
+            } else if (index + 1 < argv.length) {
+                hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+                index += 1;
+            }
             continue;
         }
-        if (arg.startsWith(`${long}=`)) {
-            value = arg.slice(long.length + 1);
+        if (!arg.startsWith('-')) continue; // a positional
+        const cluster = arg.slice(1);
+        for (let letter = 0; letter < cluster.length; letter += 1) {
+            const kind = SHORT_VALUE_FLAGS[cluster[letter] ?? ''];
+            if (!kind) continue; // boolean shorthand, or one we do not know
+            const written = cluster.slice(letter + 1);
+            if (written) {
+                const equals = written.startsWith('=');
+                hits.set(kind, {
+                    at: index,
+                    value: equals ? written.slice(1) : written,
+                    prefix: equals ? `-${cluster.slice(0, letter + 1)}=` : `-${cluster.slice(0, letter + 1)}`,
+                });
+            } else if (index + 1 < argv.length) {
+                hits.set(kind, { at: index, value: argv[index + 1], prefix: null });
+                index += 1;
+            }
+            break; // the value shorthand consumes the rest of the cluster
         }
     }
-    return typeof value === 'string' ? value : null;
+    return hits;
+}
+
+function lastHit(argv: string[], kind: string): FlagHit | null {
+    return createFlagHits(argv).get(kind) ?? null;
+}
+
+/** The last value of a flag in an argv, in any spelling gh accepts. */
+function lastFlagValue(argv: string[], kind: string): string | null {
+    return lastHit(argv, kind)?.value ?? null;
 }
 
 /**
@@ -273,12 +378,13 @@ export function readCreateBody(
     argv: string[],
     readFile: (file: string) => string = (file) => readFileSync(file, 'utf8'),
 ): CreateBody {
-    const body = lastFlagValue(argv, '--body', '-b');
-    const file = lastFlagValue(argv, '--body-file', '-F');
+    const hits = createFlagHits(argv);
+    const body = hits.get('body')?.value ?? null;
+    const file = hits.get('body-file')?.value ?? null;
     // gh takes the last body flag it sees; keep that order rather than a fixed
     // precedence, so `--body-file f --body text` reads the text.
-    const bodyAt = lastIndexOfFlag(argv, '--body', '-b');
-    const fileAt = lastIndexOfFlag(argv, '--body-file', '-F');
+    const bodyAt = hits.get('body')?.at ?? -1;
+    const fileAt = hits.get('body-file')?.at ?? -1;
     if (file !== null && fileAt > bodyAt) {
         if (file === '-') return { text: '', source: 'body-file', file };
         try {
@@ -309,19 +415,22 @@ export function markerRunRefusal(
     return markerRunVerdict(parseIssueMarker(body.text)?.run);
 }
 
-function lastIndexOfFlag(argv: string[], long: string, short?: string): number {
-    let at = -1;
-    for (let index = 0; index < argv.length; index += 1) {
-        const arg = argv[index];
-        if (!arg) continue;
-        if (arg === long || (short && arg === short) || arg.startsWith(`${long}=`)) at = index;
-    }
-    return at;
-}
-
 /** The `--title` value gh would send, or an empty string. */
 export function readCreateTitle(argv: string[]): string {
-    return lastFlagValue(argv, '--title', '-t') ?? '';
+    return lastFlagValue(argv, 'title') ?? '';
+}
+
+/**
+ * The branch `--head` names, or an empty string (CORE-2890 review finding 3).
+ * `owner:branch` keeps the branch part: gh accepts both, and only the branch
+ * carries the ref. A create that pushes another branch must derive from it, not
+ * from the branch this checkout happens to sit on.
+ */
+export function readCreateHead(argv: string[]): string {
+    const head = (lastFlagValue(argv, 'head') ?? '').trim();
+    if (!head) return '';
+    const colon = head.lastIndexOf(':');
+    return (colon >= 0 ? head.slice(colon + 1) : head).trim();
 }
 
 /**
@@ -409,6 +518,125 @@ export function chooseIssueRef(input: {
         source: null,
         reason: `--title and the current branch name different Issues (${all.join(', ')}); keep one xtrm marker in the PR body`,
     };
+}
+
+export interface MarkerDerivation {
+    /** The create's own argv with the derived body; every other token is unchanged. */
+    argv: string[];
+    /** The line appended to the body, for the shim's log and the tests. */
+    marker: string;
+    ref: string;
+    source: 'title' | 'branch' | 'title and branch';
+}
+
+export type MarkerDerivationResult = { derived: MarkerDerivation } | { reason: string };
+
+/**
+ * The marker a create should be born with, or why there is none (CORE-2890).
+ *
+ * The caller supplies what the process already knows - the argv, the title, the
+ * branch, the projects, the holder and the run - and this function only decides
+ * whether writing a marker would be truthful. It never guesses a ref: the ref
+ * comes from `chooseIssueRef`, whose two-ref and no-ref outcomes both skip, so an
+ * ambiguous create stays exactly as the author wrote it.
+ *
+ * A `--body-file` body is not rewritten: the shim would have to edit a file the
+ * author owns, so there is no safe place to put a marker the author did not
+ * write. A body that already carries a marker is left alone for the same reason
+ * `chooseIssueRef` prefers it: the author's own declaration wins, even when it is
+ * the one that needs fixing.
+ */
+export function deriveMarkerArgv(input: {
+    argv: string[];
+    title?: string | null;
+    branch?: string | null;
+    /** The project prefixes; a thunk keeps the `sb` round trip off every skip. */
+    projects: SbProject[] | (() => SbProject[]);
+    holder?: string | null;
+    run?: string | null;
+    readFile?: (file: string) => string;
+}): MarkerDerivationResult {
+    const body = readCreateBody(input.argv, input.readFile);
+    if (body.source === 'none') {
+        return { reason: 'the create passes no inline --body, so there is nowhere to write a marker' };
+    }
+    if (body.source === 'body-file') {
+        return { reason: 'the create reads its body from --body-file, which the shim does not rewrite' };
+    }
+    if (parseIssueMarkers(body.text).length > 0) {
+        return { reason: 'the create body already names an Issue in an xtrm marker' };
+    }
+    const holder = (input.holder ?? '').trim();
+    if (!holder) {
+        return { reason: 'SUBSTRATE_HOLDER is not set, so the create has no holder to attribute' };
+    }
+    const run = (input.run ?? '').trim();
+    if (!run) {
+        return { reason: 'the process carries no worker runtime session id (PI_SESSION_ID, CLAUDE_SESSION_ID or CODEX_SESSION_ID)' };
+    }
+    const badRun = markerRunVerdict(run);
+    if (badRun) return { reason: badRun };
+    // Read the projects last: every skip above is cheaper than one `sb` call, and
+    // the shim runs this before every create.
+    const projects = typeof input.projects === 'function' ? input.projects() : input.projects;
+    const choice = chooseIssueRef({ title: input.title, branch: input.branch, projects });
+    if (!choice.ref) return { reason: choice.reason ?? 'the create names no Issue ref' };
+    // The early parseIssueMarkers skip makes this unreachable for a body-derived
+    // source, but the union still carries it: keep the guard as a type barrier so a
+    // future caller that passes bodyText cannot smuggle a marker-sourced ref in.
+    if (choice.source === 'marker' || choice.source === null) {
+        return { reason: 'the create body already names an Issue in an xtrm marker' };
+    }
+    // The merge guard and review-post read refs with the stricter pattern (no
+    // dotted sub-issue refs), so a ref they would refuse is not derived: a marker
+    // that cannot be used is worse than none (review finding 2).
+    if (!ISSUE_REF_PATTERN.test(choice.ref)) {
+        return { reason: `the create names '${choice.ref}', which review-post and the merge guard do not accept as a marker ref` };
+    }
+    const marker = formatIssueMarker({ issue: choice.ref, holder, run });
+    if (!marker) {
+        return { reason: `the marker values cannot be written as one marker (issue=${choice.ref}, holder=${holder})` };
+    }
+    // Append without touching a byte the author wrote: no trimming, so a trailing
+    // newline stays exactly as it was, and the separator follows the body's own
+    // line ending, so a CRLF body is not given a lone LF (review findings 4 and 3).
+    const eol = body.text.endsWith('\r\n') ? '\r\n' : '\n';
+    const separator =
+        body.text === '' || body.text.endsWith(`${eol}${eol}`)
+            ? ''
+            : body.text.endsWith(eol)
+              ? eol
+              : `${eol}${eol}`;
+    const text = `${body.text}${separator}${marker}`;
+    // The marker must be the one the parser finds: an unclosed fence would swallow
+    // it, and a rewritten body with an unreadable marker is worse than no rewrite
+    // (review finding 1).
+    const parsed = parseIssueMarker(text);
+    if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run) {
+        return { reason: 'a fenced block in the body would swallow the marker, so the create is left as written' };
+    }
+    const argv = withBodyValue(input.argv, text);
+    if (!argv) return { reason: 'the --body flag has no value the shim can rewrite' };
+    return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
+}
+
+/**
+ * Replace the value of the LAST `--body` flag, the one gh and `readCreateBody`
+ * both read. Every spelling gh accepts is written in place, in the same shape
+ * (`--body=value` stays `--body=`, `-bVALUE` stays `-bVALUE`), so flag order and
+ * every other token survive.
+ */
+function withBodyValue(argv: string[], text: string): string[] | null {
+    const hit = lastHit(argv, 'body');
+    if (!hit) return null;
+    const out = argv.slice();
+    if (hit.prefix === null) {
+        if (hit.at + 1 >= out.length) return null;
+        out[hit.at + 1] = text;
+        return out;
+    }
+    out[hit.at] = `${hit.prefix}${text}`;
+    return out;
 }
 
 export interface RunResult {
