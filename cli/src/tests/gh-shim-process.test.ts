@@ -835,13 +835,6 @@ describe('the Issue-to-PR link after gh pr create (CORE-2607)', () => {
         expect(said[0]).toMatch(/cannot resolve the Substrate project for CORE-2607/);
     });
 
-    it('asks no derive for a create that already carries a marker', () => {
-        const repo = scratchRepo();
-        const result = runShim(['pr', 'create', '--body', MARKER_BODY], { HOME: root }, repo.dir);
-        expect(result.status).toBe(0);
-        expect(sbCalls().filter((argv) => argv[1] === 'marker-derive')).toHaveLength(0);
-    });
-
     it('does not link anything when the create itself failed', () => {
         const repo = scratchRepo();
         const result = runShim(['pr', 'create', '--body', MARKER_BODY], { HOME: root, STUB_GH_EXIT: '3' }, repo.dir);
@@ -898,6 +891,9 @@ describe('the Issue-to-PR link after gh pr create (CORE-2607)', () => {
             HOME: root,
             STUB_XT_LINK: 'hang',
             XTRM_PR_LINK_TIMEOUT_MS: '2000',
+            // The derive step is unrelated to the link budget this test measures;
+            // its own start-up would otherwise be counted against the bound.
+            XTRM_MARKER_CHECK_TIMEOUT_MS: '50',
         }, repo.dir);
         const elapsed = Date.now() - started;
         // The create's own exit code, stdout and stderr are the real gh's.
@@ -1182,6 +1178,13 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         return argv[argv.indexOf('--body') + 1] ?? '';
     }
 
+    /** The last create gh received, across the repos one case may create in. */
+    function lastCreate(): string[] {
+        return readLog(ghLog)
+            .filter((argv) => argv[0] === 'pr' && (argv[1] === 'create' || argv[1] === 'new'))
+            .pop() ?? [];
+    }
+
     it('appends the derived marker to the body the real gh receives', () => {
         const repo = scratchRepo({ branch: 'core-2900-derive' });
         const result = runShim(
@@ -1227,6 +1230,38 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         );
         expect(result.status).toBe(0);
         expect(bodyOf(createArgs())).toBe(`body text\n\n<!-- xtrm issue=CORE-2901 holder=${HOLDER} run=${RUN} -->`);
+    });
+
+    it('derives even when the body holds marker-looking text the parser does not read', () => {
+        // Review round 4: a cheap "already has one" gate skipped these and left
+        // the create unattributable. The parser is the only judge.
+        const bodies = [
+            '```\n<!-- xtrm issue=CORE-2900 holder=h run=r -->\n```',
+            '> <!-- xtrm issue=CORE-2900 holder=h run=r -->',
+            'the body must carry an xtrm issue= marker',
+        ];
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        for (const body of bodies) {
+            const result = runShim(
+                ['pr', 'create', '--title', 'wire it (CORE-2900)', '--body', body, '--base', 'main'],
+                { HOME: root, PI_SESSION_ID: RUN },
+                repo.dir,
+            );
+            expect(result.status).toBe(0);
+            const sent = lastCreate();
+            expect(bodyOf(sent).trimEnd().endsWith(`<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`)).toBe(true);
+        }
+    });
+
+    it('derives when the marker text sits in the title, not the body', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'wire it <!-- xtrm issue=CORE-2900 holder=h run=r -->', '--body', 'body text'],
+            { HOME: root, PI_SESSION_ID: RUN },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(bodyOf(lastCreate())).toBe(`body text\n\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
     });
 
     it('proceeds unchanged when the derive call is slow enough to be killed', () => {

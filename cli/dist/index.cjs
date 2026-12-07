@@ -65922,7 +65922,9 @@ var CREATE_VALUE_FLAGS = /* @__PURE__ */ new Set([
   "-p",
   "--template",
   "-T",
-  "--recover"
+  "--recover",
+  "--repo",
+  "-R"
 ]);
 function shortInlineValue(arg, short) {
   if (arg.startsWith("--") || !arg.startsWith(short) || arg.length <= short.length) return null;
@@ -66071,7 +66073,7 @@ function deriveMarkerArgv(input2) {
   const projects = typeof input2.projects === "function" ? input2.projects() : input2.projects;
   const choice = chooseIssueRef({ title: input2.title, branch: input2.branch, projects });
   if (!choice.ref) return { reason: choice.reason ?? "the create names no Issue ref" };
-  if (choice.source !== "title" && choice.source !== "branch" && choice.source !== "title and branch") {
+  if (choice.source === "marker" || choice.source === null) {
     return { reason: "the create body already names an Issue in an xtrm marker" };
   }
   if (!ISSUE_REF_PATTERN.test(choice.ref)) {
@@ -66627,11 +66629,13 @@ function createAndLink(real, args) {
   // CORE-2890: a create naming one Issue but carrying no marker is born
   // unreviewable (review-post refuses it, the merge guard refuses the merge), so
   // write the marker before the create from what the process already knows.
-  // A body that already carries a marker makes derivation a no-op by contract, and
-  // the subprocess costs a start-up on every create: skip it here, so a create
-  // that is already attributable keeps the latency it had before CORE-2890.
-  const carriesMarker = args.some((arg) => typeof arg === 'string' && arg.includes('xtrm issue='));
-  const derived = carriesMarker ? null : deriveMarker(args);
+  // No in-shim shortcut: whether a body already carries a marker is decided by the
+  // fence-aware parser in deriveMarkerArgv, and every cheap approximation (a
+  // substring over the argv, or over the body text) is wrong for a fenced, quoted,
+  // title-only or prose marker. A wrong "already has one" leaves the create
+  // marker-less, which is the defect this step removes (review round 4). The
+  // subprocess is the price; it costs one start per create that carries a body.
+  const derived = deriveMarker(args);
   if (derived) {
     // The derived run went through markerRunVerdict already (a tmux id is a skip,
     // not a marker), so the check would only re-read the line it just wrote.

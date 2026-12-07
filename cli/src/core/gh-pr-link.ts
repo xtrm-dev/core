@@ -276,6 +276,7 @@ const CREATE_VALUE_FLAGS = new Set([
     '--project', '-p',
     '--template', '-T',
     '--recover',
+    '--repo', '-R',
 ]);
 
 /**
@@ -552,7 +553,10 @@ export function deriveMarkerArgv(input: {
     const projects = typeof input.projects === 'function' ? input.projects() : input.projects;
     const choice = chooseIssueRef({ title: input.title, branch: input.branch, projects });
     if (!choice.ref) return { reason: choice.reason ?? 'the create names no Issue ref' };
-    if (choice.source !== 'title' && choice.source !== 'branch' && choice.source !== 'title and branch') {
+    // The early parseIssueMarkers skip makes this unreachable for a body-derived
+    // source, but the union still carries it: keep the guard as a type barrier so a
+    // future caller that passes bodyText cannot smuggle a marker-sourced ref in.
+    if (choice.source === 'marker' || choice.source === null) {
         return { reason: 'the create body already names an Issue in an xtrm marker' };
     }
     // The merge guard and review-post read refs with the stricter pattern (no
