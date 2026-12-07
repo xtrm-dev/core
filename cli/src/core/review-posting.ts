@@ -230,7 +230,9 @@ export function formatIssueMarker(marker: IssueMarker): string | null {
     const holder = (marker.holder ?? '').trim();
     const run = (marker.run ?? '').trim();
     for (const value of [issue, holder, run]) {
-        if (!value || /[\s<>]/.test(value)) return null;
+        // `=` would split the attribute at the wrong place (the parser takes the
+        // FIRST `=`, so `holder=a=b` reads as holder "a").
+        if (!value || /[\s<>=]/.test(value)) return null;
     }
     return `<!-- xtrm issue=${issue} holder=${holder} run=${run} -->`;
 }

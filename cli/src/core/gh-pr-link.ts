@@ -54,7 +54,7 @@ import {
     type DispatcherIdentityDeps,
 } from './dispatcher-identity.js';
 import { resolveWorkerSessionId } from './session-identity.js';;
-import { parseIssueMarker, parseIssueMarkers, markerRunVerdict, formatIssueMarker } from './review-posting.js';
+import { parseIssueMarker, parseIssueMarkers, markerRunVerdict, formatIssueMarker, ISSUE_REF_PATTERN } from './review-posting.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -334,6 +334,19 @@ export function readCreateTitle(argv: string[]): string {
 }
 
 /**
+ * The branch `--head` names, or an empty string (CORE-2890 review finding 3).
+ * `owner:branch` keeps the branch part: gh accepts both, and only the branch
+ * carries the ref. A create that pushes another branch must derive from it, not
+ * from the branch this checkout happens to sit on.
+ */
+export function readCreateHead(argv: string[]): string {
+    const head = (lastFlagValue(argv, '--head', '-H') ?? '').trim();
+    if (!head) return '';
+    const colon = head.lastIndexOf(':');
+    return (colon >= 0 ? head.slice(colon + 1) : head).trim();
+}
+
+/**
  * Every ref-shaped token in a text whose prefix is one of the project prefixes.
  * Case-insensitive (a branch is usually `core-2607-…`), and the boundaries reject
  * a longer word: `CORE-2607` inside `XXCORE-2607` is not a ref.
@@ -484,12 +497,28 @@ export function deriveMarkerArgv(input: {
     if (choice.source !== 'title' && choice.source !== 'branch' && choice.source !== 'title and branch') {
         return { reason: 'the create body already names an Issue in an xtrm marker' };
     }
+    // The merge guard and review-post read refs with the stricter pattern (no
+    // dotted sub-issue refs), so a ref they would refuse is not derived: a marker
+    // that cannot be used is worse than none (review finding 2).
+    if (!ISSUE_REF_PATTERN.test(choice.ref)) {
+        return { reason: `the create names '${choice.ref}', which review-post and the merge guard do not accept as a marker ref` };
+    }
     const marker = formatIssueMarker({ issue: choice.ref, holder, run });
     if (!marker) {
         return { reason: `the marker values cannot be written as one marker (issue=${choice.ref}, holder=${holder})` };
     }
-    const text = body.text.replace(/\s+$/, '');
-    const argv = withBodyValue(input.argv, text ? `${text}\n\n${marker}` : marker);
+    // Append without touching a byte the author wrote: no trimming, so a trailing
+    // newline or CRLF stays exactly as it was (review finding 4).
+    const separator = body.text === '' ? '' : body.text.endsWith('\n\n') ? '' : body.text.endsWith('\n') ? '\n' : '\n\n';
+    const text = `${body.text}${separator}${marker}`;
+    // The marker must be the one the parser finds: an unclosed fence or a trailing
+    // quote line would swallow it, and a rewritten body with an unreadable marker
+    // is worse than no rewrite (review finding 1).
+    const parsed = parseIssueMarker(text);
+    if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run) {
+        return { reason: 'a fenced block or quote line in the body would swallow the marker, so the create is left as written' };
+    }
+    const argv = withBodyValue(input.argv, text);
     if (!argv) return { reason: 'the --body flag has no value the shim can rewrite' };
     return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
 }

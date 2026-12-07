@@ -65622,7 +65622,7 @@ function formatIssueMarker(marker) {
   const holder = (marker.holder ?? "").trim();
   const run5 = (marker.run ?? "").trim();
   for (const value of [issue2, holder, run5]) {
-    if (!value || /[\s<>]/.test(value)) return null;
+    if (!value || /[\s<>=]/.test(value)) return null;
   }
   return `<!-- xtrm issue=${issue2} holder=${holder} run=${run5} -->`;
 }
@@ -65948,6 +65948,12 @@ function lastIndexOfFlag(argv, long, short) {
 function readCreateTitle(argv) {
   return lastFlagValue(argv, "--title", "-t") ?? "";
 }
+function readCreateHead(argv) {
+  const head = (lastFlagValue(argv, "--head", "-H") ?? "").trim();
+  if (!head) return "";
+  const colon = head.lastIndexOf(":");
+  return (colon >= 0 ? head.slice(colon + 1) : head).trim();
+}
 function issueRefsInText(text, projectPrefixes) {
   const source = typeof text === "string" ? text : "";
   const prefixes = /* @__PURE__ */ new Set();
@@ -66031,14 +66037,20 @@ function deriveMarkerArgv(input2) {
   if (choice.source !== "title" && choice.source !== "branch" && choice.source !== "title and branch") {
     return { reason: "the create body already names an Issue in an xtrm marker" };
   }
+  if (!ISSUE_REF_PATTERN.test(choice.ref)) {
+    return { reason: `the create names '${choice.ref}', which review-post and the merge guard do not accept as a marker ref` };
+  }
   const marker = formatIssueMarker({ issue: choice.ref, holder, run: run5 });
   if (!marker) {
     return { reason: `the marker values cannot be written as one marker (issue=${choice.ref}, holder=${holder})` };
   }
-  const text = body.text.replace(/\s+$/, "");
-  const argv = withBodyValue(input2.argv, text ? `${text}
-
-${marker}` : marker);
+  const separator = body.text === "" ? "" : body.text.endsWith("\n\n") ? "" : body.text.endsWith("\n") ? "\n" : "\n\n";
+  const text = `${body.text}${separator}${marker}`;
+  const parsed = parseIssueMarker(text);
+  if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run5) {
+    return { reason: "a fenced block or quote line in the body would swallow the marker, so the create is left as written" };
+  }
+  const argv = withBodyValue(input2.argv, text);
   if (!argv) return { reason: "the --body flag has no value the shim can rewrite" };
   return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
 }
@@ -85538,13 +85550,16 @@ function createIdentityCommand() {
       emit({ derived: false, reason: `cannot read the gh argv: ${error62.message}` });
       return;
     }
-    const branchResult = defaultRunGit()(["rev-parse", "--abbrev-ref", "HEAD"], opts.cwd);
-    const branch = branchResult.status === 0 ? branchResult.stdout.trim() : "";
+    let branch = readCreateHead(argv);
+    if (!branch) {
+      const branchResult = defaultRunGit()(["rev-parse", "--abbrev-ref", "HEAD"], opts.cwd);
+      const current = branchResult.status === 0 ? branchResult.stdout.trim() : "";
+      branch = current === "HEAD" ? "" : current;
+    }
     const result = deriveMarkerArgv({
       argv,
       title: readCreateTitle(argv),
-      // A detached head reports the literal "HEAD", which names no branch.
-      branch: branch === "HEAD" ? "" : branch,
+      branch,
       projects: () => listProjects(),
       holder: process.env.SUBSTRATE_HOLDER,
       run: resolveWorkerSessionId(process.env)

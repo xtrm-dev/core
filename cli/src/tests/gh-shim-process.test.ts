@@ -1211,6 +1211,28 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         expect(bodyOf(createArgs())).toBe('body text');
     });
 
+    it('derives from --head, not from the branch this checkout sits on', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'wire it', '--head', 'core-2901-other', '--body', 'body text', '--base', 'main'],
+            { HOME: root, PI_SESSION_ID: RUN },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(bodyOf(createArgs())).toBe(`body text\n\n<!-- xtrm issue=CORE-2901 holder=${HOLDER} run=${RUN} -->`);
+    });
+
+    it('proceeds unchanged when the derive call is slow enough to be killed', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body', 'body text', '--base', 'main'],
+            { HOME: root, PI_SESSION_ID: RUN, STUB_XT_MARKER: 'hang' },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(bodyOf(createArgs())).toBe('body text');
+    });
+
     it('leaves the body untouched when xt cannot answer, and the create still runs', () => {
         const repo = scratchRepo({ branch: 'core-2900-derive' });
         const result = runShim(

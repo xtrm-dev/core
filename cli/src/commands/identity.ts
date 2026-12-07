@@ -41,7 +41,7 @@ import {
     parseCredentialRequest,
 } from '../core/git-transport.js';
 import { ghShimStatus, installGhShim } from '../core/gh-shim.js';
-import { defaultRunGit, deriveMarkerArgv, linkCreatedPr, markerRunRefusal, readCreateTitle } from '../core/gh-pr-link.js';
+import { defaultRunGit, deriveMarkerArgv, linkCreatedPr, markerRunRefusal, readCreateHead, readCreateTitle } from '../core/gh-pr-link.js';
 import { listProjects } from '../core/sb-receipt.js';
 import { resolveWorkerSessionId } from '../core/session-identity.js';
 import { resolveAgentRunId } from '../core/agent-run-id.js';
@@ -655,13 +655,19 @@ export function createIdentityCommand(): Command {
                 emit({ derived: false, reason: `cannot read the gh argv: ${(error as Error).message}` });
                 return;
             }
-            const branchResult = defaultRunGit()(['rev-parse', '--abbrev-ref', 'HEAD'], opts.cwd);
-            const branch = branchResult.status === 0 ? branchResult.stdout.trim() : '';
+            // `--head` names the branch being pushed; without it, the checked-out
+            // one. A cross-branch create must derive from the branch it names.
+            let branch = readCreateHead(argv);
+            if (!branch) {
+                const branchResult = defaultRunGit()(['rev-parse', '--abbrev-ref', 'HEAD'], opts.cwd);
+                const current = branchResult.status === 0 ? branchResult.stdout.trim() : '';
+                // A detached head reports the literal "HEAD", which names no branch.
+                branch = current === 'HEAD' ? '' : current;
+            }
             const result = deriveMarkerArgv({
                 argv,
                 title: readCreateTitle(argv),
-                // A detached head reports the literal "HEAD", which names no branch.
-                branch: branch === 'HEAD' ? '' : branch,
+                branch,
                 projects: () => listProjects(),
                 holder: process.env.SUBSTRATE_HOLDER,
                 run: resolveWorkerSessionId(process.env),
