@@ -20,6 +20,7 @@ import {
     REMOTE_ATTACH_TIMEOUT_MS,
     REMOTE_SB_CALL_MS,
     chooseIssueRef,
+    deriveMarkerArgv,
     isShallowRepository,
     issueRefsInText,
     linkCreatedPr,
@@ -35,6 +36,7 @@ import {
     type GhPrLinkResult,
     type RunGit,
 } from '../core/gh-pr-link.js';
+import { formatIssueMarker, parseIssueMarker } from '../core/review-posting.js';
 import type { SbProject } from '../core/sb-receipt.js';
 import { resolveWorkerSessionId } from '../core/session-identity.js';
 
@@ -1337,5 +1339,76 @@ describe('the recovery makes fewer round trips (CORE-2745)', () => {
         // The shell holder differs from the claim holder: no participant, so sb's
         // own anti-steal refusal is the message rather than a forged identity.
         expect(dispatch?.argv).not.toContain('--participant');
+    });
+});
+
+describe('deriveMarkerArgv (CORE-2890)', () => {
+    const HOLDER = 'core-xt-pi-0fln';
+    const RUN = '6b1c4e4e-1111-4111-8111-111111111111';
+    const MARKER = `<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`;
+    const input = (argv: string[], extra: Record<string, unknown> = {}) => ({
+        argv,
+        title: 'fix: the thing (CORE-2900)',
+        branch: 'core-2900-derive',
+        projects: PROJECTS,
+        holder: HOLDER,
+        run: RUN,
+        ...extra,
+    });
+
+    it('appends exactly one marker to --body and leaves every other token alone', () => {
+        const result = deriveMarkerArgv(input(['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body', 'body text', '--base', 'main']));
+        if (!('derived' in result)) throw new Error(result.reason);
+        expect(result.derived.ref).toBe('CORE-2900');
+        expect(result.derived.source).toBe('title and branch');
+        expect(result.derived.marker).toBe(MARKER);
+        expect(result.derived.argv).toEqual([
+            'pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body', `body text\n\n${MARKER}`, '--base', 'main',
+        ]);
+        // The parser reads back exactly what was written, which is what makes the
+        // derived marker usable by review-post and the merge guard.
+        expect(parseIssueMarker(result.derived.argv[5])).toEqual({ issue: 'CORE-2900', holder: HOLDER, run: RUN });
+    });
+
+    it('rewrites the --body=value form in place', () => {
+        const result = deriveMarkerArgv(input(['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body=body text']));
+        if (!('derived' in result)) throw new Error(result.reason);
+        expect(result.derived.argv).toEqual(['pr', 'create', '--title', 'fix: the thing (CORE-2900)', `--body=body text\n\n${MARKER}`]);
+    });
+
+    it('uses the branch when the title names no ref', () => {
+        const result = deriveMarkerArgv(input(['pr', 'create', '--title', 'wire it', '--body', 'b'], { title: 'wire it' }));
+        if (!('derived' in result)) throw new Error(result.reason);
+        expect(result.derived.ref).toBe('CORE-2900');
+        expect(result.derived.source).toBe('branch');
+    });
+
+    it.each([
+        ['an existing marker', ['pr', 'create', '--body', '<!-- xtrm issue=CORE-1 holder=a run=b -->'], {}, /already names an Issue/],
+        ['no holder', ['pr', 'create', '--body', 'b'], { holder: '' }, /SUBSTRATE_HOLDER/],
+        ['no runtime session id', ['pr', 'create', '--body', 'b'], { run: '' }, /runtime session id/],
+        ['a tmux session id as the run', ['pr', 'create', '--body', 'b'], { run: '$7' }, /tmux session id/],
+        ['a title and branch that disagree', ['pr', 'create', '--body', 'b'], { branch: 'core-2901-x' }, /different Issues/],
+        ['no ref at all', ['pr', 'create', '--body', 'b'], { branch: 'feature/x', title: 'wire it' }, /names a known project ref/],
+        ['a --body-file body', ['pr', 'create', '--body-file', 'body.md'], { readFile: () => 'body text' }, /--body-file/],
+        ['no body flag', ['pr', 'create', '--title', 'fix: the thing (CORE-2900)'], {}, /no inline --body/],
+    ])('appends nothing for %s', (_name, argv, extra, reason) => {
+        const result = deriveMarkerArgv(input(argv as string[], extra as Record<string, unknown>));
+        if ('derived' in result) throw new Error('expected a skip');
+        expect(result.reason).toMatch(reason as RegExp);
+    });
+});
+
+describe('formatIssueMarker', () => {
+    it('writes the marker the parser reads back', () => {
+        const marker = formatIssueMarker({ issue: 'CORE-2900', holder: 'h', run: 'r' });
+        expect(marker).toBe('<!-- xtrm issue=CORE-2900 holder=h run=r -->');
+        expect(parseIssueMarker(marker ?? '')).toEqual({ issue: 'CORE-2900', holder: 'h', run: 'r' });
+    });
+
+    it('refuses a value that would end the comment early or break the attribute', () => {
+        expect(formatIssueMarker({ issue: 'CORE-2900', holder: 'a>b', run: 'r' })).toBeNull();
+        expect(formatIssueMarker({ issue: 'CORE-2900', holder: 'two words', run: 'r' })).toBeNull();
+        expect(formatIssueMarker({ issue: 'CORE-2900', holder: '', run: 'r' })).toBeNull();
     });
 });

@@ -41,7 +41,9 @@ import {
     parseCredentialRequest,
 } from '../core/git-transport.js';
 import { ghShimStatus, installGhShim } from '../core/gh-shim.js';
-import { linkCreatedPr, markerRunRefusal } from '../core/gh-pr-link.js';
+import { defaultRunGit, deriveMarkerArgv, linkCreatedPr, markerRunRefusal, readCreateTitle } from '../core/gh-pr-link.js';
+import { listProjects } from '../core/sb-receipt.js';
+import { resolveWorkerSessionId } from '../core/session-identity.js';
 import { resolveAgentRunId } from '../core/agent-run-id.js';
 import { resolveLaunchIdentity, roleMapConfigured } from '../core/launch-identity.js';
 import {
@@ -625,6 +627,46 @@ export function createIdentityCommand(): Command {
             }
             const refusal = markerRunRefusal(argv, (file) => readFileSync(path.resolve(opts.cwd, file), 'utf8'));
             emit({ ok: true, refusal });
+        });
+
+    identity
+        .command('marker-derive')
+        .description('Derive the xtrm marker a create should be born with, from its title or branch (called by the gh shim)')
+        .requiredOption('--argv <json>', 'The gh argv the shim is about to run, as a JSON array')
+        .option('--cwd <dir>', 'Directory for the branch lookup and sb', process.cwd())
+        .option('--json', 'Emit JSON', false)
+        .action((opts: { argv: string; cwd: string; json: boolean }) => {
+            // Fail-open by contract: the shim changes nothing unless `derived` is
+            // true, and a non-zero exit is only a signal, never a refusal. No
+            // network, no write: one git read and one `sb project list`.
+            type Emitted = { derived: boolean; argv?: string[]; marker?: string; ref?: string; source?: string; reason?: string };
+            const emit = (result: Emitted) => {
+                console.log(JSON.stringify(result, null, opts.json ? 2 : 0));
+                process.exit(result.derived ? 0 : 1);
+            };
+            let argv: string[];
+            try {
+                const parsed = JSON.parse(opts.argv) as unknown;
+                if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
+                    throw new Error('the argv must be a JSON array of strings');
+                }
+                argv = parsed as string[];
+            } catch (error) {
+                emit({ derived: false, reason: `cannot read the gh argv: ${(error as Error).message}` });
+                return;
+            }
+            const branchResult = defaultRunGit()(['rev-parse', '--abbrev-ref', 'HEAD'], opts.cwd);
+            const branch = branchResult.status === 0 ? branchResult.stdout.trim() : '';
+            const result = deriveMarkerArgv({
+                argv,
+                title: readCreateTitle(argv),
+                // A detached head reports the literal "HEAD", which names no branch.
+                branch: branch === 'HEAD' ? '' : branch,
+                projects: () => listProjects(),
+                holder: process.env.SUBSTRATE_HOLDER,
+                run: resolveWorkerSessionId(process.env),
+            });
+            emit('derived' in result ? { derived: true, ...result.derived } : { derived: false, reason: result.reason });
         });
 
     identity

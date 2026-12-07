@@ -59,7 +59,9 @@ function mergeRecords(): string[][] {
 
 function runShim(args: string[], env: Record<string, string> = {}, cwd?: string): { status: number | null; stdout: string; stderr: string } {
     const inherited = { ...process.env };
-    for (const key of ['XTRM_MERGE_GUARD', 'XTRM_MERGE_GUARD_OVERRIDE', 'XTRM_ROLE', 'SUBSTRATE_HOLDER', 'STUB_ROLE', 'STUB_CHECK', 'STUB_SB', 'STUB_GH_EXIT', 'STUB_GH_TWO_URLS', 'STUB_XT_LINK', 'SUBSTRATE_DB', 'SUBSTRATE_REMOTE_CONFIG', 'XTRM_PR_LINK_TIMEOUT_MS']) {
+    // CORE-2890: a runtime session id lets the shim derive a marker, so a case that
+    // wants derivation passes one explicitly and every other create stays unchanged.
+    for (const key of ['XTRM_MERGE_GUARD', 'XTRM_MERGE_GUARD_OVERRIDE', 'XTRM_ROLE', 'SUBSTRATE_HOLDER', 'STUB_ROLE', 'STUB_CHECK', 'STUB_SB', 'STUB_GH_EXIT', 'STUB_GH_TWO_URLS', 'STUB_XT_LINK', 'SUBSTRATE_DB', 'SUBSTRATE_REMOTE_CONFIG', 'XTRM_PR_LINK_TIMEOUT_MS', 'PI_SESSION_ID', 'CLAUDE_SESSION_ID', 'CODEX_SESSION_ID']) {
         delete inherited[key];
     }
     const result = spawnSync(process.execPath, [shim, ...args], {
@@ -151,6 +153,7 @@ if (argv[0] === 'pr' && (argv[1] === 'create' || argv[1] === 'new')) {
   // CORE-2607: the create the shim must tee, and link, without changing a byte.
   // CORE-2626: gh's built-in new alias does the same, so the stub answers it
   // identically — otherwise the link could not be observed for pr new.
+  fs.appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify(argv) + '\\n');
   if (process.env.STUB_GH_TWO_URLS === '1') {
     process.stdout.write('Warning: a pull request already exists: https://github.com/xtrm-dev/core/pull/111\\n');
   }
@@ -227,6 +230,19 @@ if (argv[0] === 'identity' && argv[1] === 'pr-link') {
   }
   // CORE-2607: the REAL link resolution runs; the stubbed sb records the argv.
   const result = runDist(['identity', 'pr-link', ...argv.slice(2)]);
+  process.stdout.write(result.stdout || '');
+  process.stderr.write(result.stderr || '');
+  process.exit(result.status === null ? 1 : result.status);
+}
+if (argv[0] === 'identity' && argv[1] === 'marker-derive') {
+  // CORE-2890: the REAL derivation runs against the stub sb's project list, so the
+  // ref rule and the holder/run rule are the shipped ones.
+  if (process.env.STUB_XT_MARKER === 'absent') process.exit(127);
+  if (process.env.STUB_XT_MARKER === 'hang') {
+    setTimeout(() => process.exit(0), 8000);
+    return;
+  }
+  const result = runDist(['identity', 'marker-derive', ...argv.slice(2)]);
   process.stdout.write(result.stdout || '');
   process.stderr.write(result.stderr || '');
   process.exit(result.status === null ? 1 : result.status);
@@ -1144,5 +1160,66 @@ describe('a restricted role reaches only the read allowlist (CORE-2626)', () => 
             const refused = result.stderr.includes('the reviewer role');
             expect(refused, `gh pr ${verb} is class ${cls} but refused=${refused}`).toBe(cls === 'write');
         }
+    });
+});
+
+describe('a create with no marker is born with one the shim derives (CORE-2890)', () => {
+    const RUN = '6b1c4e4e-1111-4111-8111-111111111111';
+    const HOLDER = 'core-xt-pi-0fln';
+
+    function createArgs(): string[] {
+        return readLog(ghLog).find((argv) => argv[0] === 'pr' && (argv[1] === 'create' || argv[1] === 'new')) ?? [];
+    }
+
+    function bodyOf(argv: string[]): string {
+        return argv[argv.indexOf('--body') + 1] ?? '';
+    }
+
+    it('appends the derived marker to the body the real gh receives', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body', 'body text', '--base', 'main'],
+            { HOME: root, PI_SESSION_ID: RUN },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(bodyOf(createArgs())).toBe(`body text\n\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
+        // The create's own streams stay byte-identical: the derivation is silent.
+        expect(result.stderr).toBe(CREATE_STDERR);
+        expect(result.stdout).toBe(CREATE_STDOUT);
+    });
+
+    it('leaves the body untouched when the process carries no runtime session id', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body', 'body text', '--base', 'main'],
+            { HOME: root },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(bodyOf(createArgs())).toBe('body text');
+    });
+
+    it('leaves the body untouched when neither the title nor the branch names an Issue', () => {
+        const repo = scratchRepo({ branch: 'feature/nothing' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'wire the shim', '--body', 'body text', '--base', 'main'],
+            { HOME: root, PI_SESSION_ID: RUN },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(bodyOf(createArgs())).toBe('body text');
+    });
+
+    it('leaves the body untouched when xt cannot answer, and the create still runs', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body', 'body text', '--base', 'main'],
+            { HOME: root, PI_SESSION_ID: RUN, STUB_XT_MARKER: 'absent' },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(bodyOf(createArgs())).toBe('body text');
+        expect(result.stderr).toBe(CREATE_STDERR);
     });
 });

@@ -34,6 +34,15 @@
  * range belongs to `issue link pr`, which writes the T2 rows. T1 runs first and
  * T2 only after it: a failed T1 means the link is incomplete, and one warning is
  * the whole report.
+ *
+ * A create that names one ref but carries no marker used to be born unattributable:
+ * `review-post` refuses a review on a marker-less PR and the merge guard refuses the
+ * merge, so the author had to paste the marker by hand after the fact (CORE-2890).
+ * `deriveMarkerArgv` writes the marker the author would have pasted, from the same
+ * two sources plus the holder (`SUBSTRATE_HOLDER`) and the worker's own runtime
+ * session id, and the shim applies it BEFORE gh runs. Every skip leaves the create
+ * byte-identical: no inline body, an existing marker, no holder, no session id, or
+ * a title and branch that disagree.
  */
 
 import { runReceipt, listProjects, resolveReceiptProject, withReceiptProject, type ReceiptProjectDeps, type SbProject } from './sb-receipt.js';
@@ -45,7 +54,7 @@ import {
     type DispatcherIdentityDeps,
 } from './dispatcher-identity.js';
 import { resolveWorkerSessionId } from './session-identity.js';;
-import { parseIssueMarker, parseIssueMarkers, markerRunVerdict } from './review-posting.js';
+import { parseIssueMarker, parseIssueMarkers, markerRunVerdict, formatIssueMarker } from './review-posting.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -409,6 +418,100 @@ export function chooseIssueRef(input: {
         source: null,
         reason: `--title and the current branch name different Issues (${all.join(', ')}); keep one xtrm marker in the PR body`,
     };
+}
+
+export interface MarkerDerivation {
+    /** The create's own argv with the derived body; every other token is unchanged. */
+    argv: string[];
+    /** The line appended to the body, for the shim's log and the tests. */
+    marker: string;
+    ref: string;
+    source: 'title' | 'branch' | 'title and branch';
+}
+
+export type MarkerDerivationResult = { derived: MarkerDerivation } | { reason: string };
+
+/**
+ * The marker a create should be born with, or why there is none (CORE-2890).
+ *
+ * The caller supplies what the process already knows - the argv, the title, the
+ * branch, the projects, the holder and the run - and this function only decides
+ * whether writing a marker would be truthful. It never guesses a ref: the ref
+ * comes from `chooseIssueRef`, whose two-ref and no-ref outcomes both skip, so an
+ * ambiguous create stays exactly as the author wrote it.
+ *
+ * A `--body-file` body is not rewritten: the shim would have to edit a file the
+ * author owns, so there is no safe place to put a marker the author did not
+ * write. A body that already carries a marker is left alone for the same reason
+ * `chooseIssueRef` prefers it: the author's own declaration wins, even when it is
+ * the one that needs fixing.
+ */
+export function deriveMarkerArgv(input: {
+    argv: string[];
+    title?: string | null;
+    branch?: string | null;
+    /** The project prefixes; a thunk keeps the `sb` round trip off every skip. */
+    projects: SbProject[] | (() => SbProject[]);
+    holder?: string | null;
+    run?: string | null;
+    readFile?: (file: string) => string;
+}): MarkerDerivationResult {
+    const body = readCreateBody(input.argv, input.readFile);
+    if (body.source === 'none') {
+        return { reason: 'the create passes no inline --body, so there is nowhere to write a marker' };
+    }
+    if (body.source === 'body-file') {
+        return { reason: 'the create reads its body from --body-file, which the shim does not rewrite' };
+    }
+    if (parseIssueMarkers(body.text).length > 0) {
+        return { reason: 'the create body already names an Issue in an xtrm marker' };
+    }
+    const holder = (input.holder ?? '').trim();
+    if (!holder) {
+        return { reason: 'SUBSTRATE_HOLDER is not set, so the create has no holder to attribute' };
+    }
+    const run = (input.run ?? '').trim();
+    if (!run) {
+        return { reason: 'the process carries no worker runtime session id (PI_SESSION_ID, CLAUDE_SESSION_ID or CODEX_SESSION_ID)' };
+    }
+    const badRun = markerRunVerdict(run);
+    if (badRun) return { reason: badRun };
+    // Read the projects last: every skip above is cheaper than one `sb` call, and
+    // the shim runs this before every create.
+    const projects = typeof input.projects === 'function' ? input.projects() : input.projects;
+    const choice = chooseIssueRef({ title: input.title, branch: input.branch, projects });
+    if (!choice.ref) return { reason: choice.reason ?? 'the create names no Issue ref' };
+    if (choice.source !== 'title' && choice.source !== 'branch' && choice.source !== 'title and branch') {
+        return { reason: 'the create body already names an Issue in an xtrm marker' };
+    }
+    const marker = formatIssueMarker({ issue: choice.ref, holder, run });
+    if (!marker) {
+        return { reason: `the marker values cannot be written as one marker (issue=${choice.ref}, holder=${holder})` };
+    }
+    const text = body.text.replace(/\s+$/, '');
+    const argv = withBodyValue(input.argv, text ? `${text}\n\n${marker}` : marker);
+    if (!argv) return { reason: 'the --body flag has no value the shim can rewrite' };
+    return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
+}
+
+/**
+ * Replace the value of the LAST `--body` flag, the one gh and `readCreateBody`
+ * both read. The `--body=value` form and the `--body value` form are both written
+ * in place, so flag order and every other token survive.
+ */
+function withBodyValue(argv: string[], text: string): string[] | null {
+    const at = lastIndexOfFlag(argv, '--body', '-b');
+    if (at < 0) return null;
+    const out = argv.slice();
+    const arg = out[at] ?? '';
+    if (arg.startsWith('--body=')) {
+        out[at] = `--body=${text}`;
+        return out;
+    }
+    if (arg !== '--body' && arg !== '-b') return null;
+    if (at + 1 >= out.length) return null;
+    out[at + 1] = text;
+    return out;
 }
 
 export interface RunResult {
