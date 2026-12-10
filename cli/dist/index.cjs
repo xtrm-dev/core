@@ -68557,22 +68557,34 @@ var WINDOW_REQUIRES_SESSION_CODE = "window_requires_session";
 var DEFAULT_MAX_PANES = 4;
 var CONFIG_ENV = "XTRM_LAUNCH_CONFIG";
 var TMUX_SOCKET_ENV = "XTRM_SESSION_SOCKET";
-var PLACEMENT_VALUES = /* @__PURE__ */ new Set(["workers", "window", "session", "current"]);
+var PLACEMENT_VALUES = /* @__PURE__ */ new Set(["workers", "window", "new-window", "session", "current", "same-window"]);
+var GROUP_NAME_RE = /^[A-Za-z0-9_.-]+$/;
 var LAYOUT_RE = /^[a-z][a-z0-9-]*$/;
 var SESSION_ID_RE = /^\$\d+$/;
 var TARGET_RE = /^[A-Za-z0-9_.%$-]+$/;
 var PANE_ID_RE = /^%\d+$/;
 var CALLER_SESSION_ENV = ["XTRM_SESSION_ID", "XTRM_SESSION_NAME", "XTRM_PARENT_SESSION_ID", "XTRM_PARENT_PANE_ID"];
+var PARENT_PANE_ENV = "XTRM_PARENT_PANE_ID";
+var AGENT_CALLER_ENV = ["SUBSTRATE_HOLDER", "XTRM_AGENT_NAME", "XTRM_SESSION_ID", "XTRM_DISPATCHER_NAME"];
+function dispatchedCaller(env3 = process.env) {
+  return AGENT_CALLER_ENV.some((key) => (env3[key] ?? "").trim() !== "");
+}
 function launchConfigPath(home = import_node_os14.default.homedir()) {
   return process.env[CONFIG_ENV] || import_node_path24.default.join(home, ".xtrm", "config", "launch.json");
 }
 function invalid(file2, detail) {
   throw new Error(`invalid launch config ${file2}: ${detail}`);
 }
-function parseLaunchPlacementConfig(raw, file2 = "<launch.json>") {
+function parseLaunchPlacementConfig(raw, file2 = "<launch.json>", options = {}) {
+  const lenient = options.lenient === true;
+  const warnings = [];
+  const reject = (detail, code, key, value2) => {
+    if (!lenient) invalid(file2, detail);
+    warnings.push({ code, message: `launch config ${file2}: ${detail}; ignored`, ...key ? { key } : {}, ...value2 ? { value: value2 } : {} });
+  };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid(file2, "expected an object");
   const value = raw;
-  if (value.version !== 1) invalid(file2, "version must be 1");
+  if (value.version !== 1 && value.version !== 2) invalid(file2, "version must be 1 or 2");
   const max = value.workersMaxPanes === void 0 ? DEFAULT_MAX_PANES : value.workersMaxPanes;
   if (!Number.isInteger(max) || max < 1) invalid(file2, "workersMaxPanes must be a positive integer");
   if (value.session !== void 0 && (typeof value.session !== "string" || !value.session.trim())) invalid(file2, "session must be a non-empty string");
@@ -68580,24 +68592,67 @@ function parseLaunchPlacementConfig(raw, file2 = "<launch.json>") {
   if (!value.placement || typeof value.placement !== "object" || Array.isArray(value.placement)) invalid(file2, "placement must be an object");
   const placement = {};
   for (const [role, rawValue] of Object.entries(value.placement)) {
-    if (typeof rawValue !== "string" || !rawValue.trim()) invalid(file2, `placement.${role} must be a non-empty string`);
-    const selected = rawValue.trim();
+    if (typeof rawValue !== "string" || !rawValue.trim()) {
+      reject(`placement.${role} must be a non-empty string`, "invalid_launch_config_value", `placement.${role}`);
+      continue;
+    }
+    const written = rawValue.trim();
+    const selected = written === "new-window" ? "window" : written;
     const isPane = selected.startsWith("pane:");
     const isNamedWindow = selected.startsWith("window:");
-    if (!PLACEMENT_VALUES.has(selected) && !isPane && !isNamedWindow) invalid(file2, `placement.${role} has unsupported value '${selected}'`);
-    if (isPane && !selected.slice(5).trim()) invalid(file2, `placement.${role} pane target is empty`);
-    if (isNamedWindow && !selected.slice(7).trim()) invalid(file2, `placement.${role} window name is empty`);
+    const isGroup = selected.startsWith("group:");
+    if (!PLACEMENT_VALUES.has(selected) && !isPane && !isNamedWindow && !isGroup) {
+      reject(`placement.${role} has unsupported value '${written}'`, "invalid_launch_config_value", `placement.${role}`, written);
+      continue;
+    }
+    if (isPane && !selected.slice(5).trim()) {
+      reject(`placement.${role} pane target is empty`, "invalid_launch_config_value", `placement.${role}`, written);
+      continue;
+    }
+    if (isNamedWindow && !selected.slice(7).trim()) {
+      reject(`placement.${role} window name is empty`, "invalid_launch_config_value", `placement.${role}`, written);
+      continue;
+    }
+    if (isGroup && !GROUP_NAME_RE.test(selected.slice(6).trim())) {
+      reject(`placement.${role} group name '${selected.slice(6).trim()}' must match ${GROUP_NAME_RE.source}`, "invalid_launch_config_value", `placement.${role}`, written);
+      continue;
+    }
     placement[role] = selected;
   }
+  const groups = {};
+  if (value.groups !== void 0) {
+    if (!value.groups || typeof value.groups !== "object" || Array.isArray(value.groups)) {
+      if (!lenient) invalid(file2, "groups must be an object");
+      warnings.push({ code: "invalid_launch_config_group", message: `launch config ${file2}: groups must be an object; ignored`, key: "groups" });
+    } else {
+      for (const [name, rawGroup] of Object.entries(value.groups)) {
+        const group = rawGroup && typeof rawGroup === "object" && !Array.isArray(rawGroup) ? rawGroup : null;
+        const groupMax = group?.maxPanes;
+        const groupLayout = group?.layout;
+        const bad = !group ? "must be an object" : groupMax !== void 0 && (!Number.isInteger(groupMax) || groupMax < 1) ? "maxPanes must be a positive integer" : groupLayout !== void 0 && (typeof groupLayout !== "string" || !LAYOUT_RE.test(groupLayout)) ? `layout '${String(groupLayout)}' is not a tmux layout name` : null;
+        if (bad) {
+          if (!lenient) invalid(file2, `groups.${name} ${bad}`);
+          warnings.push({ code: "invalid_launch_config_group", message: `launch config ${file2}: groups.${name} ${bad}; ignored`, key: `groups.${name}` });
+          continue;
+        }
+        groups[name] = {
+          ...groupMax === void 0 ? {} : { maxPanes: groupMax },
+          ...groupLayout === void 0 ? {} : { layout: groupLayout }
+        };
+      }
+    }
+  }
   return {
-    version: 1,
+    version: value.version,
     session: typeof value.session === "string" ? value.session.trim() : void 0,
     workersMaxPanes: max,
     follow: value.follow,
-    placement
+    groups,
+    placement,
+    warnings
   };
 }
-function loadLaunchPlacementConfig(deps = {}) {
+function loadLaunchPlacementConfig(deps = {}, options = {}) {
   const file2 = launchConfigPath(deps.home);
   const exists = deps.exists ?? import_node_fs10.existsSync;
   if (!exists(file2)) return null;
@@ -68608,7 +68663,7 @@ function loadLaunchPlacementConfig(deps = {}) {
   } catch (error62) {
     throw new Error(`invalid launch config ${file2}: ${error62 instanceof Error ? error62.message : String(error62)}`);
   }
-  return parseLaunchPlacementConfig(parsed, file2);
+  return parseLaunchPlacementConfig(parsed, file2, options);
 }
 function tmuxClientSocket(env3) {
   const [socket] = (env3.TMUX ?? "").trim().split(",");
@@ -68773,104 +68828,184 @@ function windowGroupTarget(session, baseName, maxPanes, socketArgs, deps) {
   }
   return { target: `${session}:`, name: hasWindow ? `${baseName}-${highest + 1}` : baseName };
 }
-function workersTarget(session, maxPanes, socketArgs, deps) {
-  return windowGroupTarget(session, "workers", maxPanes, socketArgs, deps);
+var CALLER_WINDOW_FORMAT = [tmuxField("window_id"), tmuxField("window_name"), tmuxField("window_panes")].join(TMUX_FIELD_SEP);
+function callerWindowOn(socket, deps) {
+  if (socket.args.length === 0) return void 0;
+  const env3 = deps.env ?? process.env;
+  const candidates = [(env3.TMUX_PANE ?? "").trim(), (env3[PARENT_PANE_ENV] ?? "").trim()].filter((pane) => PANE_ID_RE.test(pane));
+  for (const pane of candidates) {
+    const row = splitTmuxFields(tmuxCall(socket.args, ["display-message", "-p", "-t", pane, CALLER_WINDOW_FORMAT], deps));
+    if (!row.ok || row.fields.length !== 3) continue;
+    const [id, name, count] = row.fields;
+    if (!/^@\d+$/.test(id)) continue;
+    return { id, name, panes: Number.parseInt(count, 10) || 0 };
+  }
+  return void 0;
+}
+function configuredPlacement(config3, options, dispatched) {
+  if (!config3) return void 0;
+  const rules = config3.placement;
+  for (const key of [options.role, options.roleKind]) {
+    const name = (key ?? "").trim();
+    if (name && rules[name]) return rules[name];
+  }
+  if (dispatched && rules.dispatched) return rules.dispatched;
+  return rules.default;
+}
+function groupRules(config3, baseName, fallbackMax, options) {
+  const group = config3?.groups[baseName];
+  return { maxPanes: group?.maxPanes ?? fallbackMax, layout: options.layout ?? group?.layout };
 }
 function resolvePlacement(options, deps = {}) {
-  const config3 = loadLaunchPlacementConfig(deps);
+  const config3 = loadLaunchPlacementConfig(deps, { lenient: true });
+  const warnings = config3?.warnings ?? [];
+  const done = (placement) => warnings.length ? { ...placement, warnings } : placement;
   const explicit = options.pane ? `pane:${options.pane}` : options.workers ? "workers" : options.window ? "window" : options.windowName ? `window:${options.windowName}` : options.newSession ? "session" : void 0;
-  const configured = !explicit && options.role ? config3?.placement[options.role] ?? config3?.placement.default : !explicit ? config3?.placement.default : void 0;
+  const dispatched = dispatchedCaller(deps.env ?? process.env);
+  const configured = !explicit ? configuredPlacement(config3, options, dispatched) : void 0;
   const selected = explicit ?? configured;
   const maxPanes = config3?.workersMaxPanes ?? DEFAULT_MAX_PANES;
   const follow2 = options.follow ?? config3?.follow ?? true;
   const socket = resolveSocketBinding(deps, Boolean(selected));
   const session = options.session ?? callerSessionOn(socket, deps, Boolean(selected) && !socket.stale) ?? config3?.session;
   if (!selected) {
-    if (options.insideTmux) return { kind: "current", session, maxPanes, follow: follow2, socketArgs: socket.args };
-    return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, false, follow2);
+    if (options.insideTmux) return done({ kind: "current", session, maxPanes, follow: follow2, socketArgs: socket.args });
+    return done(session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, false, follow2));
   }
   if (selected === "current") {
-    if (options.insideTmux) return { kind: "current", session, maxPanes, follow: follow2, socketArgs: socket.args };
-    return session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, true, follow2);
+    if (options.insideTmux) return done({ kind: "current", session, maxPanes, follow: follow2, socketArgs: socket.args });
+    return done(session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, true, follow2));
   }
-  if (selected === "session") return { kind: "session", session, maxPanes, follow: follow2, socketArgs: socket.args };
-  if (selected === "workers") {
-    const worker = workersTarget(session, maxPanes, socket.args, deps);
-    if (worker) {
-      return { kind: "workers", session, target: worker.target, windowName: worker.name, layout: options.layout ?? "tiled", maxPanes, existingWindow: worker.target.startsWith("@"), follow: follow2, socketArgs: socket.args };
+  if (selected === "session") return done({ kind: "session", session, maxPanes, follow: follow2, socketArgs: socket.args });
+  if (selected === "same-window") {
+    const rules = groupRules(config3, "same-window", maxPanes, options);
+    const layout = rules.layout ?? "tiled";
+    const caller = callerWindowOn(socket, deps);
+    if (!caller) {
+      process.stderr.write(`warning: no dispatcher window to join for '${options.role ?? "this launch"}' (same-window); placing it in ${session ?? "a new session"} instead
+`);
+      return done(session ? { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args } : newSessionPlacement(session, maxPanes, socket.args, true, follow2));
+    }
+    if (session && rules.maxPanes > 0 && caller.panes >= rules.maxPanes) {
+      const overflow = windowGroupTarget(session, caller.name, rules.maxPanes, socket.args, deps);
+      if (overflow) {
+        return done({
+          kind: "named-window",
+          session,
+          target: overflow.target,
+          windowName: overflow.name,
+          layout,
+          maxPanes: rules.maxPanes,
+          existingWindow: overflow.target.startsWith("@"),
+          follow: follow2,
+          socketArgs: socket.args
+        });
+      }
+    }
+    return done({
+      kind: "same-window",
+      session,
+      target: caller.id,
+      windowName: caller.name,
+      layout,
+      maxPanes: rules.maxPanes || maxPanes,
+      existingWindow: true,
+      callerWindowId: caller.id,
+      follow: follow2,
+      socketArgs: socket.args
+    });
+  }
+  if (selected === "workers" || selected.startsWith("group:")) {
+    const baseName = selected === "workers" ? "workers" : selected.slice(6).trim();
+    const rules = groupRules(config3, baseName, maxPanes, options);
+    const layout = rules.layout ?? "tiled";
+    const target2 = windowGroupTarget(session, baseName, rules.maxPanes, socket.args, deps);
+    if (target2) {
+      return done({
+        kind: "workers",
+        session,
+        target: target2.target,
+        windowName: target2.name,
+        layout,
+        maxPanes: rules.maxPanes,
+        existingWindow: target2.target.startsWith("@"),
+        follow: follow2,
+        socketArgs: socket.args
+      });
     }
     if (options.workers) {
-      return {
+      return done({
         kind: "refused",
         maxPanes,
         follow: follow2,
         socketArgs: socket.args,
         refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION, placement: "window" }
-      };
+      });
     }
-    return newSessionPlacement(session, maxPanes, socket.args, true, follow2);
+    return done(newSessionPlacement(session, maxPanes, socket.args, true, follow2));
   }
   if (selected === "window") {
     if (!session) {
       if (options.window) {
-        return {
+        return done({
           kind: "refused",
           maxPanes,
           follow: follow2,
           socketArgs: socket.args,
           refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION, placement: "window" }
-        };
+        });
       }
-      return newSessionPlacement(session, maxPanes, socket.args, true, follow2);
+      return done(newSessionPlacement(session, maxPanes, socket.args, true, follow2));
     }
-    return { kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args };
+    return done({ kind: "window", session, windowName: options.windowName, layout: options.layout, maxPanes, follow: follow2, socketArgs: socket.args });
   }
   if (selected.startsWith("window:")) {
     const baseName = selected.slice(7).trim();
-    const named = windowGroupTarget(session, baseName, maxPanes, socket.args, deps);
+    const rules = groupRules(config3, baseName, maxPanes, options);
+    const named = windowGroupTarget(session, baseName, rules.maxPanes, socket.args, deps);
     if (!named) {
       if (options.windowName) {
-        return {
+        return done({
           kind: "refused",
           maxPanes,
           follow: follow2,
           socketArgs: socket.args,
           refusal: { reasonCode: WINDOW_NAME_REQUIRES_SESSION_CODE, message: WINDOW_NAME_REQUIRES_SESSION, placement: "window" }
-        };
+        });
       }
-      return newSessionPlacement(session, maxPanes, socket.args, true, follow2);
+      return done(newSessionPlacement(session, maxPanes, socket.args, true, follow2));
     }
-    return {
+    return done({
       kind: "named-window",
       session,
       target: named.target,
       windowName: named.name,
-      layout: options.layout ?? "tiled",
-      maxPanes,
+      layout: options.layout ?? rules.layout ?? "tiled",
+      maxPanes: rules.maxPanes,
       existingWindow: named.target.startsWith("@"),
       follow: follow2,
       socketArgs: socket.args
-    };
+    });
   }
   const target = selected.slice(5);
   const targetSession = paneTargetSession(target);
   const placementSession = session ?? targetSession;
   if (!placementSession && !PANE_ID_RE.test(target)) {
-    return {
+    return done({
       kind: "refused",
       maxPanes,
       follow: follow2,
       socketArgs: socket.args,
       refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION, placement: "pane" }
-    };
+    });
   }
-  return { kind: "pane", session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? "tiled", maxPanes, follow: follow2, socketArgs: socket.args };
+  return done({ kind: "pane", session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? "tiled", maxPanes, follow: follow2, socketArgs: socket.args });
 }
 function placementCreateArgs(placement, args) {
   if (placement.kind === "refused") throw new Error(placement.refusal?.message ?? "placement refused");
   const target = placement.target ?? args.targetSession;
   const socket = placement.socketArgs;
-  if (placement.kind === "pane" || (placement.kind === "workers" || placement.kind === "named-window") && placement.existingWindow) {
+  if (placement.kind === "pane" || placement.kind === "same-window" || (placement.kind === "workers" || placement.kind === "named-window") && placement.existingWindow) {
     return [...socket, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", target, "-c", args.worktreePath];
   }
   if (placement.kind === "workers" || placement.kind === "named-window" || placement.kind === "window") {
@@ -70307,6 +70442,7 @@ function chooseAttachCommand(sessionName, insideTmux) {
   return insideTmux ? ["switch-client", "-t", sessionName] : ["attach-session", "-t", sessionName];
 }
 function shouldFollowPlacedPane(options) {
+  if (options.dispatched) return false;
   return options.follow && options.attach && !options.json && options.insideTmux && options.stdoutIsTty;
 }
 function pushSkillArgs(runtimeArgs, skillPaths) {
@@ -70488,7 +70624,8 @@ var LAUNCH_IDENTITY_KEYS = [
   "@agent_role",
   "@agent_holder",
   "@agent_dispatcher",
-  "@agent_parent_pane"
+  "@agent_parent_pane",
+  "@agent_parent_window"
 ];
 function applyPaneOptions(paneId, options, run5 = (command, args) => (0, import_node_child_process13.spawnSync)(command, args, { stdio: "pipe" }), guard = {}) {
   const written = new Set(options.map((option) => option.key));
@@ -70518,6 +70655,7 @@ function relationshipPaneOptions(input2) {
   if (dispatcher) out.push({ key: "@agent_dispatcher", value: dispatcher });
   const parentPane = input2.dispatcherEnv[XTRM_PARENT_PANE_ID_VAR];
   if (parentPane) out.push({ key: "@agent_parent_pane", value: parentPane });
+  if (input2.parentWindow) out.push({ key: "@agent_parent_window", value: input2.parentWindow });
   return out;
 }
 function buildAgentEnv(paneOptions) {
@@ -70654,7 +70792,7 @@ function invalidLayoutMessage(layout) {
   }
 }
 function outcomePlacement(kind) {
-  if (kind === "pane") return "pane";
+  if (kind === "pane" || kind === "same-window") return "pane";
   if (kind === "window" || kind === "named-window" || kind === "workers") return "window";
   return "session";
 }
@@ -71497,6 +71635,16 @@ function emitAgentRoleLaunched(fields) {
     });
   }
 }
+function placementRoleKind(args) {
+  if (args.mode !== "role") return void 0;
+  const name = args.requestedRole ?? args.role?.name;
+  if (!name) return void 0;
+  return resolveAgentRole(name, loadRoleMap()) ?? void 0;
+}
+function announcePlacementWarnings(warnings) {
+  for (const warning of warnings ?? []) process.stderr.write(`warning: ${warning.message}
+`);
+}
 async function launchTmuxSession(args) {
   const {
     runtime,
@@ -71536,11 +71684,12 @@ async function launchTmuxSession(args) {
 `));
     process.exit(1);
   }
-  const placement = args.placement ?? resolvePlacement({ role: args.mode === "role" ? args.requestedRole ?? args.role.name : void 0, pane, workers, window, windowName, session, layout, follow: follow2, newSession, insideTmux });
+  const placement = args.placement ?? resolvePlacement({ role: args.mode === "role" ? args.requestedRole ?? args.role.name : void 0, roleKind: placementRoleKind(args), pane, workers, window, windowName, session, layout, follow: follow2, newSession, insideTmux });
+  announcePlacementWarnings(placement.warnings);
   const seatSocket = placement.socketArgs;
   const placementKind = placement.kind;
   const placementWindow = placementKind === "window" || placementKind === "named-window" || placementKind === "workers";
-  const placementTargeted = placementKind === "pane" || placementKind === "named-window" || placementKind === "workers";
+  const placementTargeted = placementKind === "pane" || placementKind === "same-window" || placementKind === "named-window" || placementKind === "workers";
   const effectiveWindow = window || placementWindow;
   let runtimeBuffer = null;
   let windowPaneId = "";
@@ -71671,7 +71820,7 @@ async function launchTmuxSession(args) {
         dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
       }
     }
-    plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv }));
+    plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv, parentWindow: placement.callerWindowId }));
     const agentEnv = buildAgentEnv(plan.paneOptions);
     if (issue2 && !args.restoredDispatcher) {
       const dispatchStartedMs = Date.now();
@@ -71974,7 +72123,8 @@ async function launchTmuxSession(args) {
         attach,
         json: structuredOutput,
         insideTmux,
-        stdoutIsTty: Boolean(process.stdout.isTTY)
+        stdoutIsTty: Boolean(process.stdout.isTTY),
+        dispatched: dispatchedCaller()
       })) {
         (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", placedSession], { stdio: "pipe" });
         (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
@@ -72434,10 +72584,26 @@ Passthrough:
 
 Placement defaults may be configured in ~/.xtrm/config/launch.json (or the path
 in XTRM_LAUNCH_CONFIG), for example:
-  { "version": 1, "workersMaxPanes": 4, "placement": { "worker": "workers" } }
+  {
+    "version": 2,
+    "placement": {
+      "lead": "new-window",
+      "worker": "group:workers",
+      "pr-reviewer": "same-window",
+      "dispatched": "same-window",
+      "default": "window"
+    },
+    "groups": { "workers": { "maxPanes": 4, "layout": "tiled" } }
+  }
+A rule is matched by the role you named (--role pr-reviewer), then by that name's
+identity role (reviewer), then "dispatched" when a launched seat starts this launch,
+then "default". Values: same-window (join the dispatcher's window), new-window,
+new-session, group:<name>, window:<name>, pane:<target>, current. A rule the file
+cannot parse is reported and ignored, and the launch keeps its defaults.
 Explicit --pane, --workers, --window, --window-name, --new-session and --session options win.
-A targeted launch from inside tmux switches to the placed pane unless --no-attach,
---json or --no-follow is given (launch.json "follow": false also opts out).
+A targeted launch from an interactive shell switches to the placed pane unless --no-attach,
+--json or --no-follow is given (launch.json "follow": false also opts out); a dispatch
+never switches the client.
 
 Examples:
   $ xt claude demo --no-attach --prompt 'inspect the failing build' --model claude-opus-4-8
@@ -74138,10 +74304,26 @@ Passthrough:
 
 Placement defaults may be configured in ~/.xtrm/config/launch.json (or the path
 in XTRM_LAUNCH_CONFIG), for example:
-  { "version": 1, "workersMaxPanes": 4, "placement": { "worker": "workers" } }
+  {
+    "version": 2,
+    "placement": {
+      "lead": "new-window",
+      "worker": "group:workers",
+      "pr-reviewer": "same-window",
+      "dispatched": "same-window",
+      "default": "window"
+    },
+    "groups": { "workers": { "maxPanes": 4, "layout": "tiled" } }
+  }
+A rule is matched by the role you named (--role pr-reviewer), then by that name's
+identity role (reviewer), then "dispatched" when a launched seat starts this launch,
+then "default". Values: same-window (join the dispatcher's window), new-window,
+new-session, group:<name>, window:<name>, pane:<target>, current. A rule the file
+cannot parse is reported and ignored, and the launch keeps its defaults.
 Explicit --pane, --workers, --window, --window-name, --new-session and --session options win.
-A targeted launch from inside tmux switches to the placed pane unless --no-attach,
---json or --no-follow is given (launch.json "follow": false also opts out).
+A targeted launch from an interactive shell switches to the placed pane unless --no-attach,
+--json or --no-follow is given (launch.json "follow": false also opts out); a dispatch
+never switches the client.
 
 Examples:
   $ xt pi demo --no-attach --prompt 'inspect the failing build' --model openai-codex/gpt-5.6-luna
@@ -75261,7 +75443,8 @@ async function launchCodexWorktreeSession(opts) {
       attach,
       json: structured,
       insideTmux: Boolean(process.env.TMUX),
-      stdoutIsTty: Boolean(process.stdout.isTTY)
+      stdoutIsTty: Boolean(process.stdout.isTTY),
+      dispatched: dispatchedCaller()
     })) {
       (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", followSession], { stdio: "pipe" });
       (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
