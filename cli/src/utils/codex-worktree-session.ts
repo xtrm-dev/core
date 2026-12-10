@@ -53,6 +53,7 @@ import { withRestoredDispatcher } from '../core/dispatcher-identity.js';
 import { ensureAgentsSkillsSymlink } from '../core/skills-scaffold.js';
 import { fetchWorktreeBase } from './worktree-base.js';
 import {
+    dispatchedCaller,
     placementCreateArgs,
     placementTargetRefusal,
     resolvePlacement,
@@ -825,6 +826,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
             json: structured,
             insideTmux: Boolean(process.env.TMUX),
             stdoutIsTty: Boolean(process.stdout.isTTY),
+            dispatched: dispatchedCaller(),
         })) {
             spawnSync('tmux', [...seatSocket, 'switch-client', '-t', followSession], { stdio: 'pipe' });
             spawnSync('tmux', [...seatSocket, 'select-window', '-t', paneId], { stdio: 'pipe' });

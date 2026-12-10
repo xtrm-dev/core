@@ -186,6 +186,9 @@ describe('launch rollback after a failed placement (CORE-2827)', () => {
     it('follows an interactive targeted launch on the launch socket (CORE-2843)', async () => {
         installMock({});
         process.env.TMUX = '/tmp/seat.sock,4242,0';
+        // This test is the operator at a shell: no seat identity in the caller's environment,
+        // because a dispatched caller never follows (placement v2).
+        for (const key of ['SUBSTRATE_HOLDER', 'XTRM_AGENT_NAME', 'XTRM_SESSION_ID', 'XTRM_DISPATCHER_NAME']) delete process.env[key];
         const restore = restoreStdoutTty();
         try {
             const { launchWorktreeSession } = await import('../utils/worktree-session.js');

@@ -34,7 +34,7 @@ describe('tmux placement', () => {
             workersMaxPanes: 4,
             placement: { worker: 'workers' },
         });
-        expect(() => parseLaunchPlacementConfig({ version: 2, placement: {} })).toThrow(/version must be 1/);
+        expect(() => parseLaunchPlacementConfig({ version: 3, placement: {} })).toThrow(/version must be 1 or 2/);
         expect(() => parseLaunchPlacementConfig({ version: 1, placement: { worker: 'bogus' } })).toThrow(/unsupported value/);
     });
 
@@ -714,5 +714,169 @@ describe('placement target refusal distinguishes an absent target from a failed 
         });
         expect(refusal).toContain(`does not exist on the tmux server at ${defaultTmuxSocketPath({})}`);
         expect(refusal).not.toContain('is not on the socket');
+    });
+});
+
+// placement v2 (operator decisions 2026-12-10): a dispatch joins its dispatcher's window by
+// default, every role is configurable, pools other than `workers` exist, and one bad rule is
+// reported and skipped instead of failing every launch.
+describe('placement v2', () => {
+    const TMUX_AT = '/tmp/tmux-1000/default,1700,0';
+    const SOCKET = '/tmp/tmux-1000/default';
+
+    /** One fake server: a caller window, its session id, and the session's window listing. */
+    function server(opts: { window?: string; sessionId?: string; windows?: string } = {}) {
+        return (args: string[]) => {
+            if (args.includes('display-message')) {
+                const format = args[args.length - 1] ?? '';
+                if (format.includes('window_id')) return { status: 0, stdout: opts.window ?? '@9|chains|1' };
+                if (format.includes('session_id')) return { status: 0, stdout: opts.sessionId ?? '$3' };
+                return { status: 0, stdout: '1700' };
+            }
+            if (args.includes('list-windows')) return { status: 0, stdout: opts.windows ?? '' };
+            return { status: 0, stdout: '' };
+        };
+    }
+
+    function seat(env: NodeJS.ProcessEnv, read: unknown, tmux: ReturnType<typeof server>): PlacementDeps {
+        return { env, exists: () => true, readFile: () => JSON.stringify(read), tmux };
+    }
+
+    const SEAT_ENV: NodeJS.ProcessEnv = { TMUX: TMUX_AT, TMUX_PANE: '%7', XTRM_SESSION_ID: '$3', SUBSTRATE_HOLDER: 'lead-a' };
+
+    it('parses version 2 with same-window, new-window, group pools and per-group limits', () => {
+        expect(parseLaunchPlacementConfig({
+            version: 2,
+            placement: { 'pr-reviewer': 'same-window', worker: 'new-window', lead: 'group:leads' },
+            groups: { leads: { maxPanes: 3, layout: 'even-horizontal' } },
+        })).toMatchObject({
+            version: 2,
+            placement: { 'pr-reviewer': 'same-window', worker: 'window', lead: 'group:leads' },
+            groups: { leads: { maxPanes: 3, layout: 'even-horizontal' } },
+            warnings: [],
+        });
+    });
+
+    it('reports a bad rule and keeps the rest of the file (lenient load)', () => {
+        const placement = resolvePlacement({ role: 'worker', insideTmux: true }, seat({
+            TMUX: TMUX_AT, TMUX_PANE: '%7',
+        }, { version: 2, placement: { 'pr-reviewer': 'same-window', worker: 'bogus', default: 'window' } }, server()));
+        expect(placement.kind).toBe('window');
+        expect(placement.warnings).toHaveLength(1);
+        expect(placement.warnings?.[0]).toMatchObject({
+            code: 'invalid_launch_config_value',
+            key: 'placement.worker',
+            value: 'bogus',
+        });
+    });
+
+    it('reports a bad group entry and keeps the valid ones', () => {
+        const parsed = parseLaunchPlacementConfig({
+            version: 2,
+            placement: {},
+            groups: { leads: { maxPanes: 0 }, specialists: { maxPanes: 2 } },
+        }, '<test>', { lenient: true });
+        expect(parsed.warnings).toHaveLength(1);
+        expect(parsed.warnings[0]).toMatchObject({ code: 'invalid_launch_config_group', key: 'groups.leads' });
+        expect(parsed.groups).toEqual({ specialists: { maxPanes: 2 } });
+    });
+
+    it('joins the dispatcher window for same-window', () => {
+        const placement = resolvePlacement({ role: 'pr-reviewer', insideTmux: true }, seat(SEAT_ENV, {
+            version: 2,
+            placement: { 'pr-reviewer': 'same-window' },
+        }, server({ window: '@9|chains|3' })));
+        expect(placement).toMatchObject({
+            kind: 'same-window',
+            session: '$3',
+            target: '@9',
+            windowName: 'chains',
+            callerWindowId: '@9',
+            existingWindow: true,
+            layout: 'tiled',
+        });
+    });
+
+    it('prefers the exact role name to its identity role, then falls back to the identity role', () => {
+        const exact = resolvePlacement({ role: 'pr-reviewer', roleKind: 'reviewer', session: 'project', insideTmux: true }, seat({
+            TMUX: TMUX_AT, TMUX_PANE: '%7',
+        }, {
+            version: 2,
+            placement: { 'pr-reviewer': 'new-window', reviewer: 'group:reviewers' },
+        }, server({ windows: '@1|reviewers|1' })));
+        expect(exact.kind).toBe('window');
+        const family = resolvePlacement({ role: 'seconder', roleKind: 'reviewer', session: 'project', insideTmux: true }, seat({
+            TMUX: TMUX_AT, TMUX_PANE: '%7',
+        }, {
+            version: 2,
+            placement: { reviewer: 'group:reviewers' },
+        }, server({ windows: '@1|reviewers|1' })));
+        expect(family).toMatchObject({ kind: 'workers', target: '@1', windowName: 'reviewers' });
+    });
+
+    it('applies the dispatched rule to a launched seat and the default rule to the operator', () => {
+        const read = { version: 2, placement: { dispatched: 'same-window', default: 'window' } };
+        const child = resolvePlacement({ insideTmux: true }, seat(SEAT_ENV, read, server({ window: '@9|chains|2' })));
+        expect(child.kind).toBe('same-window');
+        const operator = resolvePlacement({ insideTmux: true }, seat({
+            TMUX: TMUX_AT, TMUX_PANE: '%7',
+        }, read, server()));
+        expect(operator.kind).toBe('window');
+    });
+
+    it('pools any named group window and honours its own capacity', () => {
+        const placement = resolvePlacement({ role: 'lead', session: 'project', insideTmux: true }, seat({
+            TMUX: TMUX_AT, TMUX_PANE: '%7',
+        }, {
+            version: 2,
+            placement: { lead: 'group:leads' },
+            groups: { leads: { maxPanes: 2, layout: 'even-horizontal' } },
+        }, server({ windows: '@4|leads|2\n@5|leads-2|1' })));
+        expect(placement).toMatchObject({
+            kind: 'workers',
+            target: '@5',
+            windowName: 'leads-2',
+            layout: 'even-horizontal',
+            maxPanes: 2,
+        });
+    });
+
+    it('overflows a full same-window into the same name, numbered', () => {
+        const placement = resolvePlacement({ role: 'worker', insideTmux: true }, seat(SEAT_ENV, {
+            version: 2,
+            placement: { worker: 'same-window' },
+            groups: { 'same-window': { maxPanes: 2 } },
+        }, server({ window: '@9|chains|2', windows: '@9|chains|2' })));
+        expect(placement).toMatchObject({
+            kind: 'named-window',
+            windowName: 'chains-2',
+            target: '$3:',
+            existingWindow: false,
+        });
+    });
+
+    it('falls back inside the resolved session and says why when no dispatcher window is known', () => {
+        const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        const placement = resolvePlacement({ role: 'worker', insideTmux: true }, {
+            env: { TMUX_PANE: '%7' },
+            exists: () => true,
+            readFile: () => JSON.stringify({ version: 2, session: 'project', placement: { worker: 'same-window' } }),
+            tmux: () => ({ status: 0, stdout: '' }),
+        });
+        expect(placement.kind).toBe('window');
+        expect(placement.session).toBe('project');
+        expect(write.mock.calls.map(call => String(call[0])).join('')).toMatch(/no dispatcher window to join/);
+    });
+
+    it('creates a same-window placement by splitting the dispatcher window', () => {
+        expect(placementCreateArgs({
+            kind: 'same-window',
+            target: '@9',
+            maxPanes: 4,
+            follow: true,
+            existingWindow: true,
+            socketArgs: ['-S', SOCKET],
+        }, { targetSession: 'project', windowName: 'chains', worktreePath: '/wt', newSessionName: 'seat' }))
+            .toEqual(['-S', SOCKET, 'split-window', '-d', '-P', '-F', '#{pane_id}', '-t', '@9', '-c', '/wt']);
     });
 });

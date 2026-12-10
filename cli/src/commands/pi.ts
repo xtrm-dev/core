@@ -135,10 +135,26 @@ Passthrough:
 
 Placement defaults may be configured in ~/.xtrm/config/launch.json (or the path
 in XTRM_LAUNCH_CONFIG), for example:
-  { "version": 1, "workersMaxPanes": 4, "placement": { "worker": "workers" } }
+  {
+    "version": 2,
+    "placement": {
+      "lead": "new-window",
+      "worker": "group:workers",
+      "pr-reviewer": "same-window",
+      "dispatched": "same-window",
+      "default": "window"
+    },
+    "groups": { "workers": { "maxPanes": 4, "layout": "tiled" } }
+  }
+A rule is matched by the role you named (--role pr-reviewer), then by that name's
+identity role (reviewer), then "dispatched" when a launched seat starts this launch,
+then "default". Values: same-window (join the dispatcher's window), new-window,
+new-session, group:<name>, window:<name>, pane:<target>, current. A rule the file
+cannot parse is reported and ignored, and the launch keeps its defaults.
 Explicit --pane, --workers, --window, --window-name, --new-session and --session options win.
-A targeted launch from inside tmux switches to the placed pane unless --no-attach,
---json or --no-follow is given (launch.json "follow": false also opts out).
+A targeted launch from an interactive shell switches to the placed pane unless --no-attach,
+--json or --no-follow is given (launch.json "follow": false also opts out); a dispatch
+never switches the client.
 
 Examples:
   $ xt pi demo --no-attach --prompt 'inspect the failing build' --model openai-codex/gpt-5.6-luna

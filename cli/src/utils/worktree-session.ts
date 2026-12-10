@@ -35,7 +35,8 @@ import {
     XTRM_SESSION_ID_VAR,
 } from '../core/session-identity.js';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
-import { placementCreateArgs, placementTargetRefusal, resolvePlacement, validateLayout, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
+import { dispatchedCaller, placementCreateArgs, placementTargetRefusal, resolvePlacement, validateLayout, type LaunchConfigWarning, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
+import { loadRoleMap, resolveAgentRole } from '../core/identity-roles.js';
 
 /**
  * Hard ceiling for the turn-1 shell command length. tmux new-session refuses
@@ -2294,6 +2295,12 @@ export interface FollowPlacedPaneOptions {
     json: boolean;
     insideTmux: boolean;
     stdoutIsTty: boolean;
+    /**
+     * True when a launched seat is the caller (placement v2). A dispatch never moves the
+     * operator's client: the client belongs to whoever is watching the dispatcher, and a child
+     * that switched it would move the operator away from the thread they started.
+     */
+    dispatched?: boolean;
 }
 
 /**
@@ -2303,6 +2310,7 @@ export interface FollowPlacedPaneOptions {
  * switch, only a new client to attach — that path keeps its existing behaviour.
  */
 export function shouldFollowPlacedPane(options: FollowPlacedPaneOptions): boolean {
+    if (options.dispatched) return false;
     return options.follow && options.attach && !options.json && options.insideTmux && options.stdoutIsTty;
 }
 
@@ -2675,7 +2683,7 @@ export function buildBareTmuxPlan(args: CommonTmuxPlanArgs & {
  * (CORE-2801). `@agent_bead` is the legacy name, cleared and never written.
  */
 export const LAUNCH_IDENTITY_KEYS = [
-    '@agent_issue', '@agent_bead', '@agent_role', '@agent_holder', '@agent_dispatcher', '@agent_parent_pane',
+    '@agent_issue', '@agent_bead', '@agent_role', '@agent_holder', '@agent_dispatcher', '@agent_parent_pane', '@agent_parent_window',
 ] as const;
 
 /**
@@ -2723,6 +2731,11 @@ function samePath(left: string, right: string): boolean {
 export function relationshipPaneOptions(input: {
     holder: string;
     dispatcherEnv: Record<string, string>;
+    /**
+     * The window a `same-window` placement joined (placement v2). Recorded so a reader groups a
+     * thread by window, and so a later launch can find the thread after the dispatcher pane is gone.
+     */
+    parentWindow?: string;
 }): Array<{ key: string; value: string }> {
     const out: Array<{ key: string; value: string }> = [];
     if (input.holder) out.push({ key: '@agent_holder', value: input.holder });
@@ -2731,6 +2744,7 @@ export function relationshipPaneOptions(input: {
     if (dispatcher) out.push({ key: '@agent_dispatcher', value: dispatcher });
     const parentPane = input.dispatcherEnv[XTRM_PARENT_PANE_ID_VAR];
     if (parentPane) out.push({ key: '@agent_parent_pane', value: parentPane });
+    if (input.parentWindow) out.push({ key: '@agent_parent_window', value: input.parentWindow });
     return out;
 }
 
@@ -2999,7 +3013,7 @@ export function invalidLayoutMessage(layout: string | undefined): string | null 
 
 /** The placement a refusal or failure outcome reports for a resolved placement kind. */
 export function outcomePlacement(kind: PlacementKind): LaunchPlacement {
-    if (kind === 'pane') return 'pane';
+    if (kind === 'pane' || kind === 'same-window') return 'pane';
     if (kind === 'window' || kind === 'named-window' || kind === 'workers') return 'window';
     return 'session';
 }
@@ -4429,6 +4443,28 @@ type TmuxLaunchArgs = {
     | { mode: 'bare' }
 );
 
+/**
+ * The identity role a launch's requested name belongs to (placement v2): `pr-reviewer` is a
+ * reviewer, so one `placement.reviewer` rule covers its family while `placement.pr-reviewer`
+ * still wins for that one specialist. An unmapped name has no kind, and only its own rule
+ * applies (CORE-2528 fails closed).
+ */
+function placementRoleKind(args: { mode: string; requestedRole?: string; role?: { name: string } }): string | undefined {
+    if (args.mode !== 'role') return undefined;
+    const name = args.requestedRole ?? args.role?.name;
+    if (!name) return undefined;
+    return resolveAgentRole(name, loadRoleMap()) ?? undefined;
+}
+
+/**
+ * State the launch-config rules this launch ignored (placement v2). A bad rule is named and
+ * skipped rather than failing every launch of every role, so the operator must still see which
+ * line of the file no longer applies.
+ */
+export function announcePlacementWarnings(warnings: LaunchConfigWarning[] | undefined): void {
+    for (const warning of warnings ?? []) process.stderr.write(`warning: ${warning.message}\n`);
+}
+
 async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
     const {
         runtime, runtimeExecutable, sessionDisplayName, sessionSlug, issue, attach, worktreePath, branchName, metadataPersisted, modelOverride, thinkingOverride, turn1Body, explicitSkillPaths = [], passthrough,
@@ -4442,13 +4478,14 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         console.error(kleur.red(`\n  ✗ ${layoutError}\n`));
         process.exit(1);
     }
-    const placement = args.placement ?? resolvePlacement({ role: args.mode === 'role' ? args.requestedRole ?? args.role.name : undefined, pane, workers, window, windowName, session, layout, follow, newSession, insideTmux });
+    const placement = args.placement ?? resolvePlacement({ role: args.mode === 'role' ? args.requestedRole ?? args.role.name : undefined, roleKind: placementRoleKind(args), pane, workers, window, windowName, session, layout, follow, newSession, insideTmux });
+    announcePlacementWarnings(placement.warnings);
     // The socket the placement decided on (CORE-2802 review): every tmux call for this seat
     // uses it — the create verb, the pane options, the identity publish and the cleanup.
     const seatSocket = placement.socketArgs;
     const placementKind: PlacementKind = placement.kind;
     const placementWindow = placementKind === 'window' || placementKind === 'named-window' || placementKind === 'workers';
-    const placementTargeted = placementKind === 'pane' || placementKind === 'named-window' || placementKind === 'workers';
+    const placementTargeted = placementKind === 'pane' || placementKind === 'same-window' || placementKind === 'named-window' || placementKind === 'workers';
     const effectiveWindow = window || placementWindow;
     let runtimeBuffer: string | null = null;
     let windowPaneId = '';
@@ -4658,7 +4695,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             dispatcherEnv[XTRM_PARENT_SESSION_ID_VAR] = parentSessionId;
         }
     }
-    plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv }));
+    plan.paneOptions.push(...relationshipPaneOptions({ holder: sessionSlug, dispatcherEnv, parentWindow: placement.callerWindowId }));
     const agentEnv = buildAgentEnv(plan.paneOptions);
     if (issue && !args.restoredDispatcher) {
         // Before the runtime starts, so the binding precedes the work. A failed or
@@ -5100,6 +5137,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
             json: structuredOutput,
             insideTmux,
             stdoutIsTty: Boolean(process.stdout.isTTY),
+            dispatched: dispatchedCaller(),
         })) {
             spawnSync('tmux', [...seatSocket, 'switch-client', '-t', placedSession], { stdio: 'pipe' });
             spawnSync('tmux', [...seatSocket, 'select-window', '-t', paneId], { stdio: 'pipe' });
