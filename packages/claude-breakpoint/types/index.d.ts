@@ -62,7 +62,9 @@ export type Policy = {
   /** The auto-compact limit in tokens, when Claude Code states one; null otherwise. */
   autoCompactWindow: number | null
   /** Where the window above came from, for the status line. */
-  windowSource: 'env' | 'settings' | 'off' | 'auto' | 'unset' | null
+  windowSource: 'env' | 'settings' | 'learned' | 'default' | 'off' | null
+  /** The last compact_boundary preTokens this session saw, when it saw one. */
+  learnedWindowTokens: number | null
   lastActivityAt: number | null
   /** Epoch ms until which no reminder is sent and nothing compacts; null when no hold. */
   holdUntil: number | null

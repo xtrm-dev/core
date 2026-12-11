@@ -30,8 +30,9 @@ const issue = (ref: string, now: number) => ({
   pullRequests: [],
 })
 
-// A fake Substrate server plus the settings files Claude Code would read, and
-// the prompt notes the mod adds.
+// A fake Substrate server, the files Claude Code would read, and the prompt
+// notes the mod adds. Paths absent from `files` answer as an empty .claude and
+// as a checkout whose .git is present, so the settings walk stops at the cwd.
 const server = (
   on: Parameters<typeof mock.env>[0],
   now: number,
@@ -46,7 +47,12 @@ const server = (
 
     return ok([])
   })
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '{}' }))
+  on('fs.read', (_, e) => {
+    const found = files[e.path]
+    if (found !== undefined) return { value: found }
+
+    return { value: e.path.endsWith('/.git/HEAD') || e.path.endsWith('/.git') ? 'ref: refs/heads/main' : '{}' }
+  })
   on('fs.ancestors', () => ({ value: [] }))
   on('session.usage', () => ({ value: { startedAt: now - 120 * MIN, context, rateLimits: [] } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__breakpoint__${e.name}` } }))
@@ -60,6 +66,15 @@ const server = (
   })
 
   return { contexts }
+}
+
+// The pane's status line: the text the person reads.
+const paneLine = async ($: { ui: { mount: (o: unknown) => Promise<{ find: (q: unknown) => Promise<{ text: string } | undefined>; unmount: () => Promise<void> }> } }) => {
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const line = await pane.find({ type: 'Text', text: /window/ })
+  await pane.unmount()
+
+  return line?.text
 }
 
 test('CORE-2899: a 400k auto-compact window in a 1M model puts 300k tokens past the ceiling', async ($, on) => {
@@ -78,29 +93,78 @@ test('CORE-2899: a 400k auto-compact window in a 1M model puts 300k tokens past 
 
   // 30% of the 1M model is 300k tokens, which is 75% of a 400k window: the ceiling.
   expect(contexts.at(-1)?.[0]).toContain('past the 75% ceiling')
-  expect(contexts.at(-1)?.[0]).toContain('75% of the 400k auto-compact window')
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const line = await pane.find({ type: 'Text', text: /auto-compact window/ })
-  await pane.unmount()
-  expect(line?.text).toContain('75% of the 400k auto-compact window')
+  expect(contexts.at(-1)?.[0]).toContain('75% of the 400k auto-compact window, from the environment')
+  expect(await paneLine($)).toContain('75% of the 400k auto-compact window')
 
   const out = await $.command.run({ command: 'breakpoint', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
-  expect(out.text).toBe('Checkpoint requested. Context 75% of the 400k auto-compact window.')
+  expect(out.text).toBe('Checkpoint requested. Context 75% of the 400k auto-compact window, from the environment.')
 })
 
-test('CORE-2899: a size in the settings file is read like the environment', async ($, on) => {
+test('CORE-2899: a size in the modelSettings row is read, and named as the settings', async ($, on) => {
   const now = 10_000 * MIN
   mock.clock(on, { now })
-  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1', ANTHROPIC_MODEL: 'claude-opus-4-5' })
   const { contexts } = server(on, now, { window: 1_000_000, percent: 30 }, {
-    '/proj/.claude/settings.json': JSON.stringify({ autoCompactWindow: '400k' }),
+    '/proj/.claude/settings.json': JSON.stringify({ modelSettings: { 'claude-opus-4-5': { autoCompactWindow: '400k' } } }),
   })
 
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
 
-  expect(contexts.at(-1)?.[0]).toContain('75% of the 400k auto-compact window')
+  expect(contexts.at(-1)?.[0]).toContain('75% of the 400k auto-compact window, from the settings')
+})
+
+test('CORE-2899: with no stated size the breakpoint default 360k catches the pocket', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  const { contexts } = server(on, now, { window: 1_000_000, percent: 30 })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+
+  // No source states a size: 300k tokens is 83% of the 360k default, past the ceiling.
+  expect(contexts.at(-1)?.[0]).toContain('past the 75% ceiling')
+  expect(contexts.at(-1)?.[0]).toContain('83% of the 360k auto-compact window, the breakpoint default')
+  expect(await paneLine($)).toContain('83% of the 360k auto-compact window, the breakpoint default')
+})
+
+test('CORE-2899: a .claude above the checkout is not read', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  const { contexts } = server(on, now, { window: 1_000_000, percent: 30 }, {
+    '/tmp/x/.git/HEAD': 'ref: refs/heads/main',
+    // Planted above the checkout: 300k would be 100% of it and a different status.
+    '/tmp/.claude/settings.json': JSON.stringify({ autoCompactWindow: '200k' }),
+  })
+
+  await $.session.start({ cwd: '/tmp/x', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+
+  // The planted size is ignored: the default is used.
+  expect(contexts.at(-1)?.[0]).toContain('the breakpoint default')
+  expect(contexts.at(-1)?.[0]).not.toContain('from the settings')
+})
+
+test('CORE-2899: a compaction this session saw becomes the window it measures against', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  const { contexts } = server(on, now, { window: 1_000_000, percent: 30 }, {
+    '/t/s.jsonl': [
+      JSON.stringify({ type: 'user' }),
+      JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto', preTokens: 377_000 } }),
+    ].join('\n'),
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true, transcriptPath: '/t/s.jsonl' } as never)
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+
+  // The transcript's last boundary says Claude Code compacted at 377k tokens:
+  // 300k is 80% of that, past the ceiling.
+  expect(contexts.at(-1)?.[0]).toContain('learned from the last compaction')
+  expect(contexts.at(-1)?.[0]).toContain('80% of the 377k auto-compact window')
 })
 
 test('CORE-2899: auto-compact off keeps the model window, and the status says so', async ($, on) => {
@@ -112,28 +176,7 @@ test('CORE-2899: auto-compact off keeps the model window, and the status says so
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
 
-  // Today's behaviour: 30% is under the 40% floor, so no ceiling reminder.
+  // Today's behaviour: 30% of the model window is under the 40% floor, so no ceiling.
   expect(contexts.at(-1)).toEqual([])
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const line = await pane.find({ type: 'Text', text: /model window/ })
-  await pane.unmount()
-  expect(line?.text).toContain('30% of the 1M model window, auto-compact off')
-})
-
-test('CORE-2899: an unknown limit falls back to the model window and says so', async ($, on) => {
-  const now = 10_000 * MIN
-  mock.clock(on, { now })
-  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
-  server(on, now, { window: 1_000_000, percent: 30 })
-
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const line = await pane.find({ type: 'Text', text: /model window/ })
-  await pane.unmount()
-
-  expect(line?.text).toContain('30% of the 1M model window')
-  expect(line?.text).not.toContain('auto-compact')
+  expect(await paneLine($)).toContain('30% of the 1M model window, auto-compact off')
 })

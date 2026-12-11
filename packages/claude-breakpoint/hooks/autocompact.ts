@@ -5,17 +5,31 @@ import type { EngineInterface } from 'claude-code'
 // called the window, so the 75% ceiling was never reached and the 40% floor was
 // crossed only at the compaction itself (CORE-2899).
 //
-// The limit is taken from what Claude Code states, never guessed: the
-// CLAUDE_CODE_AUTO_COMPACT_WINDOW environment first (it takes precedence over
-// the setting), then the autoCompactWindow setting in the files the person
-// owns. Anything else — an "auto" size, or nothing at all — leaves the model
-// window, and the status says so.
+// The limit is taken from what Claude Code states, never guessed. In order:
+//   1. a size Claude Code states: CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the
+//      modelSettings.<model-id>.autoCompactWindow setting (top-level
+//      autoCompactWindow as a fallback);
+//   2. the session's own last compact_boundary preTokens, once this session has
+//      seen a compaction (the transcript's record of it);
+//   3. the breakpoint setting compactWindowTokens (default 360000).
+// The model window is used only when auto-compact is off.
 
 export const MIN_AUTO_COMPACT = 100_000
+/** The observed auto compactions were at 367k-377k tokens, so 360k keeps the ceiling before one. */
+export const DEFAULT_COMPACT_WINDOW = 360_000
 
-export type WindowSource = 'env' | 'settings' | 'off' | 'auto' | 'unset'
+export type WindowSource = 'env' | 'settings' | 'learned' | 'default' | 'off'
 
 export type CompactWindow = { limit: number | null; source: WindowSource }
+
+export type LimitQuery = {
+  /** Auto-compact preTokens from the last boundary this session observed. */
+  learned: number | null
+  /** The breakpoint setting used when no size is stated and none is learned. */
+  fallback: number
+  /** The model this session runs, when a host payload named it. */
+  model?: string
+}
 
 const SIZE = /^(\d+(?:\.\d+)?)\s*([kmKM]?)$/
 
@@ -41,36 +55,53 @@ const disablesByEnv = (value: unknown): boolean =>
 const disablesBySetting = (value: unknown): boolean =>
   value === false || (typeof value === 'string' && /^(false|no|off)$/i.test(value.trim()))
 
-// The files Claude Code reads the setting from, highest precedence first: the
-// nearest project-local file, the nearest project file, then the user's. The
-// walk goes from the session folder to the root. Managed policy is outside a
-// plugin's reach and is not read.
-export function settingsPaths(cwd: string | undefined, home: string): string[] {
-  const dirs: string[] = []
+// The project root's .claude, then the user's. The walk stops at the git
+// checkout: a .claude planted in a parent folder above the repository is not
+// this project's settings, and Claude Code does not read it either.
+export function settingsPaths(cwd: string | undefined, home: string, root: string | null | undefined): string[] {
+  const project = root ?? cwd
+  const paths: string[] = []
+  if (project) {
+    paths.push(`${project.replace(/\/+$/, '')}/.claude/settings.local.json`)
+    paths.push(`${project.replace(/\/+$/, '')}/.claude/settings.json`)
+  }
+  if (home) paths.push(`${home.replace(/\/+$/, '')}/.claude/settings.json`)
+
+  return paths
+}
+
+// The checkout the session runs in, so the settings walk knows where to stop.
+// A .git file (a worktree) counts as a root, like a .git folder.
+export async function projectRoot($: EngineInterface, cwd: string | undefined): Promise<string | null> {
   let dir = (cwd ?? '').replace(/\/+$/, '')
-  while (dir && dir.startsWith('/')) {
-    dirs.push(dir)
+  while (dir.startsWith('/')) {
+    const head = await $.fs.read(`${dir}/.git/HEAD`).catch(() => null)
+    const file = head ? null : await $.fs.read(`${dir}/.git`).catch(() => null)
+    if (head || file) return dir
     const cut = dir.lastIndexOf('/')
     dir = cut <= 0 ? '' : dir.slice(0, cut)
   }
-  const local = dirs.map(d => `${d}/.claude/settings.local.json`)
-  const project = dirs.map(d => `${d}/.claude/settings.json`)
-  const user = home ? [`${home}/.claude/settings.json`] : []
 
-  return [...local, ...project, ...user]
+  return cwd && cwd.startsWith('/') ? cwd.replace(/\/+$/, '') || '/' : null
 }
 
-type SettingsValues = { limit: number | null; auto: boolean; off: boolean }
+type SettingsValues = {
+  top: unknown
+  modelSettings: Record<string, unknown>
+  model: string | undefined
+  off: boolean
+}
 
-// A function declaration, not a const arrow: the mod loader follows `$` past an
-// import only into a declaration.
+// A key resolves at the highest-precedence file that states it: the project's
+// local file, the project's, then the user's.
 async function readSettings($: EngineInterface, cwd: string | undefined): Promise<SettingsValues> {
   const rawHome = await $.env.get('HOME')
   const home = typeof rawHome === 'string' ? rawHome.trim() : ''
-  const values: SettingsValues = { limit: null, auto: false, off: false }
-  let sawLimit = false
+  const values: SettingsValues = { top: undefined, modelSettings: {}, model: undefined, off: false }
+  let sawWindow = false
   let sawEnabled = false
-  for (const path of settingsPaths(cwd, home)) {
+  let sawModel = false
+  for (const path of settingsPaths(cwd, home, await projectRoot($, cwd))) {
     const raw = await $.fs.read(path).catch(() => null)
     if (!raw) continue
     let data: unknown
@@ -81,38 +112,112 @@ async function readSettings($: EngineInterface, cwd: string | undefined): Promis
     }
     if (!data || typeof data !== 'object') continue
     const o = data as Record<string, unknown>
-    // A key resolves at the highest-precedence file that states it.
-    if (!sawLimit && 'autoCompactWindow' in o) {
-      sawLimit = true
-      if (typeof o.autoCompactWindow === 'string' && o.autoCompactWindow.trim().toLowerCase() === 'auto') values.auto = true
-      else values.limit = parseSize(o.autoCompactWindow)
+    if (!sawWindow && 'autoCompactWindow' in o) {
+      sawWindow = true
+      values.top = o.autoCompactWindow
     }
     if (!sawEnabled && 'autoCompactEnabled' in o) {
       sawEnabled = true
       values.off = disablesBySetting(o.autoCompactEnabled)
+    }
+    if (!sawModel && typeof o.model === 'string' && o.model.trim()) {
+      sawModel = true
+      values.model = o.model.trim()
+    }
+    if (o.modelSettings && typeof o.modelSettings === 'object') {
+      for (const [id, entry] of Object.entries(o.modelSettings as Record<string, unknown>)) {
+        if (!(id in values.modelSettings)) values.modelSettings[id] = (entry as Record<string, unknown> | null)?.autoCompactWindow
+      }
     }
   }
 
   return values
 }
 
+// The model id, in the order Claude Code itself would take it: what the host
+// said, then the model setting, then ANTHROPIC_MODEL.
+export function modelId(fromHost: string | undefined, fromSettings: string | undefined, fromEnv: string | undefined): string | undefined {
+  const first = [fromHost, fromSettings, fromEnv].map(v => (typeof v === 'string' ? v.trim() : '')).find(v => v.length > 0)
+
+  return first || undefined
+}
+
+// The per-model autoCompactWindow: the exact key, else the longest key the
+// model id names (a key like "opus" fits "claude-opus-4-5").
+export function perModelSize(map: Record<string, unknown>, model: string | undefined): unknown {
+  if (!model) return undefined
+  const row = (id: string): unknown => {
+    const entry = map[id]
+    if (entry === undefined) return undefined
+    if (!entry || typeof entry !== 'object') return entry
+
+    return (entry as Record<string, unknown>).autoCompactWindow
+  }
+  if (model in map) return row(model)
+  const lower = model.toLowerCase()
+  const keys = Object.keys(map)
+    .filter(k => k.trim() && lower.includes(k.trim().toLowerCase()))
+    .sort((a, b) => b.length - a.length)
+
+  return keys.length > 0 ? row(keys[0] as string) : undefined
+}
+
 // What Claude Code states about the auto-compact window this session runs with.
-export async function resolveLimit($: EngineInterface, cwd: string | undefined): Promise<CompactWindow> {
+export async function resolveLimit($: EngineInterface, cwd: string | undefined, query: LimitQuery): Promise<CompactWindow> {
+  const envOff = disablesByEnv(await $.env.get('DISABLE_AUTO_COMPACT'))
+  const values = await readSettings($, cwd)
+  if (envOff || values.off) return { limit: null, source: 'off' }
+
+  const rawModel = await $.env.get('ANTHROPIC_MODEL')
+  const model = modelId(query.model, values.model, typeof rawModel === 'string' ? rawModel : undefined)
   const fromEnv = parseSize(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))
   if (fromEnv !== null) return { limit: fromEnv, source: 'env' }
 
-  const off = disablesByEnv(await $.env.get('DISABLE_AUTO_COMPACT'))
-  const values = await readSettings($, cwd)
-  if (off || values.off) return { limit: null, source: 'off' }
-  if (values.auto) return { limit: null, source: 'auto' }
-  if (values.limit !== null) return { limit: values.limit, source: 'settings' }
+  const row = perModelSize(values.modelSettings, model)
+  const perModel = parseSize(row)
+  if (perModel !== null) return { limit: perModel, source: 'settings' }
+  // An "auto" row states no size; the top-level key is the fallback.
+  const top = parseSize(values.top)
+  if (top !== null) return { limit: top, source: 'settings' }
 
-  return { limit: null, source: 'unset' }
+  if (query.learned !== null && query.learned >= MIN_AUTO_COMPACT) return { limit: Math.round(query.learned), source: 'learned' }
+
+  return { limit: query.fallback, source: 'default' }
+}
+
+// The auto-compact tokens of a transcript line, when it carries a boundary.
+export function learnedFrom(line: string): number | null {
+  let data: unknown
+  try {
+    data = JSON.parse(line)
+  } catch {
+    return null
+  }
+  if (!data || typeof data !== 'object') return null
+  const o = data as Record<string, unknown>
+  if (o.subtype !== 'compact_boundary') return null
+  const metadata = (o.compactMetadata ?? o.compact_metadata ?? {}) as Record<string, unknown>
+  const n = metadata.preTokens ?? metadata.pre_tokens ?? o.preTokens ?? o.pre_tokens
+
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : null
+}
+
+// The last boundary's preTokens in a transcript, when it has one.
+export function learnedFromTranscript(text: string): number | null {
+  const lines = text.split('\n')
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i] as string
+    if (!line.includes('compact_boundary')) continue
+    const n = learnedFrom(line)
+    if (n !== null) return n
+  }
+
+  return null
 }
 
 export type Measured = {
   modelWindow: number | null
-  /** The auto-compact limit, when Claude Code states one. */
+  /** The auto-compact limit, when one is known. */
   limit: number | null
   /** What percent is measured against: the limit, else the model window. */
   window: number | null
@@ -123,7 +228,7 @@ export type Measured = {
 
 // The engine reports the share of the model window. Remeasure it against the
 // window Claude Code actually compacts at: 30% of a 1M model is 300k tokens,
-// which is 75% of a 400k auto-compact window.
+// which is 83% of a 360k auto-compact window.
 export function measure(modelWindow: number | null, percent: number | null, found: CompactWindow): Measured {
   const limit = found.limit !== null && modelWindow !== null && found.limit > modelWindow ? modelWindow : found.limit
   const window = limit ?? modelWindow

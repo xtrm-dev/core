@@ -231,7 +231,7 @@ test('/breakpoint answers at once and asks for the checkpoint after the command'
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const out = await $.command.run({ command: 'breakpoint', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
   // The window it measures against is named, even before a turn reports the share.
-  expect(out.text).toBe('Checkpoint requested. Context ? of the 200k model window.')
+  expect(out.text).toBe('Checkpoint requested. Context ? of the 200k auto-compact window, the breakpoint default.')
   expect(prompts.length).toBe(0)
 
   await clock.advance(10)

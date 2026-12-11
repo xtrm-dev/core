@@ -1,4 +1,5 @@
 import type { BreakEvent, BreakKind, Policy } from '../types'
+import { DEFAULT_COMPACT_WINDOW } from './autocompact'
 
 export type Settings = {
   floorPercent: number
@@ -10,6 +11,8 @@ export type Settings = {
   ceilingFallback: boolean
   pollSeconds: number
   substrateCwd: string
+  /** The window used when Claude Code states no auto-compact size and none is learned. */
+  compactWindowTokens: number
 }
 
 export const DEFAULTS: Settings = {
@@ -22,6 +25,7 @@ export const DEFAULTS: Settings = {
   ceilingFallback: true,
   pollSeconds: 120,
   substrateCwd: '',
+  compactWindowTokens: DEFAULT_COMPACT_WINDOW,
 }
 
 export function settingsFrom(options: unknown): Settings {
@@ -43,6 +47,7 @@ export function settingsFrom(options: unknown): Settings {
     ceilingFallback: typeof o.ceilingFallback === 'boolean' ? o.ceilingFallback : DEFAULTS.ceilingFallback,
     pollSeconds: num('pollSeconds', 15, 3600),
     substrateCwd: typeof o.substrateCwd === 'string' ? o.substrateCwd : '',
+    compactWindowTokens: num('compactWindowTokens', 100_000, 10_000_000),
   }
 }
 
@@ -148,15 +153,25 @@ export const tokens = (n: number | null): string =>
 
 export type WindowInfo = Pick<Policy, 'window' | 'modelWindow' | 'autoCompactWindow' | 'windowSource'>
 
-// How the status names the window percent is measured against, and why: the
-// auto-compact window when Claude Code states one, else the model window with
-// the reason it is the model window.
+// How the status names the window percent is measured against, and where the
+// number came from: the environment, the settings, the last compaction this
+// session saw, the breakpoint default, or the model window when auto-compact
+// is off.
 export const windowLabel = (p: WindowInfo): string => {
   if (p.window === null) return 'the window'
-  if (p.autoCompactWindow !== null && p.window === p.autoCompactWindow) return `the ${tokens(p.window)} auto-compact window`
-  const model = `the ${tokens(p.window)} model window`
-  if (p.windowSource === 'off') return `${model}, auto-compact off`
-  if (p.windowSource === 'auto') return `${model}, auto-compact size not stated`
-
-  return model
+  const size = tokens(p.window)
+  switch (p.windowSource) {
+    case 'env':
+      return `the ${size} auto-compact window, from the environment`
+    case 'settings':
+      return `the ${size} auto-compact window, from the settings`
+    case 'learned':
+      return `the ${size} auto-compact window, learned from the last compaction`
+    case 'default':
+      return `the ${size} auto-compact window, the breakpoint default`
+    case 'off':
+      return `the ${size} model window, auto-compact off`
+    default:
+      return `the ${size} window`
+  }
 }
