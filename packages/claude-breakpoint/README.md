@@ -30,7 +30,7 @@ The agent can hold the mod itself with its `breakpoint_hold` tool (`until` as `H
 
 ## Which issue
 
-`SUBSTRATE_ISSUE_REF`, then the nearest `.substrate-issue` file, then the live claim of `SUBSTRATE_HOLDER`. A successful `sb issue claim <ref>` in the session switches to that issue, and with none bound the pane lists the project's open issues to pick from.
+`SUBSTRATE_ISSUE_REF`, then the nearest `.substrate-issue` file, then the live claim of `SUBSTRATE_HOLDER`. A successful `sb issue claim <ref>` that the session actually runs switches to that issue, and only once `sb` confirms the session's holder holds the claim: its `SUBSTRATE_HOLDER`, or the `--holder` on the command when that is unset. Claim text quoted inside another command's argument, or in a heredoc, is not a claim and does not switch; nor does a claim `sb` does not confirm. With none bound the pane lists the project's open issues to pick from.
 
 ## Needs
 
