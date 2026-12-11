@@ -5,7 +5,35 @@ Mechanics only: launch syntax, liveness, reaping, specialists, limits. Who launc
 
 ## Tmux placement
 
-`xt claude` and `xt pi` accept `--pane <target>`, `--workers`, `--window-name <name>`, `--session <name>`, and `--layout <layout>`. `xt attach <slug> --fresh --no-attach` starts a new runtime in an existing worktree (plain `xt attach <slug>` continues it). `--pane` splits an existing window; `--workers` fills a `workers*` window up to `workersMaxPanes` (default 4) and rolls over to the next window. Placement defaults are configured in the user-owned `~/.xtrm/config/launch.json` (override with `XTRM_LAUNCH_CONFIG`), for example `{ "version": 1, "placement": { "worker": "workers" } }`. Explicit placement flags override defaults. An absent file preserves existing behavior.
+Placement is a property of the seat, not of the command: it comes from the user-owned `~/.xtrm/config/launch.json` (override with
+`XTRM_LAUNCH_CONFIG`), so the recipes below carry no placement flags. A project states its placement once, at setup:
+
+```json
+{
+  "version": 2,
+  "session": "<project session>",
+  "placement": {
+    "manager": "new-window",
+    "lead": "new-window",
+    "board-helper": "group:command",
+    "worker": "group:workers",
+    "pr-reviewer": "same-window",
+    "dispatched": "same-window",
+    "default": "new-window"
+  },
+  "groups": {
+    "workers": { "maxPanes": 4, "layout": "tiled" },
+    "command": { "maxPanes": 3, "layout": "main-vertical" }
+  }
+}
+```
+
+The launcher resolves a rule by the role asked for, then its identity role, then `dispatched`, then `default`. With no file at all it still does
+the safe thing: a seat that dispatches a child places it beside itself (`same-window`, never in the dispatcher's pane), and an operator typing a
+launch keeps the pane they typed in. Flags are single-launch exceptions: `--pane <target>`, `--window`, `--window-name <name>`, `--workers`,
+`--session <name>`, `--layout <layout>` override the file. `--pane` splits an existing window; `--workers` fills a `workers*` window up to
+`workersMaxPanes` (default 4) and rolls over to the next. `xt attach <slug> --fresh --no-attach` starts a new runtime in an existing worktree
+(plain `xt attach <slug>` continues it). Vocabulary and the full order: the core repository's `docs/tmux-placement.md`.
 
 ## Rule
 
@@ -21,13 +49,13 @@ Run the budget preflight first (SKILL.md rule 2) and record its line in the laun
 |---|---|---|
 | **Worker** | `specialist_dispatch {specialist: "worker", issue_ref}`; next issue of its role: `specialist_reply` / `specialist_resume` | A build that needs its own issue and context (SKILL.md rule 1); kept alive and reused; no pane. Stop with `specialist_stop_activation` when its role has no queued work. |
 | **PR review** | `specialist_dispatch {specialist: "pr-reviewer", issue_ref[, model_override]}`; new head, PARTIAL fix, next PR of the family: `specialist_reply` | Rule 44. Claude through `claude-bridge` (Opus by `model_override`) for substantive code; `model_override` to the `opencode-go` or `commandcode` DeepSeek model for docs, guide text, CI-config one-liners, dependency bumps. One reviewer open per PR family; a delta review always goes to the same reviewer. |
-| `xt claude` worker | `xt claude <name> --window --model sonnet\|opus --prompt '/<skill> ... /goal ...' -- --effort low\|medium\|high\|xhigh\|max` | Effort goes after `--`. `--thinking` is dropped with a warning. |
-| worker role (`xt`) | `xt claude\|pi <name> --window --role worker --issue <ref> [--model sonnet\|opus] [-- --effort high]` | `~/.specialists/user/worker.specialist.json` (MMD-3200). Loads this skill and using-specialists at turn 1; Claude default `sonnet`, pi default DeepSeek V4.1 Flash. `--issue` is the prompt. |
-| `xt pi` worker | `xt pi <name> --window --model <provider/id> --thinking off\|minimal\|low\|medium\|high\|xhigh --prompt '/skill:<name> ... /goal ...'` | Default `deepseek/deepseek-v4.1-flash` (provider `commandcode`), thinking high; never Muse Spark (it stops mid-task, operator 2026-10-30). `--skill <name>` repeats. |
+| `xt claude` worker | `xt claude <name> --model sonnet\|opus --prompt '/<skill> ... /goal ...' -- --effort low\|medium\|high\|xhigh\|max` | Effort goes after `--`. `--thinking` is dropped with a warning. |
+| worker role (`xt`) | `xt claude\|pi <name> --role worker --issue <ref> [--model sonnet\|opus] [-- --effort high]` | `~/.specialists/user/worker.specialist.json` (MMD-3200). Loads this skill and using-specialists at turn 1; Claude default `sonnet`, pi default DeepSeek V4.1 Flash. `--issue` is the prompt. |
+| `xt pi` worker | `xt pi <name> --model <provider/id> --thinking off\|minimal\|low\|medium\|high\|xhigh --prompt '/skill:<name> ... /goal ...'` | Default `deepseek/deepseek-v4.1-flash` (provider `commandcode`), thinking high; never Muse Spark (it stops mid-task, operator 2026-10-30). `--skill <name>` repeats. |
 | Role session | `xt claude\|pi --role <role> [--issue <id>] [--model ...]` | `--model` overrides the role's; `--issue` and `--prompt` exclude each other. |
-| Manager | `xt claude <name> --window --role manager --issue <ref> --model opus -- --effort high` | The launch role gives the role; any name. Then the session kit ("Session kit" below). |
-| Lead | `xt claude <name> --window --role lead --issue <epic-ref> --model sonnet -- --effort high` | One per workstream; any name. |
-| Board helper | `xt pi board-helper --window --role board-helper` | The only Jira writer; one per project; the launch role gives `board_helper`. |
+| Manager | `xt claude <name> --role manager --issue <ref> --model opus -- --effort high` | The launch role gives the role; any name. Then the session kit ("Session kit" below). |
+| Lead | `xt claude <name> --role lead --issue <epic-ref> --model sonnet -- --effort high` | One per workstream; any name. |
+| Board helper | `xt pi board-helper --role board-helper` | The only Jira writer; one per project; the launch role gives `board_helper`. |
 | Resume, hotfix base | `xt attach <slug\|dir\|branch>` (name only); `--base origin/stable` | Default base is fresh `origin/<default>`. |
 | Specialist | `specialist_list` -> `specialist_dispatch {specialist, issue_ref}` (optional `model_override`, `thinking_override`, `epic_context_depth` 1-2) -> `specialist_status {wait_for_change: true, timeout_s: 60}` -> `specialist_reply {message_id, body}` -> `specialist_result {activation_id}` -> `specialist_stop_activation {activation_id, reason}` | One of `issue_ref` or `contract`; the issue must be READY. An inline `contract` needs `parent_ref`. |
 
@@ -72,18 +100,18 @@ The values are advisory: they never authorize a claim, a merge, a release or a p
 ## Launch
 
 - **Code mode (TRIAL, operator 2026-12-02; SKILL.md rule 39):** start Claude sessions with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the
-  pane's environment: `xt` forwards only four names (`LAUNCH_FORWARDED_ENV`), so a prefix on `xt claude --window` does not arrive. Set it in the `env` block of
+  pane's environment: `xt` forwards only four names (`LAUNCH_FORWARDED_ENV`), so a prefix on `xt claude` does not arrive. Set it in the `env` block of
   the Claude settings the pane reads, or `export` it in the pane before `claude`, and check `echo $CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`; the session loads `/codemode`. Pi has its own code-mode cell; batching
   discipline is the same on both.
-- `--window` opens a detached window in the caller's tmux session and prints `<session>:<pane_id>`: keep that id, it is the stable target. Window
-  names can repeat (`<runtime>-<slug>`, lower case): target the pane id, never the name.
-- The worktree is made in the repo of the current directory. Another repo: `(cd ~/dev/<repo> && xt claude <name> --window --prompt '...')`. `xt codex`
+- Every launch prints `<session>:<pane_id>`: keep that id, it is the stable target. Window names can repeat (`<runtime>-<slug>`, lower
+  case): target the pane id, never the name.
+- The worktree is made in the repo of the current directory. Another repo: `(cd ~/dev/<repo> && xt claude <name> --prompt '...')`. `xt codex`
   starts only from the main checkout.
 - `--prompt` starts the session; a leading `/<skill>` loads a skill on turn 1. Builder skills:
   `/using-xtrm /multiplexing /engineering-quality /code-graph`. Investigator: `/using-xtrm /multiplexing /service-knowledge /sre-ops`; add
   `/using-substrate` if the runtime lacks it.
 - A prompt names skills, the issue ref, "report with `SendMessage` and journal on your issue" and `/goal`:
-  `xt claude <name> --window --prompt '<skills> Resume CORE-2401 and follow its contract. Report with SendMessage and journal on your issue. /goal ...'`
+  `xt claude <name> --prompt '<skills> Resume CORE-2401 and follow its contract. Report with SendMessage and journal on your issue. /goal ...'`
 - Verify after launch: `tmux list-windows -t "$S" -F '#{window_name} #{pane_id}'`, then the worker's first journal entry shows
   `participantId = <name>` (`sb journal latest <ref> --json`).
 - Address a peer by role or session name (`scripts/route_target.py`, SKILL.md "Who does what"), never by socket path. Address a forked session by
@@ -103,7 +131,7 @@ consult the advisor.
    `ready`, `dispatchable` `true`.
 3. **Launch** (after the rule 2.2 preflight, with the rule-1 letter): a `worker` specialist, `specialist_dispatch {specialist: "worker", issue_ref: <ref>}`,
    or the next issue to a kept-alive one with `specialist_reply`. Only for what SKILL.md rule 1 lists, from the main checkout:
-   `xt claude <name> --window --role worker --issue <ref> --model sonnet|opus -- --effort high` or `xt pi <name> --window --role worker --issue <ref>`.
+   `xt claude <name> --role worker --issue <ref> --model sonnet|opus -- --effort high` or `xt pi <name> --role worker --issue <ref>`.
    Effort defaults to medium: pass high for builders (Opus for maths and data meaning). Pi or Sonnet builder: choose per task (SKILL.md rule 40); a
    pi builder needs a tight contract and a first-diff check. Refuse or queue when a cap or
    gate fails; a new builder launch waits for the operator's word when the operator has ruled so. A start-up line "could not read <ref>" is harmless.
@@ -113,10 +141,10 @@ consult the advisor.
 Another role (`--role executor`) is not a worker: on Claude it MUST pass `--model sonnet|opus` or the session dies at turn 1, and its prompt carries
 the rule-37 line. A PR review follows SKILL.md rule 44.
 
-### When --window refuses
+### When the launch cannot find your tmux session
 
-After a restart `$TMUX` can be lost ("requires running inside tmux"). Never use a raw `tmux new-window`; restore from your own pane, then
-rerun in the same shell:
+After a restart `$TMUX` can be lost, and a placement that needs a session (a configured `new-window`, a group pool) then refuses or falls back with a
+reason. Never use a raw `tmux new-window`; restore from your own pane, then rerun in the same shell:
 
 ```
 p=$$; pane=""
@@ -126,7 +154,7 @@ while [ "$p" -gt 1 ]; do
   p=$(ps -o ppid= -p "$p" | tr -d ' ')
 done
 export TMUX_PANE="$pane" TMUX=$(tmux display -p -t "$pane" '#{socket_path},#{pid},#{session_id}' | tr -d '$')
-xt claude <name> --window --prompt '...'
+xt claude <name> --prompt '...'
 ```
 
 No pane found: the launching session is not in tmux; tell the operator.

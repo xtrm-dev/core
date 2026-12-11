@@ -726,7 +726,14 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
                         : undefined;
     const dispatched = dispatchedCaller(deps.env ?? process.env);
     const configured = !explicit ? configuredPlacement(config, options, dispatched) : undefined;
-    const selected = explicit ?? configured;
+    // Placement v2 default: a seat that dispatches a child puts it BESIDE itself, never in its
+    // own pane. Without this, a bare `xt pi <name>` from a seat resolves to `current`, which
+    // worktree-session turns into an exec into the dispatcher's pane — the parent disappears.
+    // An operator typing the same command in their own shell keeps the in-place behaviour: there
+    // the seat taking the pane is what was asked for. A configured rule still wins, so a project
+    // that wants pooling or a new window says so once.
+    const dispatchedDefault = dispatched && !explicit && !configured ? 'same-window' : undefined;
+    const selected = explicit ?? configured ?? dispatchedDefault;
     const maxPanes = config?.workersMaxPanes ?? DEFAULT_MAX_PANES;
     const follow = options.follow ?? config?.follow ?? true;
     // CORE-2802: one placement-session order. The flag is explicit intent, the caller's own

@@ -15,7 +15,7 @@ current; when the goal document changes, revise the project epic's SUCCESS and o
 - GOs, release windows, merges across workstreams (§15, SKILL.md rule 49), rulings, the operator channel (§8). It is not a message router: leads
   talk to each other directly, the board helper routes operator comments, workers report to their lead.
 - Keep the team staffed: one lead per workstream (`references/lead.md` §8), one board helper
-  (`xt pi board-helper --window --role board-helper`; the launch role gives `board_helper`), and its own successor at the day boundary
+  (`xt pi board-helper --role board-helper`; the launch role gives `board_helper`), and its own successor at the day boundary
   (`references/handover.md`). The manager
   launches no builders (SKILL.md rule 2.3).
 - **Rule from the journals, not the chat** (rule 40; operator 2026-11-17: a manager sent 388 messages in 34 h, and every one woke a lead):
@@ -27,7 +27,7 @@ current; when the goal document changes, revise the project epic's SUCCESS and o
     specialist already watches; prefer a watcher specialist that messages you only on a finding.
 
 ## Park and wake placement
-The manager orders parks for memory relief: stop idle specialists first (never a kept-alive `pr-reviewer` whose PR family is open, rule 44), then park waiting leads. Use `pm_park.py park` and let its wake path run `xt attach <worktree> --fresh`; use `pm_park.py list` to verify records and `route_target.py --team` to see the parked line. One Jira comment covers each park batch through the board helper. The parked `session:window` target is reused when live; when it is gone, the role/default in `~/.xtrm/config/launch.json` selects placement. Prefer `--workers` for worker panes and `--pane <session:window|%pane>` for manager/helper panes; do not prescribe manual pane joins or layout commands.
+The manager orders parks for memory relief: stop idle specialists first (never a kept-alive `pr-reviewer` whose PR family is open, rule 44), then park waiting leads. Use `pm_park.py park` and let its wake path run `xt attach <worktree> --fresh`; use `pm_park.py list` to verify records and `route_target.py --team` to see the parked line. One Jira comment covers each park batch through the board helper. The parked `session:window` target is reused when live; when it is gone, the role/default in `~/.xtrm/config/launch.json` selects placement. Placement comes from the project's block in `~/.xtrm/config/launch.json` (`references/launching.md`, "Tmux placement"); do not prescribe manual pane joins or layout commands.
 
 ## 1. Daily rhythm (UTC)
 
