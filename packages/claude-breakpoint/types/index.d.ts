@@ -53,8 +53,16 @@ export type Policy = {
   queued: Queued | null
   nudgedScore: number
   ceilingNudges: number
+  /** The context share, measured against the window below. */
   percent: number | null
+  /** The window percent is measured against: the auto-compact limit, else the model window. */
   window: number | null
+  /** The model's full context window, in tokens. */
+  modelWindow: number | null
+  /** The auto-compact limit in tokens, when Claude Code states one; null otherwise. */
+  autoCompactWindow: number | null
+  /** Where the window above came from, for the status line. */
+  windowSource: 'env' | 'settings' | 'off' | 'auto' | 'unset' | null
   lastActivityAt: number | null
   /** Epoch ms until which no reminder is sent and nothing compacts; null when no hold. */
   holdUntil: number | null

@@ -12,9 +12,11 @@ import {
   scoreOf,
   settingsFrom,
   span,
+  windowLabel,
   type Settings,
   type Verdict,
 } from './policy'
+import { measure, resolveLimit, type CompactWindow } from './autocompact'
 import { sbJson, sbPlace } from './sb'
 import { claimIn, mergeIn, splitCommands } from './shell'
 import { appendHandoff, candidateIssues, claimedBy, isSafeRef, projectIdOf, readIssue } from './substrate'
@@ -38,6 +40,9 @@ const INITIAL_POLICY: Policy = {
   ceilingNudges: 0,
   percent: null,
   window: null,
+  modelWindow: null,
+  autoCompactWindow: null,
+  windowSource: null,
   lastActivityAt: null,
   holdUntil: null,
   holdBy: null,
@@ -53,7 +58,7 @@ const candidatesAtom = atom({ plugin: 'breakpoint', key: 'candidates' } as const
 })
 const breaksAtom = atom({ plugin: 'breakpoint', key: 'breaks' } as const, [], { shape: 'breaks-1' })
 const policyAtom = atom({ plugin: 'breakpoint', key: 'policy' } as const, INITIAL_POLICY, {
-  shape: 'policy-3',
+  shape: 'policy-4',
 })
 
 const CLOSED = new Set(['done', 'cancelled', 'archived'])
@@ -267,12 +272,30 @@ const refresh = ($: EngineInterface): Promise<void> =>
     refreshing = null
   }))
 
+// What Claude Code states about its auto-compact window, remembered for a
+// minute: /autocompact can change it mid-session, and the read is three files.
+const LIMIT_TTL_MS = 60_000
+let limitCache: { at: number; value: CompactWindow } | null = null
+const compactWindow = async ($: EngineInterface, now: number): Promise<CompactWindow> => {
+  if (limitCache && now - limitCache.at < LIMIT_TTL_MS) return limitCache.value
+  const value = await resolveLimit($, cwd)
+  limitCache = { at: now, value }
+
+  return value
+}
+
 const usage = async ($: EngineInterface): Promise<void> => {
   const { context } = await $.session.usage()
+  const modelWindow = context.window ?? null
+  const now = await $.clock.now()
+  const m = measure(modelWindow, context.percent ?? null, await compactWindow($, now))
   await update($, policyAtom, p => ({
     ...p,
-    percent: context.percent ?? p.percent,
-    window: context.window ?? p.window,
+    percent: m.percent ?? p.percent,
+    window: m.window ?? p.window,
+    modelWindow: m.modelWindow ?? p.modelWindow,
+    autoCompactWindow: m.limit,
+    windowSource: m.source,
   }))
 }
 
@@ -357,7 +380,19 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
-    startedAt = (await $.session.usage()).startedAt
+    const first = await $.session.usage()
+    startedAt = first.startedAt
+    limitCache = null
+    // The window is known before any turn reports the context: the status line
+    // can name it without pretending to know the share.
+    const m = measure(first.context?.window ?? null, null, await compactWindow($, await $.clock.now()))
+    await update($, policyAtom, p => ({
+      ...p,
+      window: m.window ?? p.window,
+      modelWindow: m.modelWindow ?? p.modelWindow,
+      autoCompactWindow: m.limit,
+      windowSource: m.source,
+    }))
     await $.tool.register({
       name: TOOL,
       isDeferred: false,
@@ -443,12 +478,13 @@ export const register: Register = (on, options) => {
 
       return { text: 'Breakpoint hold cleared.' }
     }
-    const { queued } = await read($, policyAtom)
-    if (queued) return { text: 'A compaction is already queued for the end of this turn.' }
+    const p = await read($, policyAtom)
+    if (p.queued) return { text: 'A compaction is already queued for the end of this turn.' }
     // The command holds the turn; a prompt awaited here would wait on it forever.
     $.clock.after(0, () => void requestCheckpoint($))
+    const pct = p.percent === null ? '?' : `${Math.round(p.percent)}%`
 
-    return { text: 'Checkpoint requested.' }
+    return { text: `Checkpoint requested. Context ${pct} of ${windowLabel(p)}.` }
   })
 
   on('tool.run', { tool: HOLD_TOOL_ID }, async ($, e) => {
@@ -600,16 +636,17 @@ export const register: Register = (on, options) => {
     ])
     let note: string | undefined
     const pct = `${Math.round(p.percent ?? 0)}%`
+    const where = windowLabel(p)
     const on_ = issue ? ` on ${issue.ref}` : ''
     if (!p.queued && v.state === 'ceiling') {
-      note = `breakpoint: context is at ${pct} of the window, past the ${settings.ceilingPercent}% ceiling. Once the current request is handled, checkpoint${on_}: call ${TOOL_ID} with the full handoff, then end the turn.${
+      note = `breakpoint: context is at ${pct} of ${where}, past the ${settings.ceilingPercent}% ceiling. Once the current request is handled, checkpoint${on_}: call ${TOOL_ID} with the full handoff, then end the turn.${
         settings.ceilingFallback && p.ceilingNudges >= 1 ? ' If you do not, the session compacts without a handoff after this turn.' : ''
       }`
       await update($, policyAtom, q => ({ ...q, ceilingNudges: q.ceilingNudges + 1 }))
     } else if (!p.queued && v.state === 'ready' && v.score > p.nudgedScore) {
       const since = breaks.filter(b => p.lastCompactAt === null || b.at > p.lastCompactAt)
       const what = since.map(b => b.label).join(', ')
-      note = `breakpoint: natural break${on_} (${what}). Context is at ${pct}${
+      note = `breakpoint: natural break${on_} (${what}). Context is at ${pct} of ${where}${
         v.isCold ? ' and the prompt cache has gone cold' : ''
       }, past the cooldown, so this is a good point to compact. Once the current request is handled, call ${TOOL_ID} with the handoff (summary, goal, next action, open promises); it records the handoff and compacts when your turn ends. If work is mid-flight and a compaction would lose live state, skip it and say why in one line.`
       await update($, policyAtom, q => ({ ...q, nudgedScore: v.score }))
@@ -733,21 +770,22 @@ export const register: Register = (on, options) => {
 
   const statusLine = (v: Verdict, p: Policy): string => {
     const pct = p.percent === null ? '?' : `${Math.round(p.percent)}%`
+    const where = windowLabel(p)
     switch (v.state) {
       case 'held':
         return `Held until ${p.holdUntil !== null ? hhmmZ(p.holdUntil) : '?'} (${span(v.holdLeftMs)} left): no reminders, no compaction.`
       case 'ready':
-        return `Ready: compacts after the next handoff (context ${pct}).`
+        return `Ready: compacts after the next handoff (context ${pct} of ${where}).`
       case 'ceiling':
-        return `Past the ${settings.ceilingPercent}% ceiling (context ${pct}): checkpoint requested.`
+        return `Past the ${settings.ceilingPercent}% ceiling (context ${pct} of ${where}): checkpoint requested.`
       case 'cooldown': {
         const parts = [v.cooldownLeftMs > 0 ? span(v.cooldownLeftMs) : '', v.turnsLeft > 0 ? `${v.turnsLeft} turns` : '']
-        return `Break noted; cooling down for ${parts.filter(Boolean).join(' and ')}.`
+        return `Break noted; cooling down for ${parts.filter(Boolean).join(' and ')} (context ${pct} of ${where}).`
       }
       case 'below-floor':
-        return `Break noted; context ${pct} is under the ${v.floor}% floor${v.isCold ? ' (cold cache)' : ''}.`
+        return `Break noted; context ${pct} of ${where} is under the ${v.floor}% floor${v.isCold ? ' (cold cache)' : ''}.`
       default:
-        return 'Waiting for a break: a result, a merged PR, a closed issue.'
+        return `Waiting for a break: a result, a merged PR, a closed issue (context ${pct} of ${where}).`
     }
   }
 

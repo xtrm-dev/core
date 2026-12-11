@@ -141,3 +141,22 @@ export const span = (ms: number): string => {
 
 export const kTokens = (n: number | null): string =>
   n === null ? '?' : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+
+// A window size as the status line says it: 400k, 1M.
+export const tokens = (n: number | null): string =>
+  n === null ? '?' : n >= 1_000_000 && n % 1_000_000 === 0 ? `${n / 1_000_000}M` : kTokens(n)
+
+export type WindowInfo = Pick<Policy, 'window' | 'modelWindow' | 'autoCompactWindow' | 'windowSource'>
+
+// How the status names the window percent is measured against, and why: the
+// auto-compact window when Claude Code states one, else the model window with
+// the reason it is the model window.
+export const windowLabel = (p: WindowInfo): string => {
+  if (p.window === null) return 'the window'
+  if (p.autoCompactWindow !== null && p.window === p.autoCompactWindow) return `the ${tokens(p.window)} auto-compact window`
+  const model = `the ${tokens(p.window)} model window`
+  if (p.windowSource === 'off') return `${model}, auto-compact off`
+  if (p.windowSource === 'auto') return `${model}, auto-compact size not stated`
+
+  return model
+}
