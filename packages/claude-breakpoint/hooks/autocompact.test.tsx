@@ -73,36 +73,43 @@ test('CORE-2899: the project root is the git checkout, and the walk stops there'
 })
 
 test('CORE-2899: the environment states the window first, then the model setting', async () => {
-  const both = engine(
-    { HOME: '/h', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400k' },
-    {
-      '/a/.claude/settings.json': JSON.stringify({
-        autoCompactWindow: '200k',
-        modelSettings: { 'claude-opus-4-5': { autoCompactWindow: '300k' } },
-      }),
-      '/a/.git/HEAD': 'ref: refs/heads/main\n',
-    },
-  )
-  expect(await resolveLimit(both, '/a', { ...query, model: 'claude-opus-4-5' })).toEqual({ limit: 400_000, source: 'env' })
+  const file = {
+    '/a/.claude/settings.json': JSON.stringify({
+      autoCompactWindow: '200k',
+      modelSettings: { 'claude-opus-4-5': { autoCompactWindow: '300k' } },
+    }),
+    '/a/.git/HEAD': 'ref: refs/heads/main\n',
+  }
+  // The environment limit wins outright.
+  expect(await resolveLimit(engine({ HOME: '/h', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400k', ANTHROPIC_MODEL: 'claude-opus-4-5' }, file), '/a', query)).toEqual({
+    limit: 400_000,
+    source: 'env',
+  })
 
-  // The per-model row for this exact id beats the top-level key.
-  const perModel = engine(
-    { HOME: '/h' },
-    {
-      '/a/.claude/settings.json': JSON.stringify({
-        autoCompactWindow: '200k',
-        modelSettings: { 'claude-opus-4-5': { autoCompactWindow: '300k' } },
-      }),
-      '/a/.git/HEAD': 'ref: refs/heads/main\n',
-    },
-  )
-  expect(await resolveLimit(perModel, '/a', { ...query, model: 'claude-opus-4-5' })).toEqual({ limit: 300_000, source: 'settings' })
+  // ANTHROPIC_MODEL names the model, and its exact row beats the top-level key.
+  expect(await resolveLimit(engine({ HOME: '/h', ANTHROPIC_MODEL: 'claude-opus-4-5' }, file), '/a', query)).toEqual({
+    limit: 300_000,
+    source: 'settings',
+  })
+  // The model setting names it too, and wins over ANTHROPIC_MODEL.
+  const withModel = engine({ HOME: '/h', ANTHROPIC_MODEL: 'claude-sonnet-4-5' }, {
+    ...file,
+    '/a/.claude/settings.json': JSON.stringify({
+      model: 'claude-opus-4-5',
+      autoCompactWindow: '200k',
+      modelSettings: { 'claude-opus-4-5': { autoCompactWindow: '300k' } },
+    }),
+  })
+  expect(await resolveLimit(withModel, '/a', query)).toEqual({ limit: 300_000, source: 'settings' })
   // A row for a neighbouring id does not apply.
-  expect(await resolveLimit(perModel, '/a', { ...query, model: 'claude-opus-4' })).toEqual({ limit: 200_000, source: 'settings' })
+  expect(await resolveLimit(engine({ HOME: '/h', ANTHROPIC_MODEL: 'claude-opus-4' }, file), '/a', query)).toEqual({
+    limit: 200_000,
+    source: 'settings',
+  })
 
   // An "auto" per-model row states no size: the top-level key is the fallback.
   const autoRow = engine(
-    { HOME: '/h' },
+    { HOME: '/h', ANTHROPIC_MODEL: 'claude-opus-4-5' },
     {
       '/a/.claude/settings.json': JSON.stringify({
         autoCompactWindow: '200k',
@@ -111,7 +118,7 @@ test('CORE-2899: the environment states the window first, then the model setting
       '/a/.git/HEAD': 'ref: refs/heads/main\n',
     },
   )
-  expect(await resolveLimit(autoRow, '/a', { ...query, model: 'claude-opus-4-5' })).toEqual({ limit: 200_000, source: 'settings' })
+  expect(await resolveLimit(autoRow, '/a', query)).toEqual({ limit: 200_000, source: 'settings' })
 
   // An unusable environment value is ignored, as Claude Code ignores it.
   const ignored = engine(
@@ -122,10 +129,11 @@ test('CORE-2899: the environment states the window first, then the model setting
 })
 
 test('CORE-2899: the model id and its per-model row', () => {
-  expect(modelId(undefined, undefined, 'claude-opus-4-5')).toBe('claude-opus-4-5')
-  expect(modelId('claude-sonnet-4-5', 'from-settings', 'claude-opus-4-5')).toBe('claude-sonnet-4-5')
-  expect(modelId('  ', 'from-settings', undefined)).toBe('from-settings')
-  expect(modelId(undefined, undefined, undefined)).toBeUndefined()
+  // The host sends no model id: the setting wins over ANTHROPIC_MODEL.
+  expect(modelId(undefined, 'claude-opus-4-5')).toBe('claude-opus-4-5')
+  expect(modelId('from-settings', 'claude-opus-4-5')).toBe('from-settings')
+  expect(modelId('  ', 'claude-opus-4-5')).toBe('claude-opus-4-5')
+  expect(modelId(undefined, undefined)).toBeUndefined()
 
   const map = { opus: { autoCompactWindow: '300k' }, 'claude-opus-4-5': { autoCompactWindow: '400k' } }
   expect(perModelSize(map, 'claude-opus-4-5')).toBe('400k')

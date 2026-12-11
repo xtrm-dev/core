@@ -43,8 +43,6 @@ const INITIAL_POLICY: Policy = {
   modelWindow: null,
   autoCompactWindow: null,
   windowSource: null,
-  reportedWindowTokens: null,
-  learnedWindowTokens: null,
   lastActivityAt: null,
   holdUntil: null,
   holdBy: null,
@@ -105,7 +103,10 @@ let seededPrs = new Set<string>()
 // compaction, which is the only place Claude Code states its real window.
 let reported: number | null = null
 let learned: number | null = null
-// A compaction this mod queued is not evidence of Claude Code's own threshold.
+// A compaction this mod queued is not evidence of Claude Code's own threshold,
+// and the host may label that request however it likes (including 'auto'), so
+// the flag — not the trigger alone — decides. runCompaction clears it in a
+// finally, and the handler clears it too.
 let modCompacting = false
 
 // The folder sb runs in (see sb.ts), and the project it resolves to there.
@@ -356,6 +357,10 @@ const runCompaction = async ($: EngineInterface): Promise<void> => {
       await update($, policyAtom, p => ({ ...p, queued: null }))
       $.ui.toast('Compaction did not start; the session stayed busy.')
     }
+  } finally {
+    // A rejected, retried or answered-elsewhere request must not leave the
+    // next automatic compaction looking like this mod's own.
+    modCompacting = false
   }
 }
 
@@ -710,13 +715,16 @@ export const register: Register = (on, options) => {
     modCompacting = false
     if (e.agentId || e.trigger === 'precompute' || res.skip !== undefined) return res
     const learnedFromCompact = learnFrom(res, e.trigger, byMod)
-    const shown = learnedFromCompact.reported
-    if (shown !== undefined && shown !== reported) reported = shown
-    if (learnedFromCompact.learned !== undefined && learnedFromCompact.learned !== learned) learned = learnedFromCompact.learned
-    if (reported !== null || learned !== null) {
-      limitCache = null
-      await update($, policyAtom, p => ({ ...p, reportedWindowTokens: reported, learnedWindowTokens: learned }))
+    let changed = false
+    if (learnedFromCompact.reported !== undefined && learnedFromCompact.reported !== reported) {
+      reported = learnedFromCompact.reported
+      changed = true
     }
+    if (learnedFromCompact.learned !== undefined && learnedFromCompact.learned !== learned) {
+      learned = learnedFromCompact.learned
+      changed = true
+    }
+    if (changed) limitCache = null
     const before = typeof res.tokensBefore === 'number' && res.tokensBefore > 0 ? Math.round(res.tokensBefore) : null
     await markCompacted($, { before, after: res.tokensAfter ?? null })
 

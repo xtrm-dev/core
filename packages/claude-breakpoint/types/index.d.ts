@@ -63,10 +63,6 @@ export type Policy = {
   autoCompactWindow: number | null
   /** Where the window above came from, for the status line. */
   windowSource: 'env' | 'settings' | 'reported' | 'learned' | 'default' | 'off' | null
-  /** A threshold a compaction reported, when the host reported one. */
-  reportedWindowTokens: number | null
-  /** The preTokens of the last automatic compaction this session saw. */
-  learnedWindowTokens: number | null
   lastActivityAt: number | null
   /** Epoch ms until which no reminder is sent and nothing compacts; null when no hold. */
   holdUntil: number | null

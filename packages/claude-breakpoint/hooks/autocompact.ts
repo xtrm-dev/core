@@ -34,8 +34,6 @@ export type LimitQuery = {
   learned: number | null
   /** The breakpoint setting used when nothing states or reports a size. */
   fallback: number
-  /** The model this session runs, from the host payload when it names one. */
-  model?: string
 }
 
 const SIZE = /^(\d+(?:\.\d+)?)\s*([kmKM]?)$/
@@ -141,10 +139,10 @@ async function readSettings($: EngineInterface, cwd: string | undefined): Promis
   return values
 }
 
-// The model id, in the order Claude Code itself would take it: what the host
-// said, then the model setting, then ANTHROPIC_MODEL.
-export function modelId(fromHost: string | undefined, fromSettings: string | undefined, fromEnv: string | undefined): string | undefined {
-  const first = [fromHost, fromSettings, fromEnv].map(v => (typeof v === 'string' ? v.trim() : '')).find(v => v.length > 0)
+// The model id, in the order Claude Code itself would take it: the model
+// setting, then ANTHROPIC_MODEL. The host sends no model id at session start.
+export function modelId(fromSettings: string | undefined, fromEnv: string | undefined): string | undefined {
+  const first = [fromSettings, fromEnv].map(v => (typeof v === 'string' ? v.trim() : '')).find(v => v.length > 0)
 
   return first || undefined
 }
@@ -167,7 +165,7 @@ export async function resolveLimit($: EngineInterface, cwd: string | undefined, 
   if (envOff || values.off) return { limit: null, source: 'off' }
 
   const rawModel = await $.env.get('ANTHROPIC_MODEL')
-  const model = modelId(query.model, values.model, typeof rawModel === 'string' ? rawModel : undefined)
+  const model = modelId(values.model, typeof rawModel === 'string' ? rawModel : undefined)
   const fromEnv = parseSize(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))
   if (fromEnv !== null) return { limit: fromEnv, source: 'env' }
 
