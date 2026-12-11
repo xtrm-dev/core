@@ -173,6 +173,17 @@ describe('xt/tmux launcher session-identity propagation', () => {
     process.env.SUBSTRATE_HOLDER = 'coord-1-self';
   }
 
+  /**
+   * Placement v2 (CORE-2897): a seat that dispatches places its child BESIDE itself, never in
+   * its own pane, so a launch takes the caller's pane only when the project asks for it. The
+   * cases below pin the identity propagation of that spawn, so they ask for it explicitly.
+   */
+  function armCallerPane(): void {
+    const file = path.join(homeRoot, 'launch-caller-pane.json');
+    fs.writeJsonSync(file, { version: 2, placement: { dispatched: 'current' } });
+    process.env.XTRM_LAUNCH_CONFIG = file;
+  }
+
   function expectDispatcher(env: Record<string, string> | null | undefined, holder: string): void {
     expect(env?.['SUBSTRATE_HOLDER']).toBe(holder);
     // CORE-2831: the caller's own holder is the declared dispatcher; no live
@@ -234,6 +245,7 @@ describe('xt/tmux launcher session-identity propagation', () => {
     else process.env.TMUX = previousTmux;
     if (previousCompat === undefined) delete process.env.XTRM_SKIP_RUNTIME_COMPAT;
     else process.env.XTRM_SKIP_RUNTIME_COMPAT = previousCompat;
+    delete process.env.XTRM_LAUNCH_CONFIG;
     for (const [k, v] of Object.entries(previousDispatchEnv)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
@@ -465,6 +477,7 @@ describe('xt/tmux launcher session-identity propagation', () => {
 
     it('current-pane tmux launch carries dispatcher and parent pane/session', async () => {
       armDispatcher();
+      armCallerPane();
       process.env.TMUX = '/tmp/tmux-1000/default,9,0';
       process.env.TMUX_PANE = '%9';
       installMock(h);
@@ -650,6 +663,7 @@ describe('xt/tmux launcher session-identity propagation', () => {
 
     it('exports and forwards the reviewer identity on the current-pane spawn (CORE-2528)', async () => {
       armDispatcher();
+      armCallerPane();
       process.env.TMUX = '/tmp/tmux-1000/default,9,0';
       process.env.TMUX_PANE = '%9';
       installMock(h);
@@ -778,6 +792,7 @@ describe('xt/tmux launcher session-identity propagation', () => {
 
     it('D7 (CORE-2727): a launch with a value for every key needs no unset prefix', async () => {
       armDispatcher();
+      armCallerPane();
       process.env.TMUX = '/tmp/tmux-1000/default,9,0';
       process.env.TMUX_PANE = '%9';
       installMock(h);

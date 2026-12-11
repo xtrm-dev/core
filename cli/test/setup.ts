@@ -146,6 +146,15 @@ const savedEnv: Record<string, string | undefined> = {
   XTRM_SESSION_SOCKET: process.env.XTRM_SESSION_SOCKET,
   XTRM_PARENT_SESSION_ID: process.env.XTRM_PARENT_SESSION_ID,
   XTRM_PARENT_PANE_ID: process.env.XTRM_PARENT_PANE_ID,
+  // Placement v2 (CORE-2897): a launched seat is recognised by its identity, and a seat that
+  // dispatches places its child beside itself instead of in its own pane. A test runner
+  // started from an agent seat inherited SUBSTRATE_HOLDER and friends, so its launches looked
+  // dispatched and landed where the suite never asked. Same leak, same scrub.
+  SUBSTRATE_HOLDER: process.env.SUBSTRATE_HOLDER,
+  XTRM_AGENT_NAME: process.env.XTRM_AGENT_NAME,
+  XTRM_DISPATCHER_NAME: process.env.XTRM_DISPATCHER_NAME,
+  XTRM_DISPATCHER_ADDRESS: process.env.XTRM_DISPATCHER_ADDRESS,
+  XTRM_DISPATCHER_PARTICIPANT: process.env.XTRM_DISPATCHER_PARTICIPANT,
 };
 
 const placementIdentityKeys = [
@@ -156,6 +165,11 @@ const placementIdentityKeys = [
   'XTRM_SESSION_SOCKET',
   'XTRM_PARENT_SESSION_ID',
   'XTRM_PARENT_PANE_ID',
+  'SUBSTRATE_HOLDER',
+  'XTRM_AGENT_NAME',
+  'XTRM_DISPATCHER_NAME',
+  'XTRM_DISPATCHER_ADDRESS',
+  'XTRM_DISPATCHER_PARTICIPANT',
 ];
 for (const key of placementIdentityKeys) delete process.env[key];
 

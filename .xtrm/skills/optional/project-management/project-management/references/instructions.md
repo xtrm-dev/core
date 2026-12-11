@@ -70,11 +70,11 @@ A session has exactly one role: `manager`, `lead`, `board_helper` or `worker`. O
 Launch each role like this (full syntax and checks: `references/launching.md`):
 
 ```
-xt claude <name> --window --role manager --issue <manager_issue> --model opus -- --effort high
-xt claude <epic>-<area>-lead --window --role lead --issue <workstream ref> --model sonnet -- --effort high
+xt claude <name> --role manager --issue <manager_issue> --model opus -- --effort high
+xt claude <epic>-<area>-lead --role lead --issue <workstream ref> --model sonnet -- --effort high
 specialist_dispatch {specialist: "worker", issue_ref}        # default; the next issue goes by specialist_reply
-xt claude|pi <story>-<slug> --window --role worker --issue <issue ref> [--model sonnet|opus -- --effort high]   # only by rule 1
-xt pi board-helper --window --role board-helper
+xt claude|pi <story>-<slug> --role worker --issue <issue ref> [--model sonnet|opus -- --effort high]   # only by rule 1
+xt pi board-helper --role board-helper
 ```
 
 After a launch, the launcher checks the new session's kit:

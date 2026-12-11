@@ -285,6 +285,14 @@ Example with placeholder values (every key used by the three skills; replace eac
 <!-- EXTENSION POINT: board-audit and status-board-keeper setup files may document further keys here or in their own file. Keep this example
      in step with them: one key, one meaning, one owner. -->
 
+### Placement (`~/.xtrm/config/launch.json`)
+
+Tmux placement is a second, user-owned file, not a key of this one: `~/.xtrm/config/launch.json` (override `XTRM_LAUNCH_CONFIG`). Write it once
+per project on the machine that launches the agents, using the block in `references/launching.md`, "Tmux placement": the manager and lead
+each in their `new-window`, workers pooled by `group:workers`, the board helper by `group:command`, `pr-reviewer` and `dispatched` at
+`same-window`. The recipes then carry no placement flags, so the file is the one place a project changes where its agents land. With no file at
+all the launcher still places a dispatched seat beside its dispatcher and never in the dispatcher's pane.
+
 ## 5. Secrets
 
 - The Jira API token lives in one file outside every repository (for example `~/.secrets/atlassian-api-token.txt`), mode `600`, owned by the

@@ -65,7 +65,9 @@ Inside the target session, the existing role rules apply:
 | `current` | The caller's own pane. It needs `$TMUX`; without `$TMUX` the launch opens a window in the resolved session, and a new session as the last resort. |
 | `session` | A new session of its own. |
 
-A launch with no explicit flag resolves its rule in one order: `placement[<the role asked for>]` (`--role pr-reviewer`), `placement[<its identity role>]` (`reviewer`), `placement.dispatched` when a launched seat is the caller, then `placement.default`. A launch with no rule at all stays in the caller's own pane when `$TMUX` is set. Without `$TMUX` it opens a window in the target session, and creates a new session (silently) when nothing resolved.
+A launch with no explicit flag resolves its rule in one order: `placement[<the role asked for>]` (`--role pr-reviewer`), `placement[<its identity role>]` (`reviewer`), `placement.dispatched` when a launched seat is the caller, then `placement.default`.
+
+With no rule at all the caller decides, and this is the placement default the launcher itself owns: a **launched seat** that dispatches a child places it with `same-window`, beside the dispatcher, because a seat must never take its dispatcher's pane; an **operator** typing the launch in their own shell keeps the caller's pane (`current`) when `$TMUX` is set, and otherwise opens a window in the target session or, silently, a new session. A configuration is needed only to overrule that default, for example to pool workers into `group:workers` or to give every lead its own `new-window`.
 
 `same-window` is the thread view's rule: a dispatched seat joins the window its dispatcher works in. It falls back to a window of the resolved session when no dispatcher window can be found (no pane identity, a dead pane, an unreachable server), and says why on stderr.
 

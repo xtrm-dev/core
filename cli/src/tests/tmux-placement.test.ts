@@ -824,6 +824,28 @@ describe('placement v2', () => {
         expect(operator.kind).toBe('window');
     });
 
+    it('joins the dispatcher window by default when a seat dispatches with no config at all', () => {
+        // The rule the operator asked for, without a launch.json: a dispatch never takes the
+        // dispatcher's pane. Absent file means no rules, so only the built-in default decides.
+        const placement = resolvePlacement({ insideTmux: true }, {
+            env: SEAT_ENV,
+            exists: () => false,
+            readFile: () => '',
+            tmux: server({ window: '@9|chains|2' }),
+        });
+        expect(placement).toMatchObject({ kind: 'same-window', target: '@9', session: '$3' });
+    });
+
+    it('keeps the in-place pane for an operator who typed the launch, with no config', () => {
+        const placement = resolvePlacement({ insideTmux: true }, {
+            env: { TMUX: TMUX_AT, TMUX_PANE: '%7' },
+            exists: () => false,
+            readFile: () => '',
+            tmux: server(),
+        });
+        expect(placement.kind).toBe('current');
+    });
+
     it('pools any named group window and honours its own capacity', () => {
         const placement = resolvePlacement({ role: 'lead', session: 'project', insideTmux: true }, seat({
             TMUX: TMUX_AT, TMUX_PANE: '%7',
