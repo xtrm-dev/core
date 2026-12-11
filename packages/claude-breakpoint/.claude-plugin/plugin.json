@@ -1,6 +1,6 @@
 {
   "name": "breakpoint",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "Shows the Substrate issue a session works on, read live through sb, and compacts the session at natural break points: a result, a merged PR, a closed issue.",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -57,6 +57,12 @@
       "title": "Substrate checkout",
       "description": "Folder sb runs in to reach the Substrate server; empty means the session's folder when the server maps it, else your core checkout.",
       "default": ""
+    },
+    "compactWindowTokens": {
+      "type": "number",
+      "title": "Compact window (tokens)",
+      "description": "The window used when Claude Code states no auto-compact size and none has been learned yet (the auto compactions observed were at 367k-377k).",
+      "default": 360000
     }
   }
 }

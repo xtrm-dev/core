@@ -1,4 +1,5 @@
 import type { BreakEvent, BreakKind, Policy } from '../types'
+import { DEFAULT_COMPACT_WINDOW } from './autocompact'
 
 export type Settings = {
   floorPercent: number
@@ -10,6 +11,8 @@ export type Settings = {
   ceilingFallback: boolean
   pollSeconds: number
   substrateCwd: string
+  /** The window used when Claude Code states no auto-compact size and none is learned. */
+  compactWindowTokens: number
 }
 
 export const DEFAULTS: Settings = {
@@ -22,6 +25,7 @@ export const DEFAULTS: Settings = {
   ceilingFallback: true,
   pollSeconds: 120,
   substrateCwd: '',
+  compactWindowTokens: DEFAULT_COMPACT_WINDOW,
 }
 
 export function settingsFrom(options: unknown): Settings {
@@ -43,6 +47,7 @@ export function settingsFrom(options: unknown): Settings {
     ceilingFallback: typeof o.ceilingFallback === 'boolean' ? o.ceilingFallback : DEFAULTS.ceilingFallback,
     pollSeconds: num('pollSeconds', 15, 3600),
     substrateCwd: typeof o.substrateCwd === 'string' ? o.substrateCwd : '',
+    compactWindowTokens: num('compactWindowTokens', 100_000, 10_000_000),
   }
 }
 
@@ -141,3 +146,34 @@ export const span = (ms: number): string => {
 
 export const kTokens = (n: number | null): string =>
   n === null ? '?' : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+
+// A window size as the status line says it: 400k, 1M.
+export const tokens = (n: number | null): string =>
+  n === null ? '?' : n >= 1_000_000 && n % 1_000_000 === 0 ? `${n / 1_000_000}M` : kTokens(n)
+
+export type WindowInfo = Pick<Policy, 'window' | 'modelWindow' | 'autoCompactWindow' | 'windowSource'>
+
+// How the status names the window percent is measured against, and where the
+// number came from: the environment, the settings, the last compaction this
+// session saw, the breakpoint default, or the model window when auto-compact
+// is off.
+export const windowLabel = (p: WindowInfo): string => {
+  if (p.window === null) return 'the window'
+  const size = tokens(p.window)
+  switch (p.windowSource) {
+    case 'env':
+      return `the ${size} auto-compact window, from the environment`
+    case 'settings':
+      return `the ${size} auto-compact window, from the settings`
+    case 'reported':
+      return `the ${size} auto-compact window, reported by Claude Code`
+    case 'learned':
+      return `the ${size} auto-compact window, learned from the automatic compaction`
+    case 'default':
+      return `the ${size} auto-compact window, the breakpoint default`
+    case 'off':
+      return `the ${size} model window, auto-compact off`
+    default:
+      return `the ${size} window`
+  }
+}
