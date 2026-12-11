@@ -61,9 +61,10 @@ launched under the shared `project-manager` role, or a running session from befo
 
 ### Identity and restore
 
-`xt` exports `XTRM_DISPATCHER_PARTICIPANT` (the dispatcher's own `SUBSTRATE_HOLDER`: the name a worker messages and claims by), `XTRM_DISPATCHER_NAME`
-(display name) and `XTRM_DISPATCHER_ADDRESS` (its `uds:` socket, when it publishes one); `SUBSTRATE_HOLDER=<name>` is the worker's OWN holder. Unknown
-values are absent. Every launch with `--issue` records the dispatcher on the Issue's ExecutionBinding (`sb provenance dispatch`) and writes the binding id
+`xt` exports `XTRM_DISPATCHER_PARTICIPANT` (the participant named by the explicit `--dispatcher <participant>` flag, else the caller's own
+`SUBSTRATE_HOLDER` — never discovered from an ancestor process: the name a worker messages and claims by), `XTRM_DISPATCHER_NAME`
+(display name) and `XTRM_DISPATCHER_ADDRESS` (its `uds:` socket, when it publishes one); `SUBSTRATE_HOLDER=<name>` is the worker's OWN holder. Values
+with neither the flag nor a caller holder are absent. Every launch with `--issue` records the dispatcher on the Issue's ExecutionBinding (`sb provenance dispatch`) and writes the binding id
 into `.xtrm/session-meta.json`; `xt attach` restores the dispatcher from that binding, refreshed against live sessions, so a restarted lead is found again.
 The values are advisory: they never authorize a claim, a merge, a release or a production change. Check a worker's first journal entry after launch
 (`participantId = <name>`), not the pane.

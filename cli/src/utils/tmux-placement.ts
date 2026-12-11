@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
 
-export type PlacementKind = 'current' | 'session' | 'window' | 'pane' | 'workers' | 'refused';
+export type PlacementKind = 'current' | 'session' | 'window' | 'named-window' | 'pane' | 'same-window' | 'workers' | 'refused';
 
 /**
  * The workers-window listing (CORE-2811): '|' and not a TAB, because tmux rewrites a
@@ -58,17 +58,57 @@ export const PANE_TARGET_REQUIRES_SESSION_CODE = 'pane_target_requires_session';
 export const WORKERS_REQUIRES_SESSION =
     '--workers requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
 export const WORKERS_REQUIRES_SESSION_CODE = 'workers_requires_session';
+
+/**
+ * The refusal a `--window-name` launch can give (CORE-2843). A named window is a window of a
+ * session, so with no session resolved there is nothing to join or create.
+ */
+export const WINDOW_NAME_REQUIRES_SESSION =
+    '--window-name requires a tmux session: run inside tmux, launch from an agent whose session is known, or set "session" in the launch config';
+export const WINDOW_NAME_REQUIRES_SESSION_CODE = 'window_name_requires_session';
 const WINDOW_REQUIRES_SESSION_CODE = 'window_requires_session';
 
+/**
+ * One pool of windows a placement fills before it rolls over (placement v2). `workers` is the
+ * built-in pool; any `group:<name>` rule or `same-window` overflow uses the entry of that name.
+ */
+export interface LaunchPlacementGroup {
+    /** Panes a window of this pool holds before the next numbered sibling is used. */
+    maxPanes?: number;
+    /** tmux layout applied to the window the placement creates or joins. */
+    layout?: string;
+}
+
+/**
+ * A problem in `launch.json` that did not stop the launch (placement v2, operator decision
+ * 2026-12-10): a bad rule is named and ignored, and the launch keeps its defaults, because one
+ * typo must not block every seat of every role.
+ */
+export interface LaunchConfigWarning {
+    code: 'invalid_launch_config_value' | 'invalid_launch_config_group';
+    message: string;
+    key?: string;
+    value?: string;
+}
+
 export interface LaunchPlacementConfig {
-    version: 1;
+    version: 1 | 2;
     session?: string;
     workersMaxPanes: number;
+    /** Whether an interactive launch switches the client to the placed pane (default true). */
+    follow?: boolean;
+    /** Per-pool capacity and layout, keyed by the pool base name (`workers`, `leads`, …). */
+    groups: Record<string, LaunchPlacementGroup>;
     placement: Record<string, string>;
+    /** Rules ignored while loading; empty when the file is clean. */
+    warnings: LaunchConfigWarning[];
 }
 
 export interface PlacementOptions {
+    /** The name the launch asked for (`--role pr-reviewer`), matched first. */
     role?: string;
+    /** The identity role that name belongs to (reviewer/coordinator/worker), matched second. */
+    roleKind?: string;
     pane?: string;
     workers?: boolean;
     window?: boolean;
@@ -76,6 +116,8 @@ export interface PlacementOptions {
     session?: string;
     layout?: string;
     newSession?: boolean;
+    /** Explicit `--no-follow` opt-out; undefined keeps the config default. */
+    follow?: boolean;
     insideTmux: boolean;
 }
 
@@ -87,6 +129,15 @@ export interface ResolvedPlacement {
     layout?: string;
     maxPanes: number;
     existingWindow?: boolean;
+    /**
+     * The dispatcher's window this placement joined (`same-window`), so the launch records it
+     * as `@agent_parent_window` and a reader can group a thread by window, not only by pane.
+     */
+    callerWindowId?: string;
+    /** Config rules ignored while resolving this launch; the launcher states them. */
+    warnings?: LaunchConfigWarning[];
+    /** Whether an interactive targeted launch may switch the client to the placed pane. */
+    follow: boolean;
     /**
      * `-S <socket>` of the server this decision was made on (CORE-2802 review). Every call
      * for this seat must use it: the create verb, the pane options, the identity publish,
@@ -129,7 +180,11 @@ const DEFAULT_MAX_PANES = 4;
 const CONFIG_ENV = 'XTRM_LAUNCH_CONFIG';
 /** CORE-2802: the tmux socket the recorded identity belongs to (set by the launcher). */
 export const TMUX_SOCKET_ENV = 'XTRM_SESSION_SOCKET';
-const PLACEMENT_VALUES = new Set(['workers', 'window', 'session', 'current']);
+const PLACEMENT_VALUES = new Set(['workers', 'window', 'new-window', 'session', 'current', 'same-window']);
+/** Placement values that carry a base name or target after their prefix (placement v2). */
+const PLACEMENT_PREFIXES = ['pane:', 'window:', 'group:'] as const;
+/** A pool base name becomes a tmux window name, so it is held to a name tmux can target. */
+const GROUP_NAME_RE = /^[A-Za-z0-9_.-]+$/;
 const LAYOUT_RE = /^[a-z][a-z0-9-]*$/;
 /** An exact tmux session id (`$N`): the only form a probe result is trusted in. */
 const SESSION_ID_RE = /^\$\d+$/;
@@ -143,6 +198,27 @@ const PANE_ID_RE = /^%\d+$/;
  * keeps no session of its own.
  */
 const CALLER_SESSION_ENV = ['XTRM_SESSION_ID', 'XTRM_SESSION_NAME', 'XTRM_PARENT_SESSION_ID', 'XTRM_PARENT_PANE_ID'] as const;
+/**
+ * The pane the dispatcher lives in (CORE-2390). It names the window a `same-window` launch
+ * joins, which is the one identity that survives when a dispatched agent keeps no client of
+ * its own.
+ */
+const PARENT_PANE_ENV = 'XTRM_PARENT_PANE_ID';
+/**
+ * Every variable a launched seat carries (CORE-2390, CORE-2606). A caller that has one is a
+ * dispatch, not the operator at a shell: the placement rule uses that to read the
+ * `dispatched` rule and to keep the operator's client where it is (`follow`).
+ */
+const AGENT_CALLER_ENV = ['SUBSTRATE_HOLDER', 'XTRM_AGENT_NAME', 'XTRM_SESSION_ID', 'XTRM_DISPATCHER_NAME'] as const;
+
+/**
+ * Whether this process is a launched seat rather than the operator at a shell (placement v2).
+ * Used for the `dispatched` placement rule, and to keep a dispatch from moving the operator's
+ * client (a child must never steal the client that a parent is watching).
+ */
+export function dispatchedCaller(env: NodeJS.ProcessEnv = process.env): boolean {
+    return AGENT_CALLER_ENV.some(key => (env[key] ?? '').trim() !== '');
+}
 
 export function launchConfigPath(home = os.homedir()): string {
     return process.env[CONFIG_ENV] || path.join(home, '.xtrm', 'config', 'launch.json');
@@ -152,26 +228,109 @@ function invalid(file: string, detail: string): never {
     throw new Error(`invalid launch config ${file}: ${detail}`);
 }
 
-export function parseLaunchPlacementConfig(raw: unknown, file = '<launch.json>'): LaunchPlacementConfig {
+export interface ParseLaunchPlacementOptions {
+    /**
+     * Ignore a bad rule and report it instead of failing the file (placement v2). The launcher
+     * loads leniently so one typo cannot block every seat; the strict form stays the gate for
+     * the file itself (unreadable JSON, unknown version) and for callers that validate it.
+     */
+    lenient?: boolean;
+}
+
+export function parseLaunchPlacementConfig(raw: unknown, file = '<launch.json>', options: ParseLaunchPlacementOptions = {}): LaunchPlacementConfig {
+    const lenient = options.lenient === true;
+    const warnings: LaunchConfigWarning[] = [];
+    /** Reject one rule: strict fails the file, lenient names the key and keeps going. */
+    const reject = (
+        detail: string,
+        code: LaunchConfigWarning['code'],
+        key?: string,
+        value?: string,
+    ): void => {
+        if (!lenient) invalid(file, detail);
+        warnings.push({ code, message: `launch config ${file}: ${detail}; ignored`, ...(key ? { key } : {}), ...(value ? { value } : {}) });
+    };
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid(file, 'expected an object');
     const value = raw as Record<string, unknown>;
-    if (value.version !== 1) invalid(file, 'version must be 1');
+    if (value.version !== 1 && value.version !== 2) invalid(file, 'version must be 1 or 2');
     const max = value.workersMaxPanes === undefined ? DEFAULT_MAX_PANES : value.workersMaxPanes;
     if (!Number.isInteger(max) || (max as number) < 1) invalid(file, 'workersMaxPanes must be a positive integer');
     if (value.session !== undefined && (typeof value.session !== 'string' || !value.session.trim())) invalid(file, 'session must be a non-empty string');
+    if (value.follow !== undefined && typeof value.follow !== 'boolean') invalid(file, 'follow must be a boolean');
     if (!value.placement || typeof value.placement !== 'object' || Array.isArray(value.placement)) invalid(file, 'placement must be an object');
     const placement: Record<string, string> = {};
     for (const [role, rawValue] of Object.entries(value.placement as Record<string, unknown>)) {
-        if (typeof rawValue !== 'string' || !rawValue.trim()) invalid(file, `placement.${role} must be a non-empty string`);
-        const selected = rawValue.trim();
-        if (!PLACEMENT_VALUES.has(selected) && !selected.startsWith('pane:')) invalid(file, `placement.${role} has unsupported value '${selected}'`);
-        if (selected.startsWith('pane:') && !selected.slice(5).trim()) invalid(file, `placement.${role} pane target is empty`);
+        if (typeof rawValue !== 'string' || !rawValue.trim()) {
+            reject(`placement.${role} must be a non-empty string`, 'invalid_launch_config_value', `placement.${role}`);
+            continue;
+        }
+        const written = rawValue.trim();
+        // `new-window` is the operator's spelling of the same verb; one value, one meaning.
+        const selected = written === 'new-window' ? 'window' : written;
+        const isPane = selected.startsWith('pane:');
+        const isNamedWindow = selected.startsWith('window:');
+        const isGroup = selected.startsWith('group:');
+        if (!PLACEMENT_VALUES.has(selected) && !isPane && !isNamedWindow && !isGroup) {
+            reject(`placement.${role} has unsupported value '${written}'`, 'invalid_launch_config_value', `placement.${role}`, written);
+            continue;
+        }
+        if (isPane && !selected.slice(5).trim()) {
+            reject(`placement.${role} pane target is empty`, 'invalid_launch_config_value', `placement.${role}`, written);
+            continue;
+        }
+        if (isNamedWindow && !selected.slice(7).trim()) {
+            reject(`placement.${role} window name is empty`, 'invalid_launch_config_value', `placement.${role}`, written);
+            continue;
+        }
+        if (isGroup && !GROUP_NAME_RE.test(selected.slice(6).trim())) {
+            reject(`placement.${role} group name '${selected.slice(6).trim()}' must match ${GROUP_NAME_RE.source}`, 'invalid_launch_config_value', `placement.${role}`, written);
+            continue;
+        }
         placement[role] = selected;
     }
-    return { version: 1, session: typeof value.session === 'string' ? value.session.trim() : undefined, workersMaxPanes: max as number, placement };
+    const groups: Record<string, LaunchPlacementGroup> = {};
+    if (value.groups !== undefined) {
+        if (!value.groups || typeof value.groups !== 'object' || Array.isArray(value.groups)) {
+            if (!lenient) invalid(file, 'groups must be an object');
+            warnings.push({ code: 'invalid_launch_config_group', message: `launch config ${file}: groups must be an object; ignored`, key: 'groups' });
+        } else {
+            for (const [name, rawGroup] of Object.entries(value.groups as Record<string, unknown>)) {
+                const group = (rawGroup && typeof rawGroup === 'object' && !Array.isArray(rawGroup))
+                    ? rawGroup as Record<string, unknown>
+                    : null;
+                const groupMax = group?.maxPanes;
+                const groupLayout = group?.layout;
+                const bad = !group
+                    ? 'must be an object'
+                    : groupMax !== undefined && (!Number.isInteger(groupMax) || (groupMax as number) < 1)
+                        ? 'maxPanes must be a positive integer'
+                        : groupLayout !== undefined && (typeof groupLayout !== 'string' || !LAYOUT_RE.test(groupLayout))
+                            ? `layout '${String(groupLayout)}' is not a tmux layout name`
+                            : null;
+                if (bad) {
+                    if (!lenient) invalid(file, `groups.${name} ${bad}`);
+                    warnings.push({ code: 'invalid_launch_config_group', message: `launch config ${file}: groups.${name} ${bad}; ignored`, key: `groups.${name}` });
+                    continue;
+                }
+                groups[name] = {
+                    ...(groupMax === undefined ? {} : { maxPanes: groupMax as number }),
+                    ...(groupLayout === undefined ? {} : { layout: groupLayout as string }),
+                };
+            }
+        }
+    }
+    return {
+        version: value.version as 1 | 2,
+        session: typeof value.session === 'string' ? value.session.trim() : undefined,
+        workersMaxPanes: max as number,
+        follow: value.follow as boolean | undefined,
+        groups,
+        placement,
+        warnings,
+    };
 }
 
-export function loadLaunchPlacementConfig(deps: PlacementDeps = {}): LaunchPlacementConfig | null {
+export function loadLaunchPlacementConfig(deps: PlacementDeps = {}, options: ParseLaunchPlacementOptions = {}): LaunchPlacementConfig | null {
     const file = launchConfigPath(deps.home);
     const exists = deps.exists ?? existsSync;
     if (!exists(file)) return null;
@@ -182,7 +341,7 @@ export function loadLaunchPlacementConfig(deps: PlacementDeps = {}): LaunchPlace
     } catch (error) {
         throw new Error(`invalid launch config ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    return parseLaunchPlacementConfig(parsed, file);
+    return parseLaunchPlacementConfig(parsed, file, options);
 }
 
 /**
@@ -335,9 +494,9 @@ function callerSessionOn(socket: SocketBinding, deps: PlacementDeps, announce: b
  * resolved, the fallback is announced. A plain launch that asked for nothing keeps its
  * silent new session: outside tmux that session is the product, not a fallback.
  */
-function newSessionPlacement(session: string | undefined, maxPanes: number, socketArgs: string[], announce = true): ResolvedPlacement {
+function newSessionPlacement(session: string | undefined, maxPanes: number, socketArgs: string[], announce = true, follow = true): ResolvedPlacement {
     if (announce) process.stderr.write('warning: no tmux session to place this launch in; launching a new session instead\n');
-    return { kind: 'session', session, maxPanes, socketArgs };
+    return { kind: 'session', session, maxPanes, follow, socketArgs };
 }
 
 function resolvePaneTarget(target: string, session: string | undefined, deps: PlacementDeps): string {
@@ -357,12 +516,61 @@ function paneTargetSession(target: string): string | undefined {
     return session && TARGET_RE.test(session) ? session : undefined;
 }
 
+/** The socket path tmux derives from a socket directory: `<dir>/tmux-<uid>/default`. */
+function tmuxSocketPath(socketDir: string): string {
+    return path.join(socketDir, `tmux-${process.getuid?.() ?? -1}`, 'default');
+}
+
 /**
- * The tmux server a placement is bound to, named for a refusal message.
+ * The socket of the server a launch uses when it carries no `-S` (CORE-2837): the default
+ * server of `$TMUX_TMPDIR`, else of `$TMPDIR`, else of `/tmp` — the directory tmux derives
+ * it from. A refusal names this path, so a socket mismatch is visible instead of the bare
+ * phrase "the default tmux server".
  */
-function socketLabel(placement: ResolvedPlacement): string {
+export function defaultTmuxSocketPath(env: NodeJS.ProcessEnv = process.env): string {
+    const dir = (env.TMUX_TMPDIR ?? '').trim() || (env.TMPDIR ?? '').trim() || '/tmp';
+    return tmuxSocketPath(dir);
+}
+
+/** The socket this placement is bound to, as a path for a refusal message. */
+function boundSocketPath(placement: ResolvedPlacement, env: NodeJS.ProcessEnv): string {
     const socket = placement.socketArgs[0] === '-S' ? placement.socketArgs[1] : undefined;
-    return socket ? `the tmux server at ${socket}` : 'the default tmux server';
+    return socket ?? defaultTmuxSocketPath(env);
+}
+
+/**
+ * The sockets the target may live on when this launch is bound elsewhere (CORE-2837): the
+ * default server this environment resolves and the one of `/tmp`. Only read to explain a
+ * target the bound server does not hold; a placement never moves to them.
+ */
+function otherSocketPaths(bound: string, env: NodeJS.ProcessEnv): string[] {
+    const candidates = [defaultTmuxSocketPath(env), tmuxSocketPath('/tmp')];
+    return [...new Set(candidates)].filter(socket => socket !== bound);
+}
+
+/** The socket of a server that does hold this target, or undefined when none does. */
+function targetSocketElsewhere(target: string, sockets: string[], deps: PlacementDeps): string | undefined {
+    for (const socket of sockets) {
+        const probe = tmuxRun(['-S', socket, 'list-panes', '-t', target, '-F', '#{pane_id}'], deps);
+        if (probe.status === 0 && (probe.stdout ?? '').trim()) return socket;
+    }
+    return undefined;
+}
+
+/**
+ * The refusal for a target the bound server says it cannot find. A target another server
+ * holds is a socket mismatch rather than an absent target: the refusal names the socket
+ * this launch checked and the one that holds the target, so an `XTRM_SESSION_SOCKET` or
+ * `TMUX_TMPDIR` that points at another server is visible (CORE-2837).
+ */
+function missingTargetRefusal(placement: ResolvedPlacement, target: string, deps: PlacementDeps): string {
+    const env = deps.env ?? process.env;
+    const socket = boundSocketPath(placement, env);
+    const found = targetSocketElsewhere(target, otherSocketPaths(socket, env), deps);
+    if (found) {
+        return `tmux target '${target}' is not on the socket this launch is bound to (${socket}); it is on the tmux server at ${found}; nothing was created; check ${TMUX_SOCKET_ENV} and TMUX_TMPDIR`;
+    }
+    return `tmux target '${target}' does not exist on the tmux server at ${socket}; nothing was created`;
 }
 
 /**
@@ -375,9 +583,10 @@ function socketLabel(placement: ResolvedPlacement): string {
  * probe: the launcher suffixes its name until it is free.
  */
 export function placementTargetRefusal(placement: ResolvedPlacement, deps: PlacementDeps = {}): string | null {
-    const server = socketLabel(placement);
     if (placement.kind === 'pane' && placement.target) {
-        const probe = tmuxRun([...placement.socketArgs, 'list-panes', '-t', placement.target, '-F', '#{pane_id}'], deps);
+        const target = placement.target;
+        const server = `the tmux server at ${boundSocketPath(placement, deps.env ?? process.env)}`;
+        const probe = tmuxRun([...placement.socketArgs, 'list-panes', '-t', target, '-F', '#{pane_id}'], deps);
         if (probe.status !== 0) {
             const detail = (probe.stderr ?? '').trim().split('\n')[0] ?? '';
             // tmux answers a missing session, window or pane with its own wording, and that
@@ -386,12 +595,12 @@ export function placementTargetRefusal(placement: ResolvedPlacement, deps: Place
             // answers nothing, so it gets a distinct reason and never claims the target is
             // missing.
             if (/can't find (session|window|pane)|no such (session|window|pane)/i.test(detail)) {
-                return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+                return missingTargetRefusal(placement, target, deps);
             }
-            return `could not inspect tmux target '${placement.target}' on ${server}${detail ? `: ${detail}` : ''}; nothing was created`;
+            return `could not inspect tmux target '${target}' on ${server}${detail ? `: ${detail}` : ''}; nothing was created`;
         }
         if (!(probe.stdout ?? '').trim()) {
-            return `tmux target '${placement.target}' does not exist on ${server}; nothing was created`;
+            return missingTargetRefusal(placement, target, deps);
         }
     }
     // Only an explicit pane target is probed here. A window or workers placement resolves its
@@ -401,32 +610,125 @@ export function placementTargetRefusal(placement: ResolvedPlacement, deps: Place
     return null;
 }
 
-function workersTarget(session: string | undefined, maxPanes: number, socketArgs: string[], deps: PlacementDeps): { target: string; name: string } | null {
+/**
+ * Window-group membership without building a regex from a caller-supplied name
+ * (CORE-2843 review: `new RegExp(baseName)` is a ReDoS-shaped construct even when
+ * escaped). `<base>` belongs to the group, and so does `<base>-<digits>`.
+ */
+function windowGroupMembership(baseName: string, name: string): { member: boolean; index: number } {
+    if (name === baseName) return { member: true, index: 1 };
+    const prefix = `${baseName}-`;
+    if (!name.startsWith(prefix)) return { member: false, index: 0 };
+    const digits = name.slice(prefix.length);
+    if (!/^[0-9]+$/.test(digits)) return { member: false, index: 0 };
+    return { member: true, index: Number(digits) };
+}
+
+/**
+ * A family of windows that the launch treats as one pool (CORE-2811, CORE-2843): `<base>`
+ * first, then `<base>-2`, `<base>-3`, … The first window with capacity takes the pane;
+ * otherwise the next numbered sibling is created.
+ */
+function windowGroupTarget(
+    session: string | undefined,
+    baseName: string,
+    maxPanes: number,
+    socketArgs: string[],
+    deps: PlacementDeps,
+): { target: string; name: string } | null {
     if (!session) return null;
     const listing = tmuxCall(socketArgs, ['list-windows', '-t', session, '-F', WINDOWS_LISTING_FORMAT], deps);
     const windows = listing.split(/\r?\n/)
         .map(line => splitTmuxFields(line))
         .filter(row => row.ok && row.fields.length === 3)
         .map(row => row.fields as [string, string, string]);
+    let highest = 0;
+    let hasWindow = false;
     for (const [id, name, count] of windows) {
-        if (/^workers(?:-\d+)?$/.test(name) && Number(count) < maxPanes) return { target: id, name };
+        const { member, index } = windowGroupMembership(baseName, name);
+        if (!member) continue;
+        hasWindow = true;
+        highest = Math.max(highest, index);
+        if (Number(count) < maxPanes) return { target: id, name };
     }
-    const numbered = windows.reduce((highest, [, name]) => {
-        const match = /^workers-(\d+)$/.exec(name);
-        return match ? Math.max(highest, Number(match[1])) : highest;
-    }, 0);
-    const hasWorkersWindow = windows.some(([, name]) => /^workers(?:-\d+)?$/.test(name));
-    return { target: `${session}:`, name: hasWorkersWindow ? `workers-${Math.max(numbered, 1) + 1}` : 'workers' };
+    return { target: `${session}:`, name: hasWindow ? `${baseName}-${highest + 1}` : baseName };
+}
+
+
+/** The window the caller's (or its dispatcher's) pane sits in, as tmux reports it. */
+interface CallerWindow {
+    id: string;
+    name: string;
+    panes: number;
+}
+
+const CALLER_WINDOW_FORMAT = [tmuxField('window_id'), tmuxField('window_name'), tmuxField('window_panes')].join(TMUX_FIELD_SEP);
+
+/**
+ * The window a `same-window` launch joins (placement v2): the window of `$TMUX_PANE`, else of
+ * `XTRM_PARENT_PANE_ID`, the pane the launcher recorded for the dispatcher (CORE-2390). Read on
+ * the socket this launch is bound to, and only an exact window id is trusted, so a stale pane or
+ * an unrelated server answers nothing and the caller can fall back and say why.
+ */
+function callerWindowOn(socket: SocketBinding, deps: PlacementDeps): CallerWindow | undefined {
+    if (socket.args.length === 0) return undefined;
+    const env = deps.env ?? process.env;
+    const candidates = [(env.TMUX_PANE ?? '').trim(), (env[PARENT_PANE_ENV] ?? '').trim()]
+        .filter(pane => PANE_ID_RE.test(pane));
+    for (const pane of candidates) {
+        const row = splitTmuxFields(tmuxCall(socket.args, ['display-message', '-p', '-t', pane, CALLER_WINDOW_FORMAT], deps));
+        if (!row.ok || row.fields.length !== 3) continue;
+        const [id, name, count] = row.fields as [string, string, string];
+        if (!/^@\d+$/.test(id)) continue;
+        return { id, name, panes: Number.parseInt(count, 10) || 0 };
+    }
+    return undefined;
+}
+
+/**
+ * The configured rule for this launch (placement v2), in one order: the role the caller asked
+ * for (`--role pr-reviewer`), the identity role that name belongs to (`reviewer`), the
+ * `dispatched` rule when a launched seat is the caller, and the `default` rule. The requested
+ * name stays first, so an operator can name one specialist without redefining its family.
+ */
+function configuredPlacement(config: LaunchPlacementConfig | null, options: PlacementOptions, dispatched: boolean): string | undefined {
+    if (!config) return undefined;
+    const rules = config.placement;
+    for (const key of [options.role, options.roleKind]) {
+        const name = (key ?? '').trim();
+        if (name && rules[name]) return rules[name];
+    }
+    if (dispatched && rules.dispatched) return rules.dispatched;
+    return rules.default;
+}
+
+/** Capacity and layout of one pool (`workers`, `group:<name>`, `same-window` overflow). */
+function groupRules(config: LaunchPlacementConfig | null, baseName: string, fallbackMax: number, options: PlacementOptions): { maxPanes: number; layout: string | undefined } {
+    const group = config?.groups[baseName];
+    return { maxPanes: group?.maxPanes ?? fallbackMax, layout: options.layout ?? group?.layout };
 }
 
 export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps = {}): ResolvedPlacement {
-    const config = loadLaunchPlacementConfig(deps);
-    const explicit = options.pane ? `pane:${options.pane}` : options.workers ? 'workers' : options.window ? 'window' : options.newSession ? 'session' : undefined;
-    const configured = !explicit && options.role
-        ? config?.placement[options.role] ?? config?.placement.default
-        : !explicit ? config?.placement.default : undefined;
+    // Lenient: a bad rule is reported and ignored, and the launch keeps its defaults (v2).
+    const config = loadLaunchPlacementConfig(deps, { lenient: true });
+    const warnings = config?.warnings ?? [];
+    const done = (placement: ResolvedPlacement): ResolvedPlacement => (warnings.length ? { ...placement, warnings } : placement);
+    const explicit = options.pane
+        ? `pane:${options.pane}`
+        : options.workers
+            ? 'workers'
+            : options.window
+                ? 'window'
+                : options.windowName
+                    ? `window:${options.windowName}`
+                    : options.newSession
+                        ? 'session'
+                        : undefined;
+    const dispatched = dispatchedCaller(deps.env ?? process.env);
+    const configured = !explicit ? configuredPlacement(config, options, dispatched) : undefined;
     const selected = explicit ?? configured;
     const maxPanes = config?.workersMaxPanes ?? DEFAULT_MAX_PANES;
+    const follow = options.follow ?? config?.follow ?? true;
     // CORE-2802: one placement-session order. The flag is explicit intent, the caller's own
     // session is where a dispatched agent belongs, and the configured session is the
     // project default. The socket is resolved first, because an id means nothing without
@@ -437,37 +739,99 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
     const socket = resolveSocketBinding(deps, Boolean(selected));
     const session = options.session ?? callerSessionOn(socket, deps, Boolean(selected) && !socket.stale) ?? config?.session;
     if (!selected) {
-        if (options.insideTmux) return { kind: 'current', session, maxPanes, socketArgs: socket.args };
-        return session
-            ? { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args }
-            : newSessionPlacement(session, maxPanes, socket.args, false);
+        if (options.insideTmux) return done({ kind: 'current', session, maxPanes, follow, socketArgs: socket.args });
+        return done(session
+            ? { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, follow, socketArgs: socket.args }
+            : newSessionPlacement(session, maxPanes, socket.args, false, follow));
     }
     if (selected === 'current') {
         // 'current' needs the caller's own pane. Without $TMUX it becomes a window of the
         // resolved session, and a new session when there is none.
-        if (options.insideTmux) return { kind: 'current', session, maxPanes, socketArgs: socket.args };
-        return session
-            ? { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args }
-            : newSessionPlacement(session, maxPanes, socket.args);
+        if (options.insideTmux) return done({ kind: 'current', session, maxPanes, follow, socketArgs: socket.args });
+        return done(session
+            ? { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, follow, socketArgs: socket.args }
+            : newSessionPlacement(session, maxPanes, socket.args, true, follow));
     }
-    if (selected === 'session') return { kind: 'session', session, maxPanes, socketArgs: socket.args };
-    if (selected === 'workers') {
-        const worker = workersTarget(session, maxPanes, socket.args, deps);
-        if (worker) {
-            return { kind: 'workers', session, target: worker.target, windowName: worker.name, layout: options.layout ?? 'tiled', maxPanes, existingWindow: worker.target.startsWith('@'), socketArgs: socket.args };
+    if (selected === 'session') return done({ kind: 'session', session, maxPanes, follow, socketArgs: socket.args });
+    if (selected === 'same-window') {
+        // placement v2: a dispatched seat joins the window its dispatcher's pane lives in, so a
+        // thread stays legible in one window instead of scattering one window per child.
+        const rules = groupRules(config, 'same-window', maxPanes, options);
+        const layout = rules.layout ?? 'tiled';
+        const caller = callerWindowOn(socket, deps);
+        if (!caller) {
+            // No pane identity, a dead pane or an unreachable server: the rule cannot be
+            // honoured. Fall back inside the session the launch already resolved and say so,
+            // because a silently scattered thread is the failure this rule exists to remove.
+            process.stderr.write(`warning: no dispatcher window to join for '${options.role ?? 'this launch'}' (same-window); placing it in ${session ?? 'a new session'} instead\n`);
+            return done(session
+                ? { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, follow, socketArgs: socket.args }
+                : newSessionPlacement(session, maxPanes, socket.args, true, follow));
         }
-        // `workersTarget` answers null only when there is no session to list windows in. The
-        // flag is refused (CORE-2826 review); a configured role rule keeps the announced
-        // fallback, because it states a preference rather than a target the caller named.
+        // A full window overflows to the same family: `<window name>`, then `-2`, `-3`, … The
+        // cap is opt-in (0 = never overflow), because a thread window is meant to hold the thread.
+        if (session && rules.maxPanes > 0 && caller.panes >= rules.maxPanes) {
+            const overflow = windowGroupTarget(session, caller.name, rules.maxPanes, socket.args, deps);
+            if (overflow) {
+                return done({
+                    kind: 'named-window',
+                    session,
+                    target: overflow.target,
+                    windowName: overflow.name,
+                    layout,
+                    maxPanes: rules.maxPanes,
+                    existingWindow: overflow.target.startsWith('@'),
+                    follow,
+                    socketArgs: socket.args,
+                });
+            }
+        }
+        return done({
+            kind: 'same-window',
+            session,
+            target: caller.id,
+            windowName: caller.name,
+            layout,
+            maxPanes: rules.maxPanes || maxPanes,
+            existingWindow: true,
+            callerWindowId: caller.id,
+            follow,
+            socketArgs: socket.args,
+        });
+    }
+    if (selected === 'workers' || selected.startsWith('group:')) {
+        // One pool of windows: `workers` keeps its name, `group:<name>` names any pool. The
+        // first window of the family with capacity takes the pane, else the next numbered one.
+        const baseName = selected === 'workers' ? 'workers' : selected.slice(6).trim();
+        const rules = groupRules(config, baseName, maxPanes, options);
+        const layout = rules.layout ?? 'tiled';
+        const target = windowGroupTarget(session, baseName, rules.maxPanes, socket.args, deps);
+        if (target) {
+            return done({
+                kind: 'workers',
+                session,
+                target: target.target,
+                windowName: target.name,
+                layout,
+                maxPanes: rules.maxPanes,
+                existingWindow: target.target.startsWith('@'),
+                follow,
+                socketArgs: socket.args,
+            });
+        }
+        // The pool resolver answers null only when there is no session to list windows in. The
+        // flag is refused (CORE-2826 review); a configured rule keeps the announced fallback,
+        // because it states a preference rather than a target the caller named.
         if (options.workers) {
-            return {
+            return done({
                 kind: 'refused',
                 maxPanes,
+                follow,
                 socketArgs: socket.args,
                 refusal: { reasonCode: WORKERS_REQUIRES_SESSION_CODE, message: WORKERS_REQUIRES_SESSION, placement: 'window' },
-            };
+            });
         }
-        return newSessionPlacement(session, maxPanes, socket.args);
+        return done(newSessionPlacement(session, maxPanes, socket.args, true, follow));
     }
     if (selected === 'window') {
         if (!session) {
@@ -476,16 +840,49 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
             // the announcement gave (CORE-2826 review). A configured rule keeps the announced
             // fallback, as a rule states a preference rather than a target.
             if (options.window) {
-                return {
+                return done({
                     kind: 'refused',
                     maxPanes,
+                    follow,
                     socketArgs: socket.args,
                     refusal: { reasonCode: WINDOW_REQUIRES_SESSION_CODE, message: WINDOW_REQUIRES_SESSION, placement: 'window' },
-                };
+                });
             }
-            return newSessionPlacement(session, maxPanes, socket.args);
+            return done(newSessionPlacement(session, maxPanes, socket.args, true, follow));
         }
-        return { kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, socketArgs: socket.args };
+        return done({ kind: 'window', session, windowName: options.windowName, layout: options.layout, maxPanes, follow, socketArgs: socket.args });
+    }
+    if (selected.startsWith('window:')) {
+        // CORE-2843: a named window is a window of the resolved session, created on demand.
+        // The name is a pool base like 'workers': `<name>` first, then `<name>-2`, `<name>-3`.
+        const baseName = selected.slice(7).trim();
+        const rules = groupRules(config, baseName, maxPanes, options);
+        const named = windowGroupTarget(session, baseName, rules.maxPanes, socket.args, deps);
+        if (!named) {
+            // The flag names a window of a session and there is none; a role rule keeps the
+            // announced fallback, exactly as configured workers/window rules do.
+            if (options.windowName) {
+                return done({
+                    kind: 'refused',
+                    maxPanes,
+                    follow,
+                    socketArgs: socket.args,
+                    refusal: { reasonCode: WINDOW_NAME_REQUIRES_SESSION_CODE, message: WINDOW_NAME_REQUIRES_SESSION, placement: 'window' },
+                });
+            }
+            return done(newSessionPlacement(session, maxPanes, socket.args, true, follow));
+        }
+        return done({
+            kind: 'named-window',
+            session,
+            target: named.target,
+            windowName: named.name,
+            layout: options.layout ?? rules.layout ?? 'tiled',
+            maxPanes: rules.maxPanes,
+            existingWindow: named.target.startsWith('@'),
+            follow,
+            socketArgs: socket.args,
+        });
     }
     const target = selected.slice(5);
     // `<session>:<window>` names the session it lands in, exactly as an absolute pane id is
@@ -497,14 +894,15 @@ export function resolvePlacement(options: PlacementOptions, deps: PlacementDeps 
     if (!placementSession && !PANE_ID_RE.test(target)) {
         // A bare window name with no session to put it in: there is no target to place, and a
         // new session is not what the flag asked for (CORE-2826 review, finding 1).
-        return {
+        return done({
             kind: 'refused',
             maxPanes,
+            follow,
             socketArgs: socket.args,
             refusal: { reasonCode: PANE_TARGET_REQUIRES_SESSION_CODE, message: PANE_TARGET_REQUIRES_SESSION, placement: 'pane' },
-        };
+        });
     }
-    return { kind: 'pane', session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? 'tiled', maxPanes, socketArgs: socket.args };
+    return done({ kind: 'pane', session: placementSession, target: resolvePaneTarget(target, placementSession, deps), layout: options.layout ?? 'tiled', maxPanes, follow, socketArgs: socket.args });
 }
 
 export interface PlacementCreateArgs {
@@ -529,10 +927,10 @@ export function placementCreateArgs(placement: ResolvedPlacement, args: Placemen
     if (placement.kind === 'refused') throw new Error(placement.refusal?.message ?? 'placement refused');
     const target = placement.target ?? args.targetSession;
     const socket = placement.socketArgs;
-    if (placement.kind === 'pane' || (placement.kind === 'workers' && placement.existingWindow)) {
+    if (placement.kind === 'pane' || placement.kind === 'same-window' || ((placement.kind === 'workers' || placement.kind === 'named-window') && placement.existingWindow)) {
         return [...socket, 'split-window', '-d', '-P', '-F', '#{pane_id}', '-t', target, '-c', args.worktreePath];
     }
-    if (placement.kind === 'workers' || placement.kind === 'window') {
+    if (placement.kind === 'workers' || placement.kind === 'named-window' || placement.kind === 'window') {
         return [...socket, 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', `${args.targetSession}:`, '-n', placement.windowName ?? args.windowName, '-c', args.worktreePath];
     }
     return [...socket, 'new-session', '-d', '-s', args.newSessionName, '-c', args.worktreePath];

@@ -112,13 +112,14 @@ describe.skipIf(!tmuxAvailable)('placement on a real, isolated tmux server (CORE
         role: string | undefined,
         callerEnv: NodeJS.ProcessEnv,
         mode: { private: Server } | { default: string },
+        config: unknown = LEAD_CONFIG,
     ): ResolvedPlacement {
         return resolvePlacement(
             { role, insideTmux: Boolean(callerEnv.TMUX) },
             {
                 env: callerEnv,
                 exists: () => true,
-                readFile: () => JSON.stringify(LEAD_CONFIG),
+                readFile: () => JSON.stringify(config),
                 tmux: strictRunner(mode),
             },
         );
@@ -201,6 +202,33 @@ describe.skipIf(!tmuxAvailable)('placement on a real, isolated tmux server (CORE
         const rolled = place('worker', callerEnv, { private: server });
         expect(rolled).toMatchObject({ kind: 'workers', session: lead.sessionId, windowName: 'workers-2', existingWindow: false });
         expect(windowOf(server, createPane(server, rolled))).toMatchObject({ sessionId: lead.sessionId, windowName: 'workers-2' });
+    });
+
+    it('creates a window:<name> group, joins it, then overflows to <name>-2 (CORE-2843)', () => {
+        const server = startServer('lead');
+        const lead = seedSession(server, 'operator');
+        const callerEnv = { TMUX_PANE: lead.paneId, XTRM_SESSION_SOCKET: server.socketPath };
+        const config = { version: 1, workersMaxPanes: 2, placement: { lead: 'window:coordinators' } };
+
+        const created = place('lead', callerEnv, { private: server }, config);
+        expect(created).toMatchObject({
+            kind: 'named-window',
+            session: lead.sessionId,
+            windowName: 'coordinators',
+            existingWindow: false,
+        });
+        const first = createPane(server, created);
+        expect(windowOf(server, first)).toMatchObject({ sessionId: lead.sessionId, windowName: 'coordinators' });
+
+        const joined = place('lead', callerEnv, { private: server }, config);
+        expect(joined).toMatchObject({ kind: 'named-window', windowName: 'coordinators', existingWindow: true });
+        const second = createPane(server, joined);
+        expect(windowOf(server, second)).toMatchObject({ sessionId: lead.sessionId, windowName: 'coordinators' });
+
+        const overflowed = place('lead', callerEnv, { private: server }, config);
+        expect(overflowed).toMatchObject({ kind: 'named-window', windowName: 'coordinators-2', existingWindow: false });
+        const third = createPane(server, overflowed);
+        expect(windowOf(server, third)).toMatchObject({ sessionId: lead.sessionId, windowName: 'coordinators-2' });
     });
 
     it('places a caller in another session into that session, never into the lead session', () => {

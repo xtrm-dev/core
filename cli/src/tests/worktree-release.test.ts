@@ -796,6 +796,96 @@ describe('non-interactive release (XTRM-1078)', () => {
     });
 });
 
+describe('dry run on a pane (CORE-2825)', () => {
+    /** The pane record, injected so the dry run never reads a tmux server. */
+    function fakePane(worktree: string) {
+        return {
+            pane: {
+                paneId: '%16',
+                worktree,
+                branch: 'xt/test',
+                bead: 'CORE-2825',
+                panePid: -1,
+                command: 'node',
+                dead: false,
+                inMode: false,
+                currentPath: worktree,
+            },
+        };
+    }
+
+    /** A fake pane and a fake nudge, under a state dir the test owns. */
+    async function withFakeRelease<T>(worktree: string, run: (nudges: string[]) => Promise<T>): Promise<T> {
+        const state = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-release-state-'));
+        created.push(state);
+        const previousState = process.env.XDG_STATE_HOME;
+        const previousTmux = process.env.TMUX;
+        process.env.XDG_STATE_HOME = state;
+        // Enough for the interactive server resolution; the read and the nudge are injected,
+        // so a regression that reaches tmux hits a socket with no server, never the live one.
+        process.env.TMUX = '/tmp/xt-dry-run-not-a-server,1,0';
+        try {
+            const nudges: string[] = [];
+            return await run(nudges);
+        } finally {
+            if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+            else process.env.XDG_STATE_HOME = previousState;
+            if (previousTmux === undefined) delete process.env.TMUX;
+            else process.env.TMUX = previousTmux;
+        }
+    }
+
+    it('returns work blockers and never nudges the pane', async () => {
+        const { worktree } = makeRepoWithWorktree();
+        write(path.join(worktree, 'work.ts'), 'export const x = 1;\n');
+
+        const outcome = await withFakeRelease(worktree, async nudges => {
+            const result = await releasePane({
+                paneId: '%16',
+                dryRun: true,
+                readPane: () => fakePane(worktree),
+                nudge: (_pane, text) => {
+                    nudges.push(text);
+                    return { ok: true, detail: 'test nudge' };
+                },
+            });
+            expect(nudges).toEqual([]);
+            // A dry run writes no ledger row: it asked a question, it did not press.
+            expect(fs.existsSync(releaseLogPath())).toBe(false);
+            return result;
+        });
+
+        expect(outcome.action).toBe('refused');
+        expect(outcome.blockers.map(blocker => blocker.kind)).toContain('dirty');
+        expect(outcome.detail).toContain('dirty');
+        expect(fs.existsSync(path.join(worktree, 'work.ts'))).toBe(true);
+    });
+
+    it('returns a clean tree as checked and types nothing', async () => {
+        const { worktree } = makeRepoWithWorktree();
+
+        const outcome = await withFakeRelease(worktree, async nudges => {
+            const result = await releasePane({
+                paneId: '%16',
+                dryRun: true,
+                readPane: () => fakePane(worktree),
+                nudge: (_pane, text) => {
+                    nudges.push(text);
+                    return { ok: true, detail: 'test nudge' };
+                },
+            });
+            expect(nudges).toEqual([]);
+            expect(fs.existsSync(releaseLogPath())).toBe(false);
+            return result;
+        });
+
+        expect(outcome.action).toBe('checked');
+        expect(outcome.blockers).toEqual([]);
+        expect(outcome.detail).toContain('ready at');
+        expect(fs.existsSync(worktree)).toBe(true);
+    });
+});
+
 describe('the predicate agrees with git worktree remove (CORE-2841)', () => {
     it('treats xt runtime state as xt\'s, and lists it for disposal', () => {
         // The reproduction: a repo that does not ignore `.xtrm/`. The file passed the old

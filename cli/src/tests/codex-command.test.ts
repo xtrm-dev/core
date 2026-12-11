@@ -18,6 +18,7 @@ describe('xt codex command', () => {
             '--issue', 'xtrm-123',
             '--model', 'gpt-5.6-codex',
             '--skill', 'multiplexing',
+            '--dispatcher', 'g04z',
             '--no-attach',
             '--json',
             '--', '--search',
@@ -33,8 +34,37 @@ describe('xt codex command', () => {
             attach: false,
             json: true,
             yolo: true,
+            newSession: false,
+            window: undefined,
+            pane: undefined,
+            workers: undefined,
+            session: undefined,
+            layout: undefined,
+            dispatcherParticipant: 'g04z',
             passthrough: ['--search'],
         });
+    });
+
+    it('forwards every placement flag', async () => {
+        await createCodexCommand().parseAsync([
+            'node', 'xt', 'placed',
+            '--pane', 'operator:1',
+            '--session', 'operator',
+            '--layout', 'main-vertical',
+            '--workers',
+            '--new-session',
+            '--window',
+        ]);
+
+        expect(mocked.launchCodexWorktreeSession).toHaveBeenCalledWith(expect.objectContaining({
+            name: 'placed',
+            pane: 'operator:1',
+            session: 'operator',
+            layout: 'main-vertical',
+            workers: true,
+            newSession: true,
+            window: true,
+        }));
     });
 
     it('maps --no-yolo without changing other defaults', async () => {

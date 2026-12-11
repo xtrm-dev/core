@@ -532,7 +532,7 @@ describe('CORE-2792 xt attach resumes with the launch identity restored', () => 
     let worktree = '';
     let previousCwd = '';
     const savedEnv: Record<string, string | undefined> = {};
-    const ENV_KEYS = ['HOME', 'TMUX', 'TMUX_PANE', 'XTMUX_AGENT_ROLE', 'XTMUX_AGENT_TASK', 'XTERM',
+    const ENV_KEYS = ['HOME', 'XDG_STATE_HOME', 'TMUX', 'TMUX_PANE', 'XTMUX_AGENT_ROLE', 'XTMUX_AGENT_TASK', 'XTERM',
         'XTRM_ROLE', 'XTRM_SESSION_ID', 'XTRM_SESSION_NAME', 'XTRM_DISPATCHER_NAME', 'SUBSTRATE_HOLDER',
         'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'XTRM_SKIP_RUNTIME_COMPAT'];
 
@@ -601,6 +601,7 @@ describe('CORE-2792 xt attach resumes with the launch identity restored', () => 
         await fs.ensureDir(path.join(worktree, '.xtrm'));
         await fs.ensureDir(path.join(tempRoot, 'home'));
         process.env.HOME = path.join(tempRoot, 'home');
+        process.env.XDG_STATE_HOME = path.join(tempRoot, 'state');
         process.env.XTRM_SKIP_RUNTIME_COMPAT = '1';
         previousCwd = process.cwd();
         process.chdir(repoRoot);
@@ -645,6 +646,38 @@ describe('CORE-2792 xt attach resumes with the launch identity restored', () => 
         const { createAttachCommand } = await import('../commands/attach.js');
         await expect(createAttachCommand().parseAsync(args, { from: 'user' })).rejects.toThrow('exit:0');
         return cap;
+    }
+
+    /** A panes row XTMUX-493 pins before a server loss; role/issue are XTMUX-496 fields. */
+    function pinPane(slug: string, fields: Record<string, unknown> = {}): Record<string, unknown> {
+        return {
+            session: 'xx',
+            windowIndex: 1,
+            windowName: 'threads',
+            paneId: '%0',
+            currentCommand: 'node',
+            cwd: worktree,
+            repo: 'acme/demo',
+            branch: 'xt/demo',
+            attachSlug: slug,
+            agentStateRaw: 'running',
+            ...fields,
+        };
+    }
+
+    async function writePin(
+        file: string,
+        panes: readonly unknown[],
+        capturedAtMs = 1_795_900_000_000,
+    ): Promise<void> {
+        const pinDir = path.join(process.env.XDG_STATE_HOME as string, 'xtmux', 'sessions', 'pinned');
+        await fs.ensureDir(pinDir);
+        await fs.writeFile(path.join(pinDir, file), JSON.stringify({
+            schema: 'xtmux.session-snapshot.v1',
+            capturedAtMs,
+            serverAlive: false,
+            panes,
+        }));
     }
 
     it('rewrites the lost pane options from the record, on the pane it runs in', async () => {
@@ -903,6 +936,88 @@ describe('CORE-2792 xt attach resumes with the launch identity restored', () => 
         expect(explicit.paneOptions['@agent_role']).toBe('lead');
         expect(explicit.paneOptions['@agent_task']).toBe('role:lead');
         expect(explicit.spawn?.env?.XTMUX_AGENT_ROLE).toBe('lead');
+    });
+
+    // ---- CORE-2812 pre-loss pin identity -------------------------------------
+
+    it('restores the role from the newest pre-loss pin when the launch ledger names none', async () => {
+        // The thread-lead case: launched before the ledger existed, its role was
+        // set on the pane at runtime, so the pin is the only surviving source.
+        const { writeLaunchLedger } = await import('../core/session-launch.js');
+        const { role: _role, requestedRole: _requested, ...ledgerWithoutRole } = LAUNCH;
+        await writeRecord(null, {}, { ledger: false });
+        expect(writeLaunchLedger(process.env.HOME as string, worktree, 'pi', ledgerWithoutRole)).toBe(true);
+        await writePin('pre-loss-2026-11-27T11-38-01-233Z.json', [pinPane('demo', { agentRole: 'lead' })]);
+        process.env.TMUX = '/tmp/tmux-1000/default,6956,0';
+        process.env.TMUX_PANE = '%10';
+        const cap = await attach();
+        expect(cap.paneOptions['@agent_role']).toBe('lead');
+        expect(cap.paneOptions['@agent_task']).toBe('role:lead');
+        expect(cap.spawn?.env?.XTMUX_AGENT_ROLE).toBe('lead');
+        // The non-identity fields still come from the record.
+        expect(cap.paneOptions['@agent_issue']).toBe('CORE-2792');
+    });
+
+    it('restores @agent_issue from the pin when neither the record nor a pane names one', async () => {
+        await writeRecord(null, { issue: undefined }, { ledger: false });
+        await writePin('pre-loss-2026-11-27T11-38-01-233Z.json', [
+            pinPane('demo', { agentRole: 'lead', agentIssue: 'CORE-2812' }),
+        ]);
+        process.env.TMUX = '/tmp/tmux-1000/default,6956,0';
+        process.env.TMUX_PANE = '%10';
+        const cap = await attach();
+        expect(cap.paneOptions['@agent_role']).toBe('lead');
+        expect(cap.paneOptions['@agent_issue']).toBe('CORE-2812');
+        expect(cap.spawn?.env?.XTMUX_AGENT_ISSUE).toBe('CORE-2812');
+    });
+
+    it('keeps the launch ledger role over a conflicting pre-loss pin role', async () => {
+        await writeRecord(LAUNCH);
+        await writePin('pre-loss-2026-11-27T11-38-01-233Z.json', [
+            pinPane('demo', { agentRole: 'lead', agentIssue: 'CORE-9999' }),
+        ]);
+        process.env.TMUX = '/tmp/tmux-1000/default,6956,0';
+        process.env.TMUX_PANE = '%10';
+        const cap = await attach();
+        expect(cap.paneOptions['@agent_role']).toBe('worker');
+        expect(cap.paneOptions['@agent_task']).toBe('role:worker');
+        expect(cap.spawn?.env?.XTMUX_AGENT_ROLE).toBe('worker');
+        // The pin's issue is a gap-filler too: the record's issue still wins.
+        expect(cap.paneOptions['@agent_issue']).toBe('CORE-2792');
+    });
+
+    it('leaves identity absent when the pre-loss pin carries neither field', async () => {
+        await writeRecord(null, { issue: undefined }, { ledger: false });
+        await writePin('pre-loss-2026-11-27T11-38-01-233Z.json', [pinPane('demo')]);
+        process.env.TMUX = '/tmp/tmux-1000/default,6956,0';
+        process.env.TMUX_PANE = '%10';
+        const cap = await attach();
+        expect(cap.paneOptions['@agent_role']).toBeUndefined();
+        expect(cap.paneOptions['@agent_issue']).toBeUndefined();
+        expect(cap.paneOptions['@agent_task']).toBeUndefined();
+        expect(cap.spawn?.env?.XTMUX_AGENT_ROLE).toBeUndefined();
+        // A field-less pin is a missing answer, not a reason to fail the resume.
+        expect(cap.paneOptions['@agent_worktree']).toBe(worktree);
+        expect(cap.paneOptions['@agent_branch']).toBe('xt/demo');
+    });
+
+    it('writes the launch ledger when attach --role names the role', async () => {
+        const { readLaunchLedger } = await import('../core/session-launch.js');
+        await writeRecord(null, {}, { ledger: false });
+        process.env.TMUX = '/tmp/tmux-1000/default,6956,0';
+        process.env.TMUX_PANE = '%10';
+        const explicit = await attach(['demo', '--role', 'lead']);
+        expect(explicit.paneOptions['@agent_role']).toBe('lead');
+        expect(readLaunchLedger(process.env.HOME as string, worktree)).toMatchObject({
+            role: 'lead',
+            requestedRole: 'lead',
+            task: 'role:lead',
+        });
+        // The write is what makes the identity survive the next loss: a second
+        // attach with no flag and no pin still answers from the ledger.
+        const again = await attach();
+        expect(again.paneOptions['@agent_role']).toBe('lead');
+        expect(again.paneOptions['@agent_task']).toBe('role:lead');
     });
 
     it('restores the ledger role even when the attacher is a supervised specialist, and passes no marker on', async () => {

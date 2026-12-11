@@ -411,6 +411,10 @@ export interface ReleaseOptions {
     procRoot?: string;
     /** Test seam: the prompt is otherwise shown with `tmux confirm-before`. */
     confirm?: ConfirmFn;
+    /** Test seam: the pane record is otherwise read with `tmux display-message` (CORE-2825). */
+    readPane?: typeof readPaneInfo;
+    /** Test seam: the nudge is otherwise typed into the live pane (CORE-2825). */
+    nudge?: typeof nudgePane;
     /** Test seam: the recorded-socket probe, bounded in production (CORE-2840). */
     probe?: (socket: string) => SocketProbe | boolean;
     /** Test seams for stopping the recorded agent tree after the respawn (CORE-2841). */
@@ -432,10 +436,14 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     let socketArgs: string[] = [];
 
     // Every refusal leaves a log row: the operator pressed a key that could have deleted
-    // a tree, so "why nothing happened" must survive the press.
+    // a tree, so "why nothing happened" must survive the press. A dry run asked a question
+    // and must not answer it in the pane or the ledger (CORE-2851), including refusals that
+    // happen before the predicate runs.
     const refuse = (detail: string, worktree?: string): ReleaseOutcome => {
-        notify(detail, opts.paneId, socketArgs);
-        logEvent({ action: 'refused', pane: opts.paneId, actor, worktree, detail });
+        if (!opts.dryRun) {
+            notify(detail, opts.paneId, socketArgs);
+            logEvent({ action: 'refused', pane: opts.paneId, actor, worktree, detail });
+        }
         return { action: 'refused', paneId: opts.paneId, ...(worktree ? { worktree } : {}), blockers: [], detail };
     };
 
@@ -458,7 +466,7 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
     if (server.error) return refuse(server.error);
     socketArgs = server.socketArgs;
 
-    const info = readPaneInfo(opts.paneId, socketArgs);
+    const info = (opts.readPane ?? readPaneInfo)(opts.paneId, socketArgs);
     if (!info.pane) {
         return refuse(`cannot read pane ${opts.paneId}: ${info.error ?? 'unknown error'}`);
     }
@@ -525,6 +533,19 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         blockers: check.blockers,
     };
 
+    // A dry run is a question, not a press: report the predicate's verdict and touch
+    // nothing — no nudge, no status-line notice, no ledger row (CORE-2825). It comes
+    // before the blocker branch because that branch nudges the agent.
+    if (opts.dryRun) {
+        if (!check.ok) {
+            const summary = check.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
+            return { ...base, action: 'refused', detail: summary };
+        }
+        const head = check.facts.head ?? headOf(pane.worktree);
+        if (!head) return { ...base, action: 'refused', detail: 'cannot read HEAD' };
+        return { ...base, action: 'checked', detail: `ready at ${head.slice(0, 12)}` };
+    }
+
     if (!check.ok) {
         const summary = check.blockers.map(blocker => `${blocker.kind}: ${blocker.detail}`).join('; ');
         const workBlockers = check.blockers.filter(blocker => NUDGEABLE_KINDS.has(blocker.kind));
@@ -532,7 +553,7 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         // the agent's operator: a work order typed into that pane would come from the wrong
         // source. The blockers are reported to the caller instead.
         if (workBlockers.length > 0 && !actor) {
-            const nudge = nudgePane(pane, renderNudge({ branch: check.facts.branch, blockers: workBlockers }), socketArgs);
+            const nudge = (opts.nudge ?? nudgePane)(pane, renderNudge({ branch: check.facts.branch, blockers: workBlockers }), socketArgs);
             if (nudge.ok) {
                 notify(`release blocked (${check.blockers.length}): nudge sent — press prefix+X again when the agent is done`, opts.paneId, socketArgs);
                 logEvent({
@@ -576,11 +597,6 @@ export async function releasePane(opts: ReleaseOptions): Promise<ReleaseOutcome>
         const detail = 'cannot read HEAD';
         notify(`release refused: ${detail}`, opts.paneId, socketArgs);
         return { ...base, action: 'refused', detail };
-    }
-
-    if (opts.dryRun) {
-        notify(`release-ready: ${pane.worktree} (${check.facts.branch ?? 'detached'}) at ${head.slice(0, 12)}`, opts.paneId, socketArgs);
-        return { ...base, action: 'checked', detail: `ready at ${head.slice(0, 12)}` };
     }
 
     // --- confirmation ---------------------------------------------------------

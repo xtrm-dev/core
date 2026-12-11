@@ -23,9 +23,11 @@ import {
 import { buildGitIdentityEnv, resolveGitEmail } from '../core/git-identity.js';
 import { isValidRoleName, resolveLaunchIdentity } from '../core/launch-identity.js';
 import { loadRoleMap, resolveAgentRole } from '../core/identity-roles.js';
-import { readLaunchLedger, taskWithRole } from '../core/session-launch.js';
+import { readPreLossPaneIdentity } from '../core/pre-loss-pin.js';
+import { readLaunchLedger, taskWithRole, writeLaunchLedger } from '../core/session-launch.js';
 import { buildSessionIdentityEnv, resolveCurrentTmuxSessionIdentity } from '../core/session-identity.js';
 import { addPlacementOptions } from '../utils/launch-placement-options.js';
+import { buildRefusedLaunchOutcome, refusalSummaryText, type LaunchRuntime } from '../core/launch-outcome.js';
 import type { WorktreeInfo } from './worktree.js';
 
 /** Last-activity timestamp, for recency ordering. */
@@ -426,7 +428,11 @@ export interface FreshAttachOptions {
     windowName?: string;
     session?: string;
     layout?: string;
+    /** Explicit `--no-follow`: never switch the client to the placed pane (default: launch.json decides). */
+    follow?: boolean;
     parent?: string;
+    /** Structured xtrm.command-outcome.v1 output: attach answers itself, and forwards it to the launcher. */
+    json?: boolean;
     /** Argv after `--`, forwarded verbatim to the runtime (guarded by the launcher). */
     passthrough?: string[];
 }
@@ -444,7 +450,9 @@ export function freshOnlyOptions(opts: FreshAttachOptions & { yolo?: boolean }):
     if (opts.windowName !== undefined) given.push('--window-name');
     if (opts.session !== undefined) given.push('--session');
     if (opts.layout !== undefined) given.push('--layout');
+    if (opts.follow === false) given.push('--no-follow');
     if (opts.parent !== undefined) given.push('--parent');
+    if (opts.json) given.push('--json');
     if (opts.attach === false) given.push('--no-attach');
     if (opts.yolo !== undefined) given.push(opts.yolo ? '--yolo' : '--no-yolo');
     return given;
@@ -536,7 +544,9 @@ export function buildFreshLaunchOptions(
         windowName: opts.windowName,
         session: opts.session,
         layout: opts.layout,
+        follow: opts.follow === false ? false : undefined,
         parent: opts.parent,
+        json: Boolean(opts.json),
         passthrough: opts.passthrough,
         // The attacher's own identity must not travel into the new session.
         identityEnv: attachLaunchEnv(process.env),
@@ -547,6 +557,19 @@ export function buildFreshLaunchOptions(
             dispatcher,
         },
     };
+}
+
+/** One xtrm.command-outcome.v1 refusal on stdout; the runtime is omitted when it is not known yet. */
+function emitAttachRefusal(
+    structured: boolean | undefined,
+    reasonCode: string,
+    summary: string,
+    runtime?: LaunchRuntime,
+): void {
+    if (!structured) return;
+    const outcome = buildRefusedLaunchOutcome({ runtime: runtime ?? 'pi', reasonCode, summary: refusalSummaryText(summary) });
+    if (runtime === undefined) delete outcome.runtime;
+    process.stdout.write(`${JSON.stringify(outcome)}\n`);
 }
 
 export function createAttachCommand(): Command {
@@ -563,6 +586,7 @@ export function createAttachCommand(): Command {
 
         .option('--new-session', 'With --fresh: force a new session')
         .option('--no-attach', 'With --fresh: create the session detached and print session:pane')
+        .option('--json', 'Emit one xtrm.command-outcome.v1 object on stdout (refusals included; with --fresh attach answers --no-attach itself and forwards the flag to the launcher); human text stays on stderr')
         .option('--parent <target>', 'With --fresh: @agent_parent_session of the pane (session name or id)')
         .addHelpText('after', `
 Without --fresh, xt attach resumes the worktree's previous conversation; with --fresh it
@@ -578,10 +602,13 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
             if (!opts.fresh && (freshOnly.length > 0 || extra.length > 0)) {
                 const what = freshOnly.length > 0 ? `${freshOnly.join(', ')} need --fresh` : `unexpected argument${extra.length > 1 ? 's' : ''}: ${extra.join(' ')}`;
                 console.error(kleur.red(`\n  ✗ ${what}\n`));
+                emitAttachRefusal(opts.json, 'fresh_flags_require_fresh', what);
                 process.exit(1);
             }
             if (opts.fresh && !name) {
-                console.error(kleur.red('\n  ✗ --fresh needs the worktree name (no interactive picker for a restart)\n'));
+                const message = '--fresh needs the worktree name (no interactive picker for a restart)';
+                console.error(kleur.red(`\n  ✗ ${message}\n`));
+                emitAttachRefusal(opts.json, 'fresh_name_required', message);
                 process.exit(1);
             }
             const repoRoot = getRepoRoot(process.cwd());
@@ -597,8 +624,13 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
             if (name) {
                 const found = matchWorktree(worktrees, name);
                 if (!found) {
-                    console.error(kleur.red(`\n  ✗ No xt worktree found matching "${name}"\n`));
-                    console.log(kleur.dim('  Run: xt worktree list\n'));
+                    const message = `No xt worktree found matching "${name}"`;
+                    console.error(kleur.red(`\n  ✗ ${message}\n`));
+                    if (opts.json) {
+                        emitAttachRefusal(true, 'worktree_not_found', message);
+                    } else {
+                        console.log(kleur.dim('  Run: xt worktree list\n'));
+                    }
                     process.exit(1);
                 }
                 target = found;
@@ -650,7 +682,9 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                 try {
                     launch = buildFreshLaunchOptions(target, { ...opts, passthrough: extra });
                 } catch (error) {
-                    console.error(kleur.red(`\n  ✗ ${error instanceof Error ? error.message : String(error)}\n`));
+                    const message = error instanceof Error ? error.message : String(error);
+                    console.error(kleur.red(`\n  ✗ ${message}\n`));
+                    emitAttachRefusal(opts.json, 'fresh_launch_options_invalid', message, runtime);
                     process.exit(1);
                 }
                 launch.runtime = runtime === 'pi' ? 'pi' : 'claude';
@@ -660,12 +694,15 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                         process.exit(1);
                     }
                     // --new-session is implied: the Codex launcher always creates its own session.
-                    await launchCodexWorktreeSession({
+                    const codexLaunch: Parameters<typeof launchCodexWorktreeSession>[0] = {
                         role: launch.role, issue: launch.issue, prompt: launch.prompt, model: launch.model,
+                        pane: launch.pane, workers: launch.workers, windowName: launch.windowName,
+                        session: launch.session, layout: launch.layout, follow: launch.follow,
                         attach: launch.attach, window: launch.window, yolo: opts.yolo !== false,
-                        passthrough: extra, existingWorktree: launch.existingWorktree,
+                        json: launch.json, passthrough: extra, existingWorktree: launch.existingWorktree,
                         identityEnv: launch.identityEnv,
-                    });
+                    };
+                    await launchCodexWorktreeSession(codexLaunch);
                 } else {
                     await launchWorktreeSession(launch);
                 }
@@ -689,11 +726,15 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
             if (trusted.ignoredRecordRole) {
                 console.error(kleur.yellow(`  ⚠ the worktree record names role '${trusted.ignoredRecordRole}' but the launch ledger names none or disagrees; ignoring the record's role (pass --role ${trusted.ignoredRecordRole} to restore it)`));
             }
+            // CORE-2812: the pre-loss pin is the last resort for identity the
+            // ledger does not hold — a worktree launched before the ledger existed,
+            // or whose role was set on the pane at runtime. The ledger still wins.
+            const pinIdentity = readPreLossPaneIdentity(holderFromWorktreePath(target.path) ?? '');
             // Review item 1: a role the durable ledger does not name is never
             // restored from the worker's own file. The operator can still ask for
             // it explicitly, and that flag is validated like a launch's --role.
             const requestedRole = parseAttachRole(opts.role) ?? '';
-            const effectiveRole = requestedRole || launch?.role || null;
+            const effectiveRole = requestedRole || launch?.role || pinIdentity?.role || null;
             const launchForRestore: SessionLaunchMeta | null = effectiveRole && effectiveRole !== launch?.role
                 ? { ...(launch ?? {}), role: effectiveRole, task: taskWithRole(launch?.task, effectiveRole) }
                 : launch;
@@ -791,6 +832,21 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                 }
             }
 
+            // CORE-2812: an explicit --role is durable, so the next attach (and the
+            // next server loss) does not depend on this pane surviving. Written
+            // after every identity refusal, so a resume that will not run cannot
+            // leave a role behind for the next one. The ledger is merged, never
+            // replaced: it is the only file attach trusts for identity.
+            if (requestedRole) {
+                const ledger = readLaunchLedger(homedir(), target.path) ?? {};
+                writeLaunchLedger(homedir(), target.path, runtime, {
+                    ...ledger,
+                    role: requestedRole,
+                    requestedRole,
+                    task: taskWithRole(ledger.task ?? launch?.task, requestedRole),
+                });
+            }
+
             console.log(t.bold(`\n  Attaching to ${branch}`));
             console.log(kleur.dim(`  runtime: ${runtime}  (resuming session)`));
             console.log(kleur.dim(`  path:    ${target.path}\n`));
@@ -826,7 +882,7 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
                 launch: launchForRestore,
                 worktreePath: target.path,
                 branch,
-                issue: issue?.ref ?? (record?.issue ?? (record as { bead?: string } | null)?.bead) ?? null,
+                issue: issue?.ref ?? (record?.issue ?? (record as { bead?: string } | null)?.bead) ?? pinIdentity?.issue ?? null,
                 holder: holderFromWorktreePath(target.path),
                 dispatcher: restoredDispatcher.XTRM_DISPATCHER_PARTICIPANT ?? null,
                 // XTRM-1069: a resumed pane's parent session is the session it now

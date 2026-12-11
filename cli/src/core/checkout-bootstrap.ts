@@ -304,16 +304,19 @@ const CREDENTIAL_IN_URL_WITH_COLON = /([a-z][a-z0-9+.-]*:\/\/)[^\s'"]*?:[^\s'"]*
 const CREDENTIAL_IN_URL = /([a-z][a-z0-9+.-]*:\/\/)[^/\s@]*@/gi;
 // Query and form parameters whose name says secret: `?private_token=`,
 // `access_token=`, `#api_key=`, `client_secret=`. The name is split on its
-// separators so `monkey` is not a `key`, while `api_key` still is.
+// separators so `monkey` is not a `key`, while `api_key` still is. A plural
+// part matches its singular form, so `tokens` and `apikeys` are keys too.
 const QUERY_PAIR = /([?&;#>]?)([A-Za-z0-9_.-]+)=([^&\s'"#>]+)/g;
-const SECRET_NAME_PARTS = new Set(['token', 'secret', 'password', 'passwd', 'auth', 'authorization', 'credential', 'credentials']);
-const SECRET_NAME_NAMES = new Set(['key', 'apikey', 'api_key', 'api-key', 'accesstoken', 'access_token']);
+const SECRET_NAME_PARTS = new Set(['token', 'secret', 'password', 'passwd', 'auth', 'authorization', 'credential', 'key']);
+const SECRET_NAME_NAMES = new Set(['apikey', 'api_key', 'api-key', 'accesstoken', 'access_token']);
 
 function isSecretName(name: string): boolean {
-    const parts = name.toLowerCase().split(/[-_.]/);
-    if (parts.some((part) => SECRET_NAME_PARTS.has(part))) return true;
-    if (parts.some((part) => part === 'key')) return true;
-    return SECRET_NAME_NAMES.has(name.toLowerCase());
+    const lower = name.toLowerCase();
+    const parts = lower.split(/[-_.]/);
+    const isSecretPart = (part: string): boolean => SECRET_NAME_PARTS.has(part) || SECRET_NAME_PARTS.has(part.replace(/s$/, ''));
+    return parts.some(isSecretPart)
+        || SECRET_NAME_NAMES.has(lower)
+        || SECRET_NAME_NAMES.has(lower.replace(/s$/, ''));
 }
 
 function redactQueryPairs(text: string): string {

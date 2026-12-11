@@ -1,6 +1,9 @@
 import type { CommandOutcomeAction, CommandOutcomeV1 } from '@xtrm/contracts';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from './tmux-format.js';
 
+export type LaunchRuntime = 'pi' | 'claude' | 'codex';
+export type LaunchPlacement = 'session' | 'window' | 'pane';
+
 export interface DetachedLaunchOutcomeInput {
     runtime: 'pi' | 'claude';
     runtimeVersion: string | null;
@@ -39,12 +42,12 @@ export function checkStructuredLaunchOptions(input: {
     newSession?: boolean;
     /** CORE-2826: an explicit pane target makes a new session unnecessary. */
     targeted?: boolean;
-}): { ok: true } | { ok: false; error: string } {
+}): { ok: true } | { ok: false; reasonCode: string; error: string } {
     if (!input.json) return { ok: true };
-    if (input.attach) return { ok: false, error: '--json requires --no-attach' };
-    if (input.reuse) return { ok: false, error: '--json cannot be combined with --reuse' };
+    if (input.attach) return { ok: false, reasonCode: 'json_requires_no_attach', error: '--json requires --no-attach' };
+    if (input.reuse) return { ok: false, reasonCode: 'json_reuse_conflict', error: '--json cannot be combined with --reuse' };
     if (input.role && input.insideTmux && !input.newSession && !input.targeted) {
-        return { ok: false, error: '--no-attach requires --new-session for role launches inside tmux' };
+        return { ok: false, reasonCode: 'role_requires_new_session', error: '--no-attach requires --new-session for role launches inside tmux' };
     }
     if (input.sessionSlug !== undefined) {
         try {
@@ -52,6 +55,7 @@ export function checkStructuredLaunchOptions(input: {
         } catch (error) {
             return {
                 ok: false,
+                reasonCode: 'invalid_session_slug',
                 error: error instanceof Error ? error.message : 'xtrm.command-outcome.v1: invalid sessionSlug',
             };
         }
@@ -205,10 +209,6 @@ function placementTargetId(
 }
 
 /**
- * A launch refused before it created anything (CORE-2826 review). Only the fields a rejection
- * must state are filled: there is no runtime identity, no worktree and no side effect yet.
- */
-/**
  * The mutation a placement performs. A window and a pane are different resources, so the kind
  * names the one the launch would have created (CORE-2826 review).
  */
@@ -218,11 +218,15 @@ function mutationKind(placement: 'session' | 'window' | 'pane'): string {
     return 'interactive-session.pane-placed';
 }
 
+/**
+ * A launch refused before it created anything (CORE-2826 review). Only the fields a rejection
+ * must state are filled: there is no runtime identity, no worktree and no side effect yet.
+ */
 export function buildRefusedLaunchOutcome(input: {
-    runtime: 'pi' | 'claude';
+    runtime: LaunchRuntime;
     reasonCode: string;
     summary: string;
-    placement?: 'session' | 'window' | 'pane';
+    placement?: LaunchPlacement;
 }): CommandOutcomeV1 {
     assertOutcomeString('reasonCode', input.reasonCode, 64);
     // The schema caps the summary at 240 characters; a refusal states itself inside that.
@@ -241,6 +245,36 @@ export function buildRefusedLaunchOutcome(input: {
         side_effects: [],
         next_actions: [],
     };
+}
+
+/**
+ * One-line refusal text for the outcome `summary`: the schema forbids control characters and
+ * caps the field at 240 characters, while the human reason may be a multi-line git or role error.
+ */
+export function refusalSummaryText(text: string): string {
+    const oneLine = text.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return (oneLine || 'launch refused').slice(0, 240);
+}
+
+/**
+ * Emit the single refusal outcome a `--json` launch owes its caller. Human output stays the
+ * caller's business, so the existing stderr text and exit status are unchanged.
+ */
+export function emitLaunchRefusal(input: {
+    structured: boolean;
+    runtime: LaunchRuntime;
+    reasonCode: string;
+    summary: string;
+    placement?: LaunchPlacement;
+}): void {
+    if (!input.structured) return;
+    const outcome = buildRefusedLaunchOutcome({
+        runtime: input.runtime,
+        reasonCode: input.reasonCode,
+        summary: refusalSummaryText(input.summary),
+        ...(input.placement ? { placement: input.placement } : {}),
+    });
+    process.stdout.write(`${JSON.stringify(outcome)}\n`);
 }
 
 export function buildDetachedLaunchOutcome(input: DetachedLaunchOutcomeInput): CommandOutcomeV1 {

@@ -116,11 +116,13 @@ export function createPiCommand(): Command {
         .option('--reuse', 'With --role + --new-session (or outside $TMUX): if a session named role-<slug>[-<issue>] already exists, attach to it instead of auto-suffixing a fresh one')
         .option('--subordinate', 'Canonical subordinate-coordinator launch: implies --new-session --no-attach and parents the child to the current session. Requires --role; still gets its own worktree and branch')
         .option('--window', 'Open the worker as a detached new window in the caller\'s tmux session (from $TMUX, or the session the placement rule resolves); prints <session>:<pane_id>')
-        .option('--window-name <name>', 'Name the detached tmux window (with --window)')
+        .option('--window-name <name>', 'With --window: name its new window. Alone: place in window <name> of the resolved session, creating it if missing (overflow <name>-2)')
         .option('--pane <target>', 'Split into an existing tmux window (session:window, window name, or pane id)')
         .option('--workers', 'Place in the first workers* window with capacity, or create the next workers window')
+        .option('--no-follow', 'Do not switch the client to the placed pane (default: an interactive targeted launch follows)')
         .option('--session <name>', 'Tmux session used as the placement target')
-        .option('--layout <name>', 'Tmux layout for --pane/--workers (default: tiled)')
+        .option('--layout <name>', 'Tmux layout for --pane, --workers or --window-name (default: tiled)')
+        .option('--dispatcher <participant>', 'Substrate participant to stamp as @agent_dispatcher. Default: this caller\'s SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
         .allowExcessArguments(true)
         .allowUnknownOption(true)
@@ -133,8 +135,26 @@ Passthrough:
 
 Placement defaults may be configured in ~/.xtrm/config/launch.json (or the path
 in XTRM_LAUNCH_CONFIG), for example:
-  { "version": 1, "workersMaxPanes": 4, "placement": { "worker": "workers" } }
-Explicit --pane, --workers, --window, --new-session and --session options win.
+  {
+    "version": 2,
+    "placement": {
+      "lead": "new-window",
+      "worker": "group:workers",
+      "pr-reviewer": "same-window",
+      "dispatched": "same-window",
+      "default": "window"
+    },
+    "groups": { "workers": { "maxPanes": 4, "layout": "tiled" } }
+  }
+A rule is matched by the role you named (--role pr-reviewer), then by that name's
+identity role (reviewer), then "dispatched" when a launched seat starts this launch,
+then "default". Values: same-window (join the dispatcher's window), new-window,
+new-session, group:<name>, window:<name>, pane:<target>, current. A rule the file
+cannot parse is reported and ignored, and the launch keeps its defaults.
+Explicit --pane, --workers, --window, --window-name, --new-session and --session options win.
+A targeted launch from an interactive shell switches to the placed pane unless --no-attach,
+--json or --no-follow is given (launch.json "follow": false also opts out); a dispatch
+never switches the client.
 
 Examples:
   $ xt pi demo --no-attach --prompt 'inspect the failing build' --model openai-codex/gpt-5.6-luna
@@ -169,6 +189,8 @@ Examples:
             workers?: boolean;
             session?: string;
             layout?: string;
+            follow?: boolean;
+            dispatcher?: string;
         }) => {
             // Everything after `--` is forwarded verbatim to pi (with guards
             // enforced in the launcher). This is the primary escape hatch for
@@ -198,6 +220,8 @@ Examples:
                 workers: opts.workers,
                 session: opts.session,
                 layout: opts.layout,
+                follow: opts.follow === false ? false : undefined,
+                dispatcherParticipant: opts.dispatcher,
                 passthrough,
             });
         });

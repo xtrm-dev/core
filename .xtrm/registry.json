@@ -59,7 +59,7 @@
           "version": "0.15.3"
         },
         "worktree-guard.mjs": {
-          "hash": "05534c71eea0d0214182a18f642f35a7ecb5e1463cb48213bca4f167c6adff3e",
+          "hash": "fae614edf9dd2fbd34d5975d2043e41872ca9a0ebf55b4183adaa783625a0d41",
           "version": "0.15.3"
         },
         "worktree-liveness.mjs": {
@@ -214,7 +214,7 @@
           "version": "0.15.3"
         },
         "multiplexing/references/fleet-window-dispatch.md": {
-          "hash": "0900301885c363e0f93346d77a51e3454f9d88baa4bf575a0ede5529a0f82ae8",
+          "hash": "d2d0ceb0172463228c2518b8c88e5cd582a244bff7284f2c74b355cff6e01815",
           "version": "0.15.3"
         },
         "multiplexing/references/handoff.md": {
@@ -1049,7 +1049,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/launching.md": {
-          "hash": "4ba3f6154fa165b8bd967f76bec0896e32fe61628da8321c4402a52554c7ef67",
+          "hash": "f389992f63a938a41b73b2bef5b53d7fae42ccdf819c0dbe0df54b29313ca9f1",
           "version": "0.15.3"
         },
         "project-management/project-management/references/lead.md": {

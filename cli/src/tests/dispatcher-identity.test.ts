@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
     absentDispatcherEnvKeys,
     buildDispatcherEnv,
+    buildDispatcherEnvWithResolution,
     isDispatcherAddress,
     resolveDispatcher,
     resolveDispatcherByParticipant,
@@ -139,6 +140,7 @@ describe('buildDispatcherEnv', () => {
         const base = { startPid: 300, sessionsDir, readProcess, env: {}, tmux: noTmux };
         const out = buildDispatcherEnv('worker-a', {
             ...base,
+            dispatcherParticipant: 'g04z',
             readEnviron: readEnvironOf({ 100: { SUBSTRATE_HOLDER: 'g04z' } }),
         });
         expect(out).toMatchObject({
@@ -168,7 +170,9 @@ describe('buildDispatcherEnv', () => {
         writeSession(100, { name: 'coord', messagingSocketPath: '/run/cc/100.sock' });
         const calls: string[][] = [];
         const out = buildDispatcherEnv('worker-a', {
-            startPid: 300, sessionsDir, readProcess,
+            sessionsDir, readProcess,
+            dispatcherParticipant: 'coord',
+            readEnviron: readEnvironOf({ 100: { SUBSTRATE_HOLDER: 'coord' } }),
             env: { TMUX: '/tmp/tmux-1000/default,1,0', TMUX_PANE: '%5' },
             tmux: (args) => { calls.push(args); return { status: 0, stdout: '$2\n' }; },
         });
@@ -177,6 +181,7 @@ describe('buildDispatcherEnv', () => {
             XTRM_MERGE_GUARD: 'on',
             XTRM_DISPATCHER_NAME: 'coord',
             XTRM_DISPATCHER_ADDRESS: 'uds:/run/cc/100.sock',
+            XTRM_DISPATCHER_PARTICIPANT: 'coord',
             XTRM_PARENT_PANE_ID: '%5',
             XTRM_PARENT_SESSION_ID: '$2',
         });
@@ -190,6 +195,58 @@ describe('buildDispatcherEnv', () => {
         expect('XTRM_PARENT_SESSION_ID' in pane).toBe(false);
         const none = buildDispatcherEnv('w', { ...base, env: { TMUX_PANE: '%5' }, tmux: () => ({ status: 0, stdout: '$2' }) });
         expect(Object.keys(none).sort()).toEqual(['SUBSTRATE_HOLDER', 'XTRM_MERGE_GUARD']);
+    });
+
+    it('CORE-2831: only XTRM_SESSION_SOCKET and a resolvable ancestor still stamp no dispatcher', () => {
+        writeSession(100, { name: 'coord', messagingSocketPath: '/run/cc/100.sock', procStart: '10' });
+        const built = buildDispatcherEnvWithResolution('worker-a', {
+            startPid: 300, sessionsDir, readProcess,
+            readEnviron: readEnvironOf({ 100: { SUBSTRATE_HOLDER: 'g04z' } }),
+            env: { XTRM_SESSION_SOCKET: '/tmp/private.sock' }, tmux: noTmux,
+        });
+        expect(built.resolution.source).toBe('none');
+        expect(built.env).toEqual({ SUBSTRATE_HOLDER: 'worker-a', XTRM_MERGE_GUARD: 'on' });
+        expect(absentDispatcherEnvKeys(built.env)).toContain('XTRM_DISPATCHER_PARTICIPANT');
+    });
+
+    it('CORE-2831: the flag wins over the caller holder and inherited dispatcher values are never read', () => {
+        expect(buildDispatcherEnv('worker-a', {
+            env: {
+                SUBSTRATE_HOLDER: 'env-holder',
+                XTRM_DISPATCHER_NAME: 'inherited',
+                XTRM_DISPATCHER_ADDRESS: 'uds:/old.sock',
+            },
+            tmux: noTmux,
+            dispatcherParticipant: 'flag',
+        })).toEqual({
+            SUBSTRATE_HOLDER: 'worker-a',
+            XTRM_MERGE_GUARD: 'on',
+            XTRM_DISPATCHER_NAME: 'flag',
+            XTRM_DISPATCHER_PARTICIPANT: 'flag',
+        });
+    });
+
+    it('CORE-2831: without a flag the caller SUBSTRATE_HOLDER is the declared dispatcher', () => {
+        expect(buildDispatcherEnv('worker-a', { env: { SUBSTRATE_HOLDER: 'caller' }, tmux: noTmux }))
+            .toMatchObject({ XTRM_DISPATCHER_NAME: 'caller', XTRM_DISPATCHER_PARTICIPANT: 'caller' });
+    });
+
+    it('CORE-2831: a live session enriches the explicit participant, never replaces it', () => {
+        writeSession(100, {
+            name: 'display-name', messagingSocketPath: '/run/cc/100.sock', sessionId: 'sess-explicit',
+        });
+        const built = buildDispatcherEnvWithResolution('worker-a', {
+            sessionsDir, readProcess,
+            dispatcherParticipant: 'explicit',
+            readEnviron: readEnvironOf({ 100: { SUBSTRATE_HOLDER: 'explicit' } }),
+            env: {}, tmux: noTmux,
+        });
+        expect(built.env).toMatchObject({
+            XTRM_DISPATCHER_PARTICIPANT: 'explicit',
+            XTRM_DISPATCHER_NAME: 'display-name',
+            XTRM_DISPATCHER_ADDRESS: 'uds:/run/cc/100.sock',
+        });
+        expect(built.resolution.sessionId).toBe('sess-explicit');
     });
 });
 
@@ -296,16 +353,14 @@ describe('resolveDispatcher D5: an agent ancestor without a socket', () => {
         ]);
     });
 
-    it('buildDispatcherEnv follows D5: the Pi lead name, no address', () => {
-        writeSession(100, { name: 'grand', messagingSocketPath: '/run/cc/100.sock', procStart: '10' });
+    it('buildDispatcherEnv follows the explicit launch input: the named participant, no address', () => {
         expect(buildDispatcherEnv('worker-a', {
-            startPid: 300, sessionsDir, readProcess: readAgentProcess,
-            readEnviron: readEnvironOf({ 200: { SUBSTRATE_HOLDER: 'pi-lead' } }), env: {}, tmux: noTmux,
+            env: {}, tmux: noTmux, dispatcherParticipant: 'pi-lead',
         })).toEqual({
             SUBSTRATE_HOLDER: 'worker-a',
             XTRM_MERGE_GUARD: 'on',
             XTRM_DISPATCHER_NAME: 'pi-lead',
-            // CORE-2727: the socketless lead still contributes its participant.
+            // CORE-2727: the named participant is the identity even without a live session.
             XTRM_DISPATCHER_PARTICIPANT: 'pi-lead',
         });
     });

@@ -1,6 +1,6 @@
 # Agent identity schema
 
-Status: CORE-2801. Scope: tmux pane options and `XTMUX_AGENT_*` environment variables that identify a launched agent.
+Status: CORE-2801, CORE-2831. Scope: tmux pane options and `XTMUX_AGENT_*` environment variables that identify a launched agent.
 
 This document is the single schema. Every pane option has one owner. Only the owner writes the option after launch. All other components read it.
 
@@ -40,7 +40,7 @@ The environment variable of each option is `XTMUX_AGENT_<NAME>`. The launcher de
 | `@agent_task` | Launcher | Launcher | Launch, `xt attach` | Task label (`role:<name>` or free text). |
 | `@agent_parent_session` | Launcher | Launcher | Launch, `xt attach` | tmux session id (`$N`) of the dispatcher. The only authoritative parent source. |
 | `@agent_parent_pane` | Launcher | Launcher | Launch only | tmux pane id (`%N`) of the dispatcher. `xt attach` does not restore it: a pane id does not survive the loss of the pane, so a resumed pane has none. |
-| `@agent_dispatcher` | Launcher | Launcher | Launch, `xt attach` | Substrate participant of the dispatching session (`XTRM_DISPATCHER_PARTICIPANT`). Absent when the participant is unknown; the display name is never used. |
+| `@agent_dispatcher` | Launcher | Launcher | Launch, `xt attach` | Substrate participant of the dispatching session (`XTRM_DISPATCHER_PARTICIPANT`). Launch takes it from `--dispatcher <participant>`, else the caller's own `SUBSTRATE_HOLDER`. Absent when neither exists; never inferred from an ancestor process and the display name is never used. |
 | `@agent_worktree` | `agent-state.sh` after launch | Launcher (seed); `agent-state.sh` | Every state transition | Git worktree root of the pane's working directory. |
 | `@agent_branch` | `agent-state.sh` after launch | Launcher (seed); `agent-state.sh` | Every state transition | Checked-out branch of that worktree. |
 | `@agent_prompt_file` | xtmux picker handoff | Picker handoff only | `handoff` | Pointer to the prompt file of a handoff. Not identity: nothing else writes it. `agent-state.sh` clears it on `off`. |
@@ -84,6 +84,19 @@ Representation: `sb` unsets the option, so none means absent. `agent-state.sh of
 
 A launch unsets every identity key it does not write (`@agent_issue`, `@agent_bead`, `@agent_role`, `@agent_holder`, `@agent_dispatcher`, `@agent_parent_pane`), so a reused pane keeps none of those keys from its previous occupant. Other options (`@agent_task`, `@agent_worktree`, `@agent_branch`, `@agent_state`, `@agent_instance_id`) follow their own owners. A child launched by an agent gets its own `@agent_role`, `@agent_issue` and `@agent_holder`. The launcher never forwards the parent's `XTMUX_AGENT_ROLE`, `XTMUX_AGENT_ISSUE` or `XTMUX_AGENT_HOLDER` to a child. A child without `--role` or `--issue` has those options empty.
 
+### Dispatcher identity
+
+A launch derives `@agent_dispatcher` from explicit input only:
+
+1. `--dispatcher <participant>` when the caller passes it (the runtime commands `xt pi`, `xt claude` and `xt codex` all accept it).
+2. Otherwise the caller's own `SUBSTRATE_HOLDER`, which is the caller's declared identity in Substrate.
+
+No ancestor process is inspected. A host process started under `env -i` with only `XTRM_SESSION_SOCKET` therefore leaves the dispatcher unset rather than naming whichever agent happens to be its parent. Inherited `XTRM_DISPATCHER_*` is not an input either: it names the caller's own dispatcher, not the caller, so re-exporting it would misattribute the new pane.
+
+When the named participant has exactly one live session in `~/.claude/sessions/`, the launcher enriches the display name and address (and the binding's session id) from that record. The participant itself always comes from the explicit input. With no input there is no participant, no name, no address, `@agent_dispatcher` stays unset, and the recorded binding carries no `--dispatcher-*` flag.
+
+`xt identity dispatcher` is separate: it is the diagnostic that walks ancestors from `--pid`/the current process, and it keeps that behavior for external callers. Launch does not call it.
+
 ### Specialists and inherited environment
 
 An in-process specialist has its own role, claim and participant in Substrate. That identity is correct and this schema does not change it. A specialist process can still inherit `XTMUX_AGENT_*` and the pane variables of its launcher. Decisions:
@@ -102,7 +115,7 @@ A pane whose agent process exited is not live. A reader derives the state: when 
 | Variable | Owner | Meaning |
 |---|---|---|
 | `SUBSTRATE_HOLDER` | Launcher | Holder name of the session. Copied to `@agent_holder`. |
-| `XTRM_DISPATCHER_NAME`, `XTRM_DISPATCHER_ADDRESS`, `XTRM_DISPATCHER_PARTICIPANT` | Launcher | Messaging identity of the dispatcher. `XTRM_DISPATCHER_PARTICIPANT` equals `@agent_dispatcher`. |
+| `XTRM_DISPATCHER_NAME`, `XTRM_DISPATCHER_ADDRESS`, `XTRM_DISPATCHER_PARTICIPANT` | Launcher | Messaging identity of the dispatcher. `XTRM_DISPATCHER_PARTICIPANT` equals `@agent_dispatcher` and comes from `--dispatcher`, else the caller's `SUBSTRATE_HOLDER`. Name and address are read from that participant's live session record when one exists. All three are absent when the caller supplied no dispatcher. |
 | `XTRM_PARENT_PANE_ID`, `XTRM_PARENT_SESSION_ID` | Launcher | Equal `@agent_parent_pane` and `@agent_parent_session`. |
 | `XTRM_SESSION_SOCKET` | Launcher | Path of the tmux socket the seat lives on. The placement rule confirms an inherited pane or session id against this socket, so an id is never read on the wrong server. |
 | `XTRM_ROLE` | Launcher | Role used for identity resolution. |
