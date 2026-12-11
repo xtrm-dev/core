@@ -193,14 +193,17 @@ export const claimIn = (commands: readonly string[][]): ClaimWord | null => {
 
 export type MergeWord = { number: string | null }
 
-// The last `gh pr merge [<number|url>]` the line actually runs, if any.
+// The last `gh pr merge [<number|url>]` the line actually runs, if any. A
+// target that starts with '-' is a flag, not a PR: it carries no number, so
+// `gh pr merge --repo=acme/app2` reports a bare merge, never PR #2.
 export const mergeIn = (commands: readonly string[][]): MergeWord | null => {
   let found: MergeWord | null = null
   for (const argv of commands) {
     const words = commandWords(argv)
     if (words[0] !== 'gh' || words[1] !== 'pr' || words[2] !== 'merge') continue
     const target = words[3]
-    found = { number: target ? (/(\d+)\/?$/.exec(target)?.[1] ?? null) : null }
+    const number = !target || target.startsWith('-') ? null : (/(\d+)\/?$/.exec(target)?.[1] ?? null)
+    found = { number }
   }
 
   return found

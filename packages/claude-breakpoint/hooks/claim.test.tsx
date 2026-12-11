@@ -39,19 +39,24 @@ const ok = (data: unknown) => ({
   value: { exitCode: 0, stdout: JSON.stringify({ ok: true, data }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
 })
 
-const issue = (ref: string, holder: string | null, now: number) => ({
-  id: `iss_${ref}`,
-  humanRef: ref,
-  title: `Work on ${ref}`,
-  lifecycleState: 'open',
-  claim: holder ? { holder, expiresAt: now + 30 * MIN, releasedAt: null } : null,
-  operationalContext: { recent: [] },
-  pullRequests: [],
-})
+// A live claim by a holder, an absent claim (null), a claim carrying explicit
+// timestamps, or 'error' for an sb answer sbJson cannot use.
+type ClaimSpec = string | null | { holder: string; expiresAt?: number; releasedAt?: number } | 'error'
+
+const issue = (ref: string, spec: ClaimSpec, now: number) => {
+  const claim =
+    spec === null || spec === 'error'
+      ? null
+      : typeof spec === 'string'
+        ? { holder: spec, expiresAt: now + 30 * MIN, releasedAt: null }
+        : { holder: spec.holder, expiresAt: spec.expiresAt ?? now + 30 * MIN, releasedAt: spec.releasedAt ?? null }
+
+  return { id: `iss_${ref}`, humanRef: ref, title: `Work on ${ref}`, lifecycleState: 'open', claim, operationalContext: { recent: [] }, pullRequests: [] }
+}
 
 // A fake Substrate server: answers each sb call by its verb, and records which
 // issues the mod read.
-const server = (on: Parameters<typeof mock.env>[0], now: number, claims: Record<string, string | null>) => {
+const server = (on: Parameters<typeof mock.env>[0], now: number, claims: Record<string, ClaimSpec>) => {
   const shown: string[] = []
   on('process.run', (_, e) => {
     const verb = e.argv.slice(1, 3).join(' ')
@@ -60,11 +65,16 @@ const server = (on: Parameters<typeof mock.env>[0], now: number, claims: Record<
     if (verb === 'issue show') {
       const ref = e.argv[3] ?? ''
       shown.push(ref)
-      if (claims[ref] === undefined) {
+      const spec = claims[ref]
+      if (spec === undefined) {
         return { value: { exitCode: 1, stdout: '', stderr: `${ref} not found`, isStdoutTruncated: false, isStderrTruncated: false } }
       }
+      if (spec === 'error') {
+        // sb answers, sbJson cannot use the answer.
+        return { value: { exitCode: 0, stdout: JSON.stringify({ ok: false, error: 'store unavailable' }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
 
-      return ok(issue(ref, claims[ref], now))
+      return ok(issue(ref, spec, now))
     }
 
     return ok([])
@@ -115,6 +125,9 @@ test('CORE-2898: a real claim switches only when sb confirms this holder holds i
     'CORE-11': 'bpclaim',
     'CORE-12': 'other',
     'CORE-13': null,
+    'CORE-14': { holder: 'bpclaim', releasedAt: now - MIN },
+    'CORE-15': { holder: 'bpclaim', expiresAt: now - MIN },
+    'CORE-16': 'error',
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -142,6 +155,15 @@ test('CORE-2898: a real claim switches only when sb confirms this holder holds i
   await $.tool.call({ tool: 'Bash', command: 'sb issue claim CORE-13 --holder bpclaim' } as never)
   expect(await bound()).toBe('CORE-11')
   await $.tool.call({ tool: 'Bash', command: 'sb issue claim CORE-404 --holder bpclaim' } as never)
+  expect(await bound()).toBe('CORE-11')
+
+  // A claim this holder released, one that lapsed, and an sb answer the mod
+  // cannot read: all leave the binding alone.
+  await $.tool.call({ tool: 'Bash', command: 'sb issue claim CORE-14 --holder bpclaim' } as never)
+  expect(await bound()).toBe('CORE-11')
+  await $.tool.call({ tool: 'Bash', command: 'sb issue claim CORE-15 --holder bpclaim' } as never)
+  expect(await bound()).toBe('CORE-11')
+  await $.tool.call({ tool: 'Bash', command: 'sb issue claim CORE-16 --holder bpclaim' } as never)
   expect(await bound()).toBe('CORE-11')
 })
 
@@ -189,6 +211,35 @@ test('CORE-2898: a gh pr merge quoted in a prompt is not a break', async ($, on)
   await $.tool.call({ tool: 'Bash', command: "xt claude --prompt 'then run gh pr merge 4321 --squash'" } as never)
   expect(await breaks()).toBeUndefined()
 
+  // The shapes that fooled the old regex, at the hook: a quoted prompt spanning
+  // lines whose next line starts with gh pr merge, a heredoc body line, and a
+  // separator inside a quoted word.
+  const multiline = "xt claude --role w1 --prompt 'Do the two things.\ngh pr merge 4321 --squash\n'"
+  await $.tool.call({ tool: 'Bash', command: multiline } as never)
+  expect(await breaks()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: ["cat > /tmp/note <<'EOF'", 'gh pr merge 77', 'EOF'].join('\n') } as never)
+  expect(await breaks()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: "echo 'a; gh pr merge 5'" } as never)
+  expect(await breaks()).toBeUndefined()
+
   await $.tool.call({ tool: 'Bash', command: 'gh pr merge 4321 --squash' } as never)
   expect(await breaks()).toContain('PR #4321 merged')
+})
+
+test('CORE-2898: a merge target that is a flag reports no PR number', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { SUBSTRATE_ISSUE_REF: 'CORE-1', SUBSTRATE_HOLDER: 'bpclaim', HOME: '/home/t' })
+  server(on, now, { 'CORE-1': 'bpclaim' })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'gh pr merge --repo=acme/app2 --squash' } as never)
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const row = await pane.find({ type: 'Text', text: /Breaks:/ })
+  await pane.unmount()
+
+  // The flag names no PR: a bare merge, never PR #2 from the repo name.
+  expect(row?.text).toContain('PR merged')
+  expect(row?.text).not.toContain('PR #2')
 })

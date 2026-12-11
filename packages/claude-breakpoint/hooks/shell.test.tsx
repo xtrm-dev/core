@@ -15,6 +15,9 @@ test('CORE-2898: a claim named inside a quoted argument is not a command of its 
   expect(claim('echo "sb issue claim CORE-1 --holder me"')).toBeNull()
   expect(claim("sh -c 'sb issue claim CORE-1'")).toBeNull()
   expect(claim('gh pr comment 12 --body "sb issue claim CORE-1"')).toBeNull()
+  // A quoted prompt spanning lines, and a separator inside a quoted word.
+  expect(claim("xt claude --prompt 'Work.\nsb issue claim MMD-1 --holder w1\n'")).toBeNull()
+  expect(claim("echo 'a; sb issue claim MMD-2'")).toBeNull()
 })
 
 test('CORE-2898: a claim named inside a heredoc is not a command of its own', () => {
@@ -47,4 +50,22 @@ test('CORE-2898: a merge named inside a quoted argument is not a command of its 
   expect(merge('gh pr merge 4321 --squash')).toEqual({ number: '4321' })
   expect(merge('gh pr merge https://github.com/acme/app/pull/99')).toEqual({ number: '99' })
   expect(merge('gh pr merge --squash')).toEqual({ number: null })
+})
+
+test('CORE-2898: the shapes that fooled the old merge regex read as quoted text', () => {
+  // A quoted prompt spanning lines: the old regex saw the newline and matched.
+  const multiline = "xt claude --role w1 --prompt 'Do the two things.\ngh pr merge 4321 --squash\n'"
+  expect(merge(multiline)).toBeNull()
+  // A heredoc body line: the old regex saw the newline and matched.
+  expect(merge(["cat > /tmp/note <<'EOF'", 'gh pr merge 77', 'EOF'].join('\n'))).toBeNull()
+  // A separator inside a quoted word: the old regex saw the ';' and matched.
+  expect(merge("echo 'a; gh pr merge 5'")).toBeNull()
+  expect(merge('git commit -m "x; gh pr merge 6"')).toBeNull()
+})
+
+test('CORE-2898: a merge target that starts with - is a flag, not a PR number', () => {
+  expect(merge('gh pr merge --repo=acme/app2')).toEqual({ number: null })
+  expect(merge('gh pr merge --repo=acme/app2 --squash')).toEqual({ number: null })
+  expect(merge('gh pr merge -R acme/app2')).toEqual({ number: null })
+  expect(merge('gh pr merge --auto 4321')).toEqual({ number: null })
 })
