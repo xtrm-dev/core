@@ -16,6 +16,7 @@ import {
   type Verdict,
 } from './policy'
 import { sbJson, sbPlace } from './sb'
+import { claimIn, mergeIn, splitCommands } from './shell'
 import { appendHandoff, candidateIssues, claimedBy, isSafeRef, projectIdOf, readIssue } from './substrate'
 
 const PLUGIN = 'breakpoint'
@@ -524,9 +525,10 @@ export const register: Register = (on, options) => {
     if (e.tool === 'Bash') {
       const cmd = e.command
       const touchesSb = /(^|[\s;&|(])sb\s/.test(cmd)
-      const merge = cmd.match(/(?:^|[;&|(\n])\s*gh\s+pr\s+merge(?:\s+([^\s-]\S*))?/)
+      const words = splitCommands(cmd)
+      const merge = mergeIn(words)
       if (ok && merge) {
-        const n = merge[1]?.match(/(\d+)\/?$/)?.[1]
+        const n = merge.number ?? undefined
         const now = await $.clock.now()
         await addBreaks($, [
           {
@@ -539,12 +541,26 @@ export const register: Register = (on, options) => {
           },
         ])
       }
-      const claim = cmd.match(/\bsb\s+issue\s+claim\s+([A-Za-z0-9._:-]+)/)
-      if (ok && claim?.[1]) {
-        const claimed = claim[1]
-        await update($, refAtom, () => claimed)
+      // Only a claim the line actually runs rebinds the session, and only once
+      // sb confirms this session's holder holds it. A claim named inside a
+      // quoted prompt or a heredoc is text, not a command.
+      const claim = claimIn(words)
+      let switched = false
+      if (ok && claim && isSafeRef(claim.ref)) {
+        const holder = str(await $.env.get('SUBSTRATE_HOLDER')) ?? claim.holder
+        const now = await $.clock.now()
+        const found = holder
+          ? await readIssue($, await placeOf($), claim.ref, now).catch(() => null)
+          : null
+        if (found?.claim && found.claim.holder === holder) {
+          await update($, refAtom, () => claim.ref)
+          await refresh($)
+          // A poll that started before the switch read the old ref.
+          if ((await read($, issueAtom))?.id !== found.id) await refresh($)
+          switched = true
+        }
       }
-      if (touchesSb || merge) void refresh($)
+      if ((touchesSb || merge) && !switched) void refresh($)
     } else if (e.tool.startsWith('mcp__')) {
       const args = e as unknown as Record<string, unknown>
       if (ok && /merge_pull_request$/.test(e.tool)) {
