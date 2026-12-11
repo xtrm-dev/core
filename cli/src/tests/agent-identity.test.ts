@@ -39,7 +39,7 @@ describe('applyPaneOptions', () => {
         const calls: string[][] = [];
         applyPaneOptions('%5', [{ key: '@agent_issue', value: 'CORE-1' }, { key: '@agent_role', value: 'worker' }], (_c, args) => { calls.push(args); });
         const unset = calls.filter(a => a.includes('-u')).map(a => a[a.length - 1]);
-        expect(unset.sort()).toEqual(['@agent_bead', '@agent_dispatcher', '@agent_holder', '@agent_parent_pane']);
+        expect(unset.sort()).toEqual(['@agent_bead', '@agent_dispatcher', '@agent_holder', '@agent_parent_pane', '@agent_parent_window']);
         expect(calls.filter(a => !a.includes('-u')).map(a => a.slice(-2))).toEqual([['@agent_issue', 'CORE-1'], ['@agent_role', 'worker']]);
     });
 });

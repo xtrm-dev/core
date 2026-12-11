@@ -56,13 +56,20 @@ Inside the target session, the existing role rules apply:
 
 | Role rule (`placement` in `launch.json`) | Result inside the target session |
 |---|---|
-| `workers` | A pane in the `workers` window, up to `workersMaxPanes` (default 4), then `workers-2`, `workers-3`, … |
-| `window` | A new window in the target session, named by `--window-name`, else by the seat name. |
+| `same-window` | A pane split into the window the dispatcher's pane lives in (`$TMUX_PANE`, else `XTRM_PARENT_PANE_ID`), so a thread stays in one window. A full window overflows to the same name, numbered (`chains-2`), when `groups["same-window"].maxPanes` is set; by default it never overflows. |
+| `window` / `new-window` | A new window in the target session, named by `--window-name`, else by the seat name. |
+| `group:<name>` | A pane in the first `<name>` window of the pool with capacity, else `<name>-2`, `<name>-3`, … `groups[<name>].maxPanes` decides capacity (default `workersMaxPanes`), `groups[<name>].layout` the layout. |
+| `workers` | The `workers` pool: the same rule with the name `workers`. |
 | `window:<name>` | A pane in the window `<name>` of the target session, created when missing. Like `workers`, the name is a pool base: `<name>` fills first (up to `workersMaxPanes`), then `<name>-2`, `<name>-3`, … A pane already in an existing `<name>` window is split; a missing one is created with `--layout`. |
 | `pane:<target>` | The named pane or window of the target session. |
 | `current` | The caller's own pane. It needs `$TMUX`; without `$TMUX` the launch opens a window in the resolved session, and a new session as the last resort. |
+| `session` | A new session of its own. |
 
-A launch with no placement at all stays in the caller's own pane when `$TMUX` is set. Without `$TMUX` it opens a window in the target session, and creates a new session (silently) when nothing resolved.
+A launch with no explicit flag resolves its rule in one order: `placement[<the role asked for>]` (`--role pr-reviewer`), `placement[<its identity role>]` (`reviewer`), `placement.dispatched` when a launched seat is the caller, then `placement.default`. A launch with no rule at all stays in the caller's own pane when `$TMUX` is set. Without `$TMUX` it opens a window in the target session, and creates a new session (silently) when nothing resolved.
+
+`same-window` is the thread view's rule: a dispatched seat joins the window its dispatcher works in. It falls back to a window of the resolved session when no dispatcher window can be found (no pane identity, a dead pane, an unreachable server), and says why on stderr.
+
+A rule that cannot be honoured, or one the file cannot parse, is reported and ignored; the launch continues with the next rule in the order, never with a silent substitution.
 
 `--window` needs a session, not a client: a caller without `$TMUX` whose session order 2 resolves may use it, and `--window --session <s>` needs neither. `--window-name <name>` on its own means `window:<name>`: it joins or creates that named window in the resolved session. With `--window` it only names the new window.
 
@@ -140,19 +147,32 @@ A `--window` or `--workers` placement resolves its session from the caller's ide
 
 ## Configuration
 
-`~/.xtrm/config/launch.json` (schema version 1). `XTRM_LAUNCH_CONFIG` names a different file.
+`~/.xtrm/config/launch.json` (schema version 1 or 2; version 2 adds `groups`). `XTRM_LAUNCH_CONFIG` names a different file.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "session": "operator",
   "workersMaxPanes": 4,
   "follow": true,
-  "placement": { "worker": "workers", "lead": "window:coordinators" }
+  "placement": {
+    "manager": "new-window",
+    "lead": "new-window",
+    "worker": "group:workers",
+    "pr-reviewer": "same-window",
+    "dispatched": "same-window",
+    "default": "window"
+  },
+  "groups": {
+    "workers": { "maxPanes": 4, "layout": "tiled" },
+    "leads": { "maxPanes": 3, "layout": "even-horizontal" }
+  }
 }
 ```
 
-`session` is optional. When it is absent, a launch outside every session named above creates one session per launch, as before. `follow` is optional and defaults to true; `"follow": false` is the same opt-out as `--no-follow`.
+`session` is optional. When it is absent, a launch outside every session named above creates one session per launch, as before. `follow` is optional and defaults to true; `"follow": false` is the same opt-out as `--no-follow`. A dispatch never follows, even with `follow` on: the client belongs to whoever is watching the dispatcher.
+
+A value the file does not accept (a misspelt rule, a bad `groups` entry) is reported by key on stderr and skipped, so one typo cannot block every launch of every role. The file itself must still parse, and `version` must be 1 or 2.
 
 ## Examples
 

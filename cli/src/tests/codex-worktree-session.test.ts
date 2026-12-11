@@ -612,6 +612,11 @@ describe('Codex worktree launcher', () => {
     it('follows the placed pane for an interactive targeted codex launch (CORE-2851)', async () => {
         const previousTmux = process.env.TMUX;
         process.env.TMUX = '/tmp/seat.sock,4242,0';
+        // This test is the operator at a shell: no seat identity in the caller's environment,
+        // because a dispatched caller never follows (placement v2).
+        const dispatchIdentity = ['SUBSTRATE_HOLDER', 'XTRM_AGENT_NAME', 'XTRM_SESSION_ID', 'XTRM_DISPATCHER_NAME']
+            .map(key => [key, process.env[key]] as const);
+        for (const [key] of dispatchIdentity) delete process.env[key];
         const ownTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
         Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
         try {
@@ -631,6 +636,10 @@ describe('Codex worktree launcher', () => {
             else delete (process.stdout as { isTTY?: boolean }).isTTY;
             if (previousTmux === undefined) delete process.env.TMUX;
             else process.env.TMUX = previousTmux;
+            for (const [key, value] of dispatchIdentity) {
+                if (value === undefined) delete process.env[key];
+                else process.env[key] = value;
+            }
         }
     });
 
