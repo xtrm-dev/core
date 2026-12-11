@@ -1,7 +1,7 @@
 # Lead: one workstream, end to end
 
 Read when you are a lead, or launch, resume or work with one, together with `references/worker.md`. A lead is a session launched with
-`--role lead` (or whose role file says `lead`; name fallback `*-lead`, for example `PROJ-4416-options-lead`): SKILL.md "Who does what", rules 28, 40.
+`--role lead` (or whose role file says `lead`; name fallback `*-lead`, for example `PROJ-4416-options-lead`): SKILL.md "Who does what", rules 1, 40.
 A build lane is a lead. A legacy `*-coord` session with no role file acts as a lead until relaunch, unless `route_roles` names it the manager.
 
 ## Start (first, and after every compaction)
@@ -43,8 +43,8 @@ not what is written down.
    1.8).
 6. Agent count, model each (rule 29), start order.
 
-A `board-helper` specialist or the board helper runs it, not the lead (rule 39): the lead writes the contract and reads only the verdict; a
-per-item board loop is fan-out (rule 26). Output: one `finding` entry on the lead's issue with full text. A finding that moves another workstream
+The board helper (or a `board-helper` specialist, rule 1(d)) runs it, not the lead (rule 39): the lead writes the contract and reads only the verdict; a
+per-item board loop is fan-out (rule 2.2). Output: one `finding` entry on the lead's issue with full text. A finding that moves another workstream
 goes to that lead; one that moves a production GO or a window is a manager item under rule 40. One pass per batch.
 
 ## 4. A contract is a starting point
@@ -78,12 +78,14 @@ Merge-ready means: head SHA pasted from `gh`, checks green on that head, an `xtr
 
 - Pick per batch the count (rule 2.3), model and effort (rule 29) and order, and launch within your cap; the host cap (rule 2.3) is the only
   ceiling above it.
-- Builders: a `worker` specialist by default, kept alive for the next issue of its role (rule 3); an `xt` worker only for what rule 1 lists.
-  Each launch runs the preflight (rule 2; line on the worker's issue). Syntax: `references/launching.md`, "Dispatch a builder".
-- Reviews (rule 44): launch the review of every PR that needs one (not doc-only or service-knowledge-only); keep one `pr-reviewer` specialist
-  alive and give it each new PR. `test-engineer` by scrutiny.
-- Each contract names in VALIDATION its specialist chain (rule 52) and wants the activation ids in the result. A contract listing only deliverables
-  got no specialist use (2026-11-01: six of six).
+- Work stays in your own loop and your workers' loops (rule 1, 2026-12-02). Launch a builder (`worker` specialist, kept alive for the next issue of
+  its role, rule 3; an `xt` worker only where rule 1 lists) for a build that needs its own issue and context. Each launch runs the preflight
+  (rule 2; line on the worker's issue) and names its rule-1 letter. Syntax: `references/launching.md`, "Dispatch a builder".
+- Reviews (rule 44): launch the review of every PR: Claude `pr-reviewer` for substantive code, DeepSeek `pr-reviewer` for docs, guide text, CI-config
+  one-liners and dependency bumps. Keep one `pr-reviewer` open per PR family; every new head and every PARTIAL fix goes to the SAME reviewer as a
+  delta review (`specialist_reply`), never a cold one. It may run bug-hunter probes itself.
+- Each contract names in VALIDATION only the probes that earn their call, each with its rule-1 letter (rule 52), and wants the activation id of each
+  in the result. A probe named with no letter is not attested.
 - Liveness every cycle (`references/launching.md`, "Liveness"): every check ends in an action. The operator answers destructive, privileged or
   unfamiliar prompts; the lead answers a routine prompt only when the operator said that class is allowed, never approves sudo and never relays an
   approval between sessions.
@@ -94,7 +96,8 @@ Merge-ready means: head SHA pasted from `gh`, checks green on that head, an `xtr
 ## Park and wake placement
 When `pm_park.py` wakes a parked lead, it starts `xt attach <worktree> --fresh` in the recorded `session:window` when that window still exists. If the window is gone, omit the explicit target and let `~/.xtrm/config/launch.json` role/default placement choose the destination. Use `--workers` for a worker pane, `--window` for a lead window, or `--pane <session:window|%pane>` for a manager/helper pane; do not manually join panes or apply layouts.
 
-A lead parks itself when its next wake is a known time or event more than about two hours away: tell the manager, write the handoff, then run `pm_park.py park <name> --ref <ref> --role lead (--at <UTC> | --check '<cmd>' --deadline <UTC>) --self --manager-told`. See continuity.md “Park and wake”.
+## Park and wake
+A lead parks itself when its next wake is a known time or event more than about two hours away: tell the manager, write the handoff, then `pm_park.py park ... --self --manager-told` (`references/continuity.md`, "Park and wake").
 
 ## 8. Launching a lead
 

@@ -53,6 +53,6 @@ xt update --apply --repo .  # reconcile
 xt doctor
 ```
 
-The broader managed Pi package baseline (GitNexus, structured-return, subagents, intercom, Claude link, structural search, worktrees, processes, and optional productivity/rendering packages) is defined in Core's Pi runtime registry, not duplicated here.
+The broader managed Pi package baseline (structured-return, subagents, intercom, Claude link, structural search, worktrees, processes, and optional productivity/rendering packages) is defined in Core's Pi runtime registry, not duplicated here.
 
 Retired extension sources may remain temporarily for migration compatibility. Entries in `src/manifest.json.disabled` are not enrolled as active XTRM extensions.

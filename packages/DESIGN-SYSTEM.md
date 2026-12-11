@@ -163,7 +163,7 @@ Injected context, not the operator's words:
 
 - **Narrow tools, one pipeline each.** A tool runs one underlying retrieval or action; the
   client agent composes them. Never one `ask()` monolith. Names are namespaced
-  (`memory_search`, `gitnexus_impact`).
+  (`memory_search`, `ast_grep`).
 - **Deterministic per call, LLM-free inside.** Ranking, filtering and paging belong in the
   tool, not in a prompt inside it.
 - **Two canonical MCP sources**, because Claude and Pi differ: `.xtrm/config/claude.mcp.json`

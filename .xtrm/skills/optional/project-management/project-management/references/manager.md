@@ -27,7 +27,7 @@ current; when the goal document changes, revise the project epic's SUCCESS and o
     specialist already watches; prefer a watcher specialist that messages you only on a finding.
 
 ## Park and wake placement
-The manager orders parks for memory relief: stop idle specialists first, then park waiting leads. Use `pm_park.py park` and let its wake path run `xt attach <worktree> --fresh`; use `pm_park.py list` to verify records and `route_target.py --team` to see the parked line. One Jira comment covers each park batch through the board helper. The parked `session:window` target is reused when live; when it is gone, the role/default in `~/.xtrm/config/launch.json` selects placement. Prefer `--workers` for worker panes and `--pane <session:window|%pane>` for manager/helper panes; do not prescribe manual pane joins or layout commands.
+The manager orders parks for memory relief: stop idle specialists first (never a kept-alive `pr-reviewer` whose PR family is open, rule 44), then park waiting leads. Use `pm_park.py park` and let its wake path run `xt attach <worktree> --fresh`; use `pm_park.py list` to verify records and `route_target.py --team` to see the parked line. One Jira comment covers each park batch through the board helper. The parked `session:window` target is reused when live; when it is gone, the role/default in `~/.xtrm/config/launch.json` selects placement. Prefer `--workers` for worker panes and `--pane <session:window|%pane>` for manager/helper panes; do not prescribe manual pane joins or layout commands.
 
 ## 1. Daily rhythm (UTC)
 
@@ -41,8 +41,8 @@ The manager orders parks for memory relief: stop idle specialists first, then pa
 | Before each window | `date -u`; `/proc/loadavg`, `/proc/pressure/memory`; DRY run; GO/DRY comment on the window's Jira Task | Jira comment |
 | After each window | Data check (specialist or script), Jira transition, journal `result` | check output + comment id |
 | Day boundary and 12:00Z | Window look-ahead: rule-43 check for every window in the next 48 h; each gap gets an issue, owner, due before T-60 and a T-180 re-check (rule 45) | issue refs, re-check times |
-| Every hour | Close sweep for issues with no workstream parent (leads sweep their own): `sb issue list --status in_progress` and `--status open`; close, re-assign or journal a reason for each item older than 48 h without a journal entry (rule 47); answer the board helper's close proposals (rule 54) | counts |
-| 22:17 | Daily report: one `result` entry on the epic (states open count and closed count, rule 47), one comment on the Jira Epic | seq + comment id |
+| Every hour | Close sweep for issues with no workstream parent (leads sweep their own): `sb issue list --status in_progress` and `--status open`; close, re-assign or journal a reason for each item older than 48 h without a journal entry (rule 54); answer the board helper's close proposals (rule 54) | counts |
+| 22:17 | Daily report: one `result` entry on the epic (states open count and closed count, rule 54), one comment on the Jira Epic | seq + comment id |
 | Every hour | Status board: the keeper pass with the cycle's verified facts (SKILL.md rule 14); the `status_board_sync` timer runs on its own | store write |
 
 Stamp times from `date -u` in the same command as the write, never from memory or a local offset such as `+0100`: estimated stamps ran 7 to 15 minutes
@@ -86,16 +86,13 @@ ahead of the host clock (2026-10-28).
 
 ## 6. Workers, specialists, subagents
 
-- Builders are `worker` specialists by default, kept alive for the next issue of their role; `xt` workers only for what SKILL.md rule 1 lists.
-  A new scope gets its own contract (rule 3). Workers never review themselves.
+- Builders work in their own loop (SKILL.md rule 1, 2026-12-02); a `worker` specialist, kept alive for the next issue of its role, or an `xt` worker
+  only where rule 1 allows. A new scope gets its own contract (rule 3). Workers never review themselves.
 - Never use beads or `bd` (legacy Dolt workspace); `bead_id` in tool output is a compatibility alias.
 - Roles:
   - quant-methodologist: ONLY an Agent subagent, Opus for rulings, Sonnet otherwise; never the specialist plugin (small models).
   - Reviews: SKILL.md rule 44; the owning lead launches them. A critical production verification (not a PR review) is a specialist too.
-- Board audit pair (workflow v3 + fact script + majority aggregator), measured 2026-10-22: skill `board-audit`, `scripts/` (`run-audit.sh`;
-  `facts.py --selftest` is the correctness gate; `aggregate.py` the stability measure). 3 runs: 0 verdict flips between approve and reject (2
-  labelling differences, `not_applicable` vs `approve`). Review against `/agentrun-author` and `/typesafe-ai`:
-  the review record in `$PM_LANE_DIR`.
+- Board audit: skill `board-audit` (`run-audit.sh`; `facts.py --selftest` is the correctness gate).
 
 - Specialist supervision: after `specialist_dispatch` read `specialist_status` (never poll in a loop), answer asks with `specialist_reply`, read
   `specialist_result` once settled so the stop hook clears. Give a kept-alive specialist its next issue with `specialist_reply` /
@@ -111,8 +108,8 @@ ahead of the host clock (2026-10-28).
   the dead time: write the contract early, attest it, dispatch when the slot is free; do not wait for the operator to ask.
 - `git fetch origin` before reading files; branch every change from `origin/master`. A change ends on `master` via a PR merged with
   `--match-head-commit`, then `git fetch origin master:master` and re-detach the primary on `origin/stable`.
-- Before any launch call `specialist_list`: most work fits a specialist (worker, pr-reviewer, executor, explorer, debugger, test-runner,
-  sync-docs, service-knowledge-sync). `xt` sessions only for what SKILL.md rule 1 lists.
+- Before any launch name the rule-1 letter (measured overload, parallelism, black-box verification, permission isolation, own tools or prompt) and call
+  `specialist_list`; the lead's hourly audit flags a launch with no letter. `xt` sessions only for what SKILL.md rule 1 lists.
 
 ## 7. Monitoring that the manager arms
 
@@ -188,10 +185,16 @@ republished; a host-load Monitor reporting high/ok transitions only.
 - Never probe an env var by a remembered name: grep the constant in the code and pair the probe with a positive control (11-04).
 - A named peer can be "not reachable": resolve it again (`scripts/route_target.py <role>` or `--team`); still absent means the session is gone:
   relaunch it or tell the operator (11-04; addresses are never stored, 2026-11-13).
+- `sb plan apply` parentKey takes the flat issue id (`$PM_SB_PREFIX-n`), not the locator.
+- A Claude session does not load an MCP server approved after its start, even after `/mcp`: restart or rotate the pane.
+- PR-lane lessons (MMD-3012 seq 420-425): pin runbook commands to the merge commit (`M^1..M`); never cite `~/.cache` scripts in repo docs; a cron
+  acting on a PR re-reads head and base from `gh`; tests assert exact sets against an independent literal.
+- A faster or better way toward the project goal changes the schedule (SKILL.md rule 40): never hand over a stale board; apply every ruling to the
+  Jira windows and Substrate issues before the handoff entry.
 
 ## 15. Merge lists
 
 Judge each PR by draft status, review head against current head, alembic single head, and the FIRST window that carries it to production (stable moves
 only by promotion). Merge each merge-ready record you own (SKILL.md rule 49) when you read it in the lead's journal, or on the lead's message
-when a window is due within 2 h, once its `xtrm-reviewer[bot]` review at the head carries "Ledger check: exit 0" (rule 44, which exempts
-doc-only and service-knowledge-only PRs).
+when a window is due within 2 h, once its `xtrm-reviewer[bot]` review at the head carries "Ledger check: exit 0" (rule 44: Claude reviewer for
+substantive code, DeepSeek reviewer for the rest).

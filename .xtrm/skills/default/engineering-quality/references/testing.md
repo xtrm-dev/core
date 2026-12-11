@@ -33,7 +33,7 @@ For fixes, run:
 
 1. the minimal failing reproduction;
 2. the targeted new/changed tests;
-3. callers or integration tests implicated by GitNexus impact;
+3. callers or integration tests implicated by `codegraph impact` / `codegraph affected`;
 4. the project-required broader checks appropriate to the risk.
 
 Record skipped/unavailable checks honestly. “All tests pass” must not mean “the one test I

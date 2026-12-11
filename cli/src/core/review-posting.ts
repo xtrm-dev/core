@@ -219,6 +219,25 @@ export function parseIssueMarker(text: string): IssueMarker | null {
 }
 
 /**
+ * The marker this module's parser reads, built here so the grammar has one owner
+ * (CORE-2890). Returns null when a value cannot live inside one attribute -
+ * empty, whitespace, or a `>` that would close the comment early - because a
+ * marker the parser cannot read back is worse than no marker: the PR would look
+ * attributed and refuse the review anyway.
+ */
+export function formatIssueMarker(marker: IssueMarker): string | null {
+    const issue = (marker.issue ?? '').trim();
+    const holder = (marker.holder ?? '').trim();
+    const run = (marker.run ?? '').trim();
+    for (const value of [issue, holder, run]) {
+        // `=` would split the attribute at the wrong place (the parser takes the
+        // FIRST `=`, so `holder=a=b` reads as holder "a").
+        if (!value || /[\s<>=]/.test(value)) return null;
+    }
+    return `<!-- xtrm issue=${issue} holder=${holder} run=${run} -->`;
+}
+
+/**
  * A tmux session id, as `XTRM_SESSION_ID` and `XTRM_PARENT_SESSION_ID` carry it
  * (`$0`, `$7`). Every window in that tmux session shares the value, so it names
  * a session and never a worker (CORE-2619).

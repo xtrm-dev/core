@@ -48,7 +48,7 @@ bulk). For one file: full commit messages with bodies (`git log --follow`),
 pending `diff --stat`, and `bd memories` keys for the basename — printed as a
 bounded digest, returning the commit records. Read-only. 0 commits means a
 wrong path. Run it before editing a file, fixing a bug, implementing, or when
-gitnexus flags a file/symbol as critical or medium impact. Successful digests
+a callers/blast-radius check (`codegraph callers` / `codegraph impact`) names the file or symbol. Successful digests
 are also stashed in `_preflight_cache[(repo, path)]` for later cells.
 
 Two more prelude bindings round out the workbench:

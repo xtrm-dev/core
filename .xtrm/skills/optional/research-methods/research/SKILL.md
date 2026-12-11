@@ -27,7 +27,7 @@ claims. Search ranking is candidate discovery, not validation: fetch and inspect
 sources, seek disconfirming evidence, and preserve unresolved contradictions.
 
 Use specialized sources when they are stronger than general semantic search: local
-GitNexus for the current repository, official/current documentation indexes for exact API
+The current repository's code graph (`codegraph`) for local structure, official/current documentation indexes for exact API
 behavior, and public-code search for literal implementation evidence.
 
 Do not copy third-party research skills wholesale into XTRM. Keep credentials and

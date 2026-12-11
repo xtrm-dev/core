@@ -156,7 +156,7 @@ change/state transition
   -> observed alert/user symptom
 ```
 
-Use `/gitnexus` and targeted source reads to verify the code/control/data path. Use the
+Use `/code-graph` and targeted source reads to verify the code/control/data path. Use the
 observability bundle to prove that path executed in the bad window.
 
 Strong evidence includes combinations such as:

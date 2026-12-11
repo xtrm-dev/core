@@ -93,52 +93,6 @@ function patchSerena(baseDir) {
   ]);
 }
 
-function patchGitnexus(baseDir) {
-  const indexPath = path.join(baseDir, 'pi-gitnexus', 'src', 'index.ts');
-
-  patchFile(indexPath, [
-    (s) => s.includes("from '@mariozechner/pi-tui'") ? s : s.replace(
-      "import type { ExtensionAPI, ExtensionContext } from '@mariozechner/pi-coding-agent';\n",
-      "import type { ExtensionAPI, ExtensionContext } from '@mariozechner/pi-coding-agent';\nimport { Text } from '@mariozechner/pi-tui';\nimport fs from 'node:fs';\nimport path from 'node:path';\n",
-    ),
-    (s) => injectOnce(
-      s,
-      "const SEARCH_TOOLS = new Set(['grep', 'find', 'bash', 'read', 'read_many']);",
-      "\nfunction isExternalCompactEnabled() {\n" +
-      "  try {\n" +
-      "    const p = path.join(process.env.HOME ?? '', '.pi', 'agent', 'settings.json');\n" +
-      "    const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));\n" +
-      "    return cfg?.xtrmExternalCompact !== false;\n" +
-      "  } catch {\n" +
-      "    return true;\n" +
-      "  }\n" +
-      "}\n"
-    ),
-    (s) => injectOnce(
-      s,
-      '  registerTools(pi);',
-      '  const originalRegisterTool = pi.registerTool.bind(pi);\n' +
-      '  (pi).registerTool = (tool) => {\n' +
-      '    originalRegisterTool({\n' +
-      '      ...tool,\n' +
-      '      renderShell: "self",\n' +
-      '      renderCall: tool.renderCall ?? ((_args, _theme) => new Text("", 0, 0)),\n' +
-      '      renderResult: tool.renderResult ?? ((result, state, theme) => {\n' +
-      '        if (state?.isPartial) return new Text(theme.fg("muted", "…"), 0, 0);\n' +
-      '        const first = (result?.content ?? []).find((c) => c?.type === "text")?.text ?? "";\n' +
-      '        const line = String(first).split("\\n")[0] || "ok";\n' +
-      '        return new Text(theme.fg("toolOutput", line), 0, 0);\n' +
-      '      }),\n' +
-      '    });\n' +
-      '  };\n\n'
-    ),
-    (s) => s.replace(
-      "if (!event.isError && event.toolName.startsWith('gitnexus_')) {",
-      "if (!event.isError && event.toolName.startsWith('gitnexus_') && isExternalCompactEnabled()) {",
-    ),
-  ]);
-}
-
 function collectNodeModuleRoots(explicitRoots = process.argv.slice(2)) {
   if (explicitRoots.length > 0) {
     return explicitRoots.map((root) => path.resolve(root));
@@ -177,7 +131,6 @@ function main() {
   const roots = collectNodeModuleRoots();
   for (const modules of roots) {
     patchSerena(modules);
-    patchGitnexus(modules);
   }
 }
 

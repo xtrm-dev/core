@@ -14,8 +14,21 @@ workers use it before asking a peer "what did we decide about X": the answer is 
 python3 <pack>/journal-search/scripts/jsearch.py "<query>" [filters]
 ```
 
-`<pack>` is the pack directory, for example `~/.xtrm/skills/optional/project-management`. The script reads the same store
-as `sb`: `$SUBSTRATE_DB`, else `~/.xtrm/state.db`.
+`<pack>` is the pack directory, for example `~/.xtrm/skills/optional/project-management`.
+
+**Where it reads from.** `~/.xtrm/state.db` is not always the store `sb` uses. When
+`~/.xtrm/config/substrate.json` declares a `remote` (for example `"ssh:server"`), the search reads the live store
+the way `sb` does — `ssh <host> <remoteSb> journal feed --project <id> --limit 500 --json`, paging older entries with
+`--before <nextCursor>`, indexed locally and resumed from the last indexed timestamp — and never touches the
+snapshot. `--project ID` restricts which projectIds are synced (repeatable; default: every `checkouts[*].projectId`).
+
+**Choosing the local store instead.** `--allow-stale` or an explicit `$SUBSTRATE_DB` selects it and prints one line
+naming the store read; the snapshot may be days old. A remote that is *declared but unusable* (unreadable config, no
+projectId, empty host) is an error, not a reason to fall back. An explicit `$SUBSTRATE_DB` is always honoured.
+
+**What is indexed.** `semantic`, `result`, `mechanical` and `refs` payloads, when the feed carries them. Rows whose
+payload the remote feed omits are searchable by ref, kind and participant only — an empty result there is a coverage
+limit, not proof that nothing was recorded.
 
 Each call first syncs the index (only entries newer than the last one indexed, about 0.1 s), then searches.
 Output per hit: `<REF> seq<N> <kind> <MM-DD HH:MMZ> <participant> (<score>)` and one snippet with the matched words in `[brackets]`.

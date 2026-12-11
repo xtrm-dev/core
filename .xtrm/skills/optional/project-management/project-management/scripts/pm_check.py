@@ -78,6 +78,7 @@ SETTINGS = [
     ("PM_MATCH_DIRS", True, (), (PM, BA, TK), "extra directories that belong to the project"),
     ("PM_AGENT_HOST_INFO", False, (), (PM, BA), "xtrm agent host info file (default ~/.xtrm/run/agent-host.json)"),
     ("PM_OPERATOR_QUESTION_TURNS", False, (), (PM,), "operator-silent turns before the question reminder"),
+    ("PM_PROMISE_CHECK_TURNS", False, (), (PM,), "turns before the promise reminder (default 15, 0 = off)"),
     ("PM_QUESTION_OWNER", False, (), (PM,), "Status board questions/<owner> doc of this session"),
     ("PM_OPERATOR_INJECTED_PATTERNS", True, (), (PM,), "prompts that are not the operator"),
     ("PM_OPERATOR_QUESTION_REFS", True, (), (PM,), "Substrate refs whose operator blockers the hook watches"),
@@ -92,7 +93,6 @@ SETTINGS = [
     ("PM_POST_COMPACT_NUDGE", True, (), (PM,), "post-compact hook types a resume prompt into the pane (default false)"),
     ("PM_POST_COMPACT_NUDGE_TEXT", False, (), (PM,), "text of the post-compact nudge"),
     ("PM_POST_COMPACT_EXTRA", False, (), (PM,), "private text file appended to the post-compact resume steps"),
-    ("PM_CHECKPOINT_THRESHOLDS", True, (), (PM,), "context fractions of the checkpoint warnings (default [0.70, 0.85])"),
     # board-audit/references/setup.md
     ("PM_JIRA_EPIC", False, (), (BA,), "Jira root epic of the project themes (readiness)"),
     ("PM_PR_SINCE", False, (), (BA,), "earliest PR date of the readiness snapshot"),
@@ -140,11 +140,9 @@ HOOKS = [
     ("action_gate.py", "SessionStart", None, "--event start"),
     ("action_gate.py", "PreToolUse", "Bash|Agent|.*specialist_dispatch", "--event pre"),
     ("action_gate.py", "PostToolUse", "Read", "--event post"),
-    ("checkpoint_warn.py", "PostToolUse", "*", ""),
-    ("checkpoint_warn.py", "UserPromptSubmit", None, ""),
-    ("operator-questions.py", "UserPromptSubmit", None, "--event prompt"),
-    ("operator-questions.py", "Stop", None, "--event stop"),
 ]
+# Hook files the pack no longer ships, and what took their place: a settings entry still naming one is STALE.
+RETIRED_HOOKS = {"checkpoint_warn.py": "the breakpoint mod (breakpoint@xtrm, packages/claude-breakpoint); remove the entry"}
 # Per-project state that two projects must never share: they would overwrite each other.
 UNIQUE_KEYS = ("lane_dir", "state_dir", "status_board_state_dir", "status_board_site", "repo_dir")
 
@@ -273,6 +271,21 @@ def wired_hooks(settings: dict) -> list[bool]:
     return out
 
 
+def retired_hooks(settings: dict) -> list[tuple[str, str]]:
+    """(event, file) for every settings command that still names a retired pack hook."""
+    events = (settings.get("hooks") or {}) if isinstance(settings, dict) else {}
+    out = []
+    for event, groups in events.items():
+        for group in groups if isinstance(groups, list) else []:
+            if not isinstance(group, dict):
+                continue
+            for h in group.get("hooks") or []:
+                cmd = str(h.get("command") or "") if isinstance(h, dict) else ""
+                files = {word.rsplit("/", 1)[-1] for word in cmd.split()}
+                out += [(event, name) for name in RETIRED_HOOKS if name in files]
+    return out
+
+
 def hooks_snippet(entries, pack=None) -> dict:
     """The settings.json `hooks` block for `entries` (HOOKS rows), grouped by event and matcher."""
     block: dict = {}
@@ -306,12 +319,17 @@ def check_hooks() -> int:
         print(f"{'OK     ' if ok else 'MISSING'} hook {name:<22} {args or '(no args)':<16} {where}")
         if not ok:
             missing.append(row)
+    stale = retired_hooks(settings)
+    for event, name in stale:
+        print(f"STALE   hook {name:<22} {'':<16} {event}: no longer shipped; replaced by {RETIRED_HOOKS[name]}")
     if missing:
         print(f"result  {len(missing)} of {len(HOOKS)} hook(s) not wired; merge this into {path} (the pack never edits it):")
         print(json.dumps(hooks_snippet(missing), indent=2))
     else:
         print(f"result  all {len(HOOKS)} pack hooks wired")
-    return 1 if missing else 0
+    if stale:
+        print(f"result  {len(stale)} stale entr{'y' if len(stale) == 1 else 'ies'} for retired hooks in {path}: remove them")
+    return 1 if missing or stale else 0
 
 
 def use_project(name: str | None) -> None:

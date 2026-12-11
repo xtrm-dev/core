@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tool cards: the one source of "which tools you use, when, and how" for each pack role.
 
-Read by pm_session.py (show, tools), the post-compact hook and the checkpoint hook's tools reminder, so the cards never
+Read by pm_session.py (show, tools) and the post-compact hook, so the cards never
 diverge. A card is one line: the tool, when to use it, the command. A project adds its own lines with the setting
 tool_cards_extra ({role or "all": [line]}); the pack holds no instance data.
 
@@ -28,7 +28,7 @@ COMMON = [
     "sb help <group>: before a sb verb you have not used this session",
 ]
 SPECIALISTS = (
-    "specialists: the default for building and reviews (SKILL.md rule 1) -> specialist_list, specialist_dispatch "
+    "specialists: a tool call, not the default; only for a measured context overload, real parallelism, black-box verification, permission isolation or an own tool set, with its rule-1 letter (SKILL.md rule 1) -> specialist_list, specialist_dispatch "
     "{specialist, issue_ref}; give a kept-alive one its next issue with specialist_reply; stop it with specialist_stop_activation "
     "when its role has no queued work"
 )
@@ -45,7 +45,7 @@ CARDS = {
     "lead": [
         "decide and journal: a decision, merge or status goes to your journal (decision, result); message the manager only "
         "for what cannot wait an hour (rule 40)",
-        SPECIALISTS + "; keep one pr-reviewer specialist alive for the PRs of your workstream that need review (rule 44)",
+        SPECIALISTS + "; keep one pr-reviewer open per PR family: every new head and every PARTIAL fix goes to the same reviewer as a delta review (rule 44)",
         "merge: your master-only PRs after the rule-44 review, gh pr merge --match-head-commit <sha> with the memory gate (rule 49)",
         "route_target.py --team: another lead's session name for a cross-workstream question",
         "pm_park.py park: next step over ~2 h away -> tell the manager, hand off, then pm_park.py park <name> --ref <ref> "
@@ -53,7 +53,7 @@ CARDS = {
     ],
     "worker": [
         "your contract: sb issue show <ref>; journal each milestone; close with a result (rule 54)",
-        "specialists named in your VALIDATION: dispatch them and put the activation ids in your result (rule 52)",
+        "probes named in your VALIDATION: dispatch them and put the activation ids in your result; work in your own loop otherwise (rules 1, 52)",
     ],
     "board_helper": [
         "post-guard.py: every Jira comment -> post-guard.py <KEY> <file> --run <WORD> [--mention-first]",
@@ -79,8 +79,8 @@ def cards(role: str) -> list[str]:
     return out
 
 
-def block(role: str, head: str = "TOOLS") -> list[str]:
-    return [f"{head} ({role}): use them; each line says when"] + [f"  - {c}" for c in cards(role)]
+def block(role: str) -> list[str]:
+    return [f"TOOLS ({role}): use them; each line says when"] + [f"  - {c}" for c in cards(role)]
 
 
 def main(argv: list[str]) -> int:

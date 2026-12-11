@@ -20,8 +20,10 @@ A project is work of days or weeks for a team of agent sessions, run for one hum
   closes its issues.
 - A **worker** (one per issue) builds one contract and reports to its lead.
 - The **board helper** (one per project) is the only writer to Jira and the router of the operator's comments.
-- **Specialists** are agents dispatched on an issue and kept alive for the next issue of their role: the default for building (`worker`),
-  reviews (`pr-reviewer`), tests and investigations. `xt` sessions are for work that needs a pane, tmux, `gh` or Jira (SKILL.md rule 1).
+- **Specialists** are agents dispatched on an issue and kept alive for the next issue of their role (`worker`, `pr-reviewer`). The default is fewer,
+  richer agents: work stays in the lead's or worker's own loop, and a specialist is a tool call for a measured context overload, real
+  parallelism, black-box verification or permission isolation (SKILL.md rule 1, operator 2026-12-02). `xt` sessions are for work that needs a pane,
+  tmux, `gh` or Jira.
 
 Everything that matters is recorded in **Substrate** (`sb`): contracts, plans, decisions, questions, evidence, closure.
 **Jira** and the **status board** (a here.now page) are views for the operator. The pack holds no data about your instance:
@@ -140,11 +142,11 @@ The manager's full daily list is `references/manager.md` §1; the lead's is `ref
 | 1. Contract | lead | `sb issue create ... --contract <file>`: problem, scope, success, validation, output; name the goal section |
 | 2. Attest | lead | `sb issue attest <ref> --outcome ready ...`; the issue must show `ready` and `dispatchable` |
 | 3. Preflight | lead | the budget line (load, memory pressure, live agents) within the caps; it goes in the journal |
-| 4. Launch | lead | a `worker` specialist (`specialist_dispatch`, or `specialist_reply` to a kept-alive one); an `xt` worker only by rule 1 |
+| 4. Launch | lead | a `worker` specialist (`specialist_dispatch`, or `specialist_reply` to a kept-alive one); an `xt` worker only by rule 1; the rule-1 letter in the launch entry |
 | 5. Claim | worker | `sb issue claim <ref> --holder <name> --ttl-ms <n>`; renew at every checkpoint |
 | 6. Build | worker | journal one fact per entry; checkpoint at each milestone |
 | 7. Receipt and PR | worker | `sb provenance dispatch` and `allocate`, then `gh pr create` with the issue marker, so the PR links to the issue |
-| 8. Review | lead | rule 44: the kept-alive `pr-reviewer` specialist, at the exact head |
+| 8. Review | lead | rule 44: the `pr-reviewer` kept open for the PR family (Claude for substantive code, DeepSeek for the rest), at the exact head; a delta review by the same reviewer |
 | 9. Merge | lead (master-only PR) or manager (deploys, promotion, several workstreams) | on arrival, with `--match-head-commit` and the memory gate (rule 49) |
 | 10. Result and close | worker or lead | a `result` entry, then `sb issue close --outcome completed`; the close gate checks the PR link rows |
 | 11. Jira Done | board helper | moves the ticket by transition id on the lead's order |
@@ -170,7 +172,7 @@ same-scope follow-up may stay, at most three issues).
   receiver before its next gated command (`action_gate.py`).
 - **Question to the operator:** `pm_question.py add --ref <ref> --q <text> --rec <text>` writes a Substrate blocker and a
   status-board `questions` row; the board helper posts one `@operator` comment. After 5 silent turns the
-  `operator-questions` hook reminds the session.
+  `operator-desk` mod (or, without it, the `operator-questions` hook) reminds the session.
 - **Operator answer on the status board:** it goes to the session that owns the question, else to the manager.
 
 ## 9. Session start, compaction and handover
@@ -182,14 +184,15 @@ same-scope follow-up may stay, at most three issues).
 3. `sb issue resume <ref>`; `sb journal latest <ref> --kind handoff`.
 4. Re-arm monitors and crons from the latest handoff.
 
-**Hooks** (managers and leads in Claude Code; `references/setup.md` §8):
+**Hooks and checkpointing** (managers and leads in Claude Code; `references/setup.md` §8):
 
 | Hook | When | Does |
 |---|---|---|
 | `post_compact.py` | session start, after compaction | role line, common goal, resume steps |
 | `action_gate.py` | before gated commands | blocks until the references are read; shows pending messages once |
-| `checkpoint_warn.py` | at 35 % and 60 % of context; at 70 % and 85 % | the role's tool cards; one `handoff` entry, then compact yourself |
-| `operator-questions.py` | each turn | reminds about an unanswered operator question |
+| `breakpoint` (mod, not a hook) | at a natural break past 40 % of context; at once past 75 % | one `handoff` entry through `checkpoint_and_compact`, then the compaction (`references/continuity.md`) |
+| `operator-desk` (mod; without it `operator-questions.py`) | each turn | reminds about an unanswered operator question |
+| `operator-desk` (mod; without it `promise-check.py`) | on the next prompt (the Python hook: when a turn ends) | reminds once about a promise bound to a time or event with no timer and no journal entry: after 5 turns with the mod (its own setting), after `promise_check_turns` turns with the Python hook |
 
 **Handover** (`references/handover.md`): the outgoing manager settles, collects reports, writes the handoff, launches its
 successor with `--role manager`, hands over crons and the claim on `manager_issue` in order, and exits; the successor reaps
@@ -266,3 +269,9 @@ Common problems:
 - **Launch role:** the `--role` a session was launched with; it is the session's role.
 - **Reap:** close a finished worker's pane by its id after its result is recorded.
 - **Window:** a scheduled production change, a Jira task with label `window`.
+
+## Retired rule numbers (CORE-2866, 2026-12-02)
+
+SKILL.md rule numbers are stable ids; these are gone, with their content moved: 4 and 5 (pointers: `manager.md` §12, §13); 6 (superseded by rules 1 and 52);
+22 (into 31); 25 and 47 (into 54); 26 (into 2.2); 28 (into "Who does what"); 32 (into `worker.md` §4); 38 (into 30); 42 (into 40 and `manager.md` §14);
+46 (into 53). Rewritten: 1, 39, 40, 44, 52. New: 58. Superseded by rule 1 (2026-12-02): the 2026-10-30 rule 39 bullet "every launch prompt loads the specialists skill; heavy reads, test runs and investigations go to specialists" and the rule 35 note that a `model_override` to a Claude model is refused (claude-bridge allow list, 2026-11-13).

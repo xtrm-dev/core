@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from territory_glob import expand_globs
 from .manifest import ClaimManifest, content_hash
 from .taxonomy import Risk, Verdict
 
@@ -190,14 +191,13 @@ def source_fingerprint(base_dir: Path, globs: list[str]) -> str:
     """
     files: dict[str, str] = {}
     seen: set[Path] = set()
-    for pattern in globs:
-        for path in sorted(base_dir.glob(pattern)):
-            if not path.is_file() or path in seen:
-                continue
-            seen.add(path)
-            try:
-                text = path.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            files[path.relative_to(base_dir).as_posix()] = text
+    for path in expand_globs(base_dir, globs):
+        if not path.is_file() or path in seen:
+            continue
+        seen.add(path)
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        files[path.relative_to(base_dir).as_posix()] = text
     return corpus_fingerprint(files)

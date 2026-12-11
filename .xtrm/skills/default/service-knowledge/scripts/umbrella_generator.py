@@ -187,12 +187,13 @@ the human cross-service narrative lives in the protected block below.
 
 ## Cross-Service Health
 
-Navigate cross-service reach with the GitNexus graph (registry globs only tell you
-*which* skill exists, not what a change **touches**):
+Navigate cross-service reach with the code graph (registry globs only tell you
+*which* skill exists, not what a change **touches**). Gate every graph answer on
+`codegraph status --strict` exiting 0:
 
 ```bash
-gitnexus query "<concept>"                 # which service owns an execution flow
-gitnexus impact <symbol> --direction upstream   # blast radius across services
+codegraph explore "<concept>"              # which service owns an execution flow
+codegraph impact <symbol> --depth 2        # blast radius across services
 ```
 
 Per-service runnable health checks live in each service skill's `scripts/health_probe.py`.

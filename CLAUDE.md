@@ -32,7 +32,7 @@
 ## Operating rules
 
 - Release authority on completion: close the claimed Issue through Substrate with a real outcome (`sb issue close --outcome …`), citing validation and Journal evidence; the claim/edit/commit gates still guard edits and commits (`sb help --json` for current syntax).
-- Before editing existing symbols run GitNexus impact (`gitnexus_impact`) when available; before commit, run `gitnexus_detect_changes`.
+- Tool order for code questions: ast-grep first for code shapes, `rg` for prose and literals, CodeGraph only for topology: blast radius ranked by depth, call paths, and change-vs-base impact. Gate every CodeGraph claim on `codegraph status --strict` exiting 0, and state index freshness in the claim. Establish blast radius before editing a shared symbol; never rename a symbol by find-and-replace.
 - Ask before destructive, irreversible, production-impacting, or history-rewriting actions; skip repetitive "Proceed?" confirmations once scope is clear.
 - Run targeted tests/build/typecheck for changed files; fix quality failures before commit.
 - Use the smallest correct change; never simplify away validation, security, accessibility, rollback, or required failure handling.
@@ -48,7 +48,7 @@
 | Contracts, decomposition, board triage, validation planning | `/planning` |
 | Debug, review, test, verify, reduce | `/engineering-quality` |
 | Specialists runtime and role/job lifecycle | `/using-specialists` |
-| Code graph, impact, debugging, refactoring | `/gitnexus` |
+| Code graph, impact, debugging, refactoring | `/code-graph` |
 | Create or improve skills | `/skill-creator` |
 | Discover or import governed skills | `/find-skills` |
 
@@ -66,7 +66,7 @@ Durable work lives in Substrate, not in chat task lists. Runtime-local task plan
 - Full workflow examples + prompt-shaping guidance: `/using-xtrm` on demand for both runtimes.
 - Hook/skill work: `/hook-development`, `/skill-creator`.
 - Worktree launch: `xt claude` — launch Claude Code in a sandboxed worktree; `xt claude --role <specialist>` for an interactive specialist session (e.g. `chain-coordinator`, `pr-reviewer`, `sre-triage`). Coordination and escalation live in `/multiplexing` Pattern 7 and `/using-specialists`.
-- Claude Code notes: use GitNexus before changing existing symbols; prefer targeted reads over full-file dumps. Mandatory GitNexus calls: `gitnexus_impact(...)` before symbol edits, `gitnexus_detect_changes()` before commit.
+- Claude Code notes: prefer targeted reads over full-file dumps. For a symbol you are about to change, establish callers and blast radius with `codegraph callers` / `codegraph impact` on a fresh index (`codegraph status --strict` exit 0); `ast-grep` finds the edit sites when you cannot name the symbol.
 <!-- xtrm:end -->
 
 <!-- BEGIN INJECTED BLOCK -->
@@ -109,8 +109,8 @@ This file is a compact routing guide for Claude Code sessions in `xtrm-tools`. I
 - Specialists are a normal operational surface here. Before specialist work, check `sp --help` and `sp list` / `specialists list` so you know the available roles and current CLI shape.
 - For documentation, service understanding, and project/service context, use the canonical service-skills skill set (`/scope`, `/using-service-skills`) as the primary knowledge substrate.
 - Never commit while an Issue claim is open. Release or close the Issue first.
-- Before editing an existing function, class, or method, run GitNexus impact analysis.
-- Before committing, run `gitnexus_detect_changes()` for scope verification.
+- Before editing an existing function, class, or method, establish callers and blast radius: `codegraph callers <sym>` / `codegraph impact <sym>` on a fresh index.
+- Before committing, run the tests the diff affects: `codegraph affected <changed files>`; a green graph is not a substitute for those tests.
 - Do not edit generated files directly unless the task is explicitly to update generated artifacts.
 - `.xtrm/config/hooks.json` is generated from `policies/*.json`; edit policies and run `npm run compile-policies`.
 - `.xtrm/registry.json` is generated; run `npm run gen-registry` after adding/changing managed assets.
@@ -141,7 +141,7 @@ For full Substrate workflow details, load `/using-xtrm` and use `sb --help`, `sb
 | Skill creation/update | `/skill-creator` |
 | Hook work | `/hook-development` |
 | Service routing | `/scope`, `/using-service-skills` when service territories exist |
-| GitNexus exploration/debug/refactor | matching `/gitnexus-*` skill |
+| Code-graph exploration, impact, refactor | `/code-graph` |
 | Pi long-running commands | `/bg` and the prompt indicator; start with `BashBackground`, watch with `Monitor`, stop with `BackgroundStop` |
 
 ## Project map
@@ -186,12 +186,13 @@ Keep only the commands an agent needs without another manual. Use `--help` for f
 - `sp result <job-id>` — read final output.
 - For orchestration policy, load latest `/using-specialists-*`, preferring `/using-specialists`.
 
-### GitNexus safety
+### Code graph safety
 
-- `gitnexus_impact({ target: "symbolName", direction: "upstream", repo: "xtrm-tools" })` — required before changing existing symbols.
-- `gitnexus_detect_changes({ scope: "all", repo: "xtrm-tools" })` — required before commit / handoff verification.
-- `gitnexus_query({ query: "concept", repo: "xtrm-tools" })` — explore unfamiliar flows before grep-heavy reads.
-- `gitnexus_context({ name: "symbolName", repo: "xtrm-tools" })` — inspect callers/callees/processes.
+- `codegraph status --strict` — exit 0 before any graph-derived claim; otherwise `codegraph sync` or answer without the graph.
+- `codegraph impact <symbol> --depth 2` and `codegraph callers <symbol>` — required before changing a shared symbol **when the repository has a code-graph index**; with no index, say so and use `ast-grep` plus `rg` instead of skipping the check silently.
+- `codegraph affected <changed files>` — required before commit / handoff verification; pair it with the tests actually run.
+- `codegraph node <symbol>` / `codegraph explore '<question>'` — inspect callers/callees/flows before grep-heavy reads.
+- `ast-grep -p '<pattern>' -l <lang>` — the default for structural questions; it needs no index and cannot be stale.
 
 ### Local validation
 
@@ -206,55 +207,10 @@ Keep only the commands an agent needs without another manual. Use `--help` for f
 
 - For non-trivial or multi-step Claude Code work, create and maintain a small internal task plan before proceeding; keep it synchronized with the active Issue and clear/complete it as work progresses.
 - For service/documentation context, route through `/scope` and the canonical service-skills skill set first.
-- Use GitNexus for unfamiliar code execution flows before grepping large trees.
+- For an unfamiliar execution flow, `codegraph explore` or `codegraph node` beats grepping large trees; gate it on `codegraph status --strict`.
 - Use `structured_return` for tests, builds, lint, typecheck, and other quality commands.
 - Run long-running servers/watchers/log tails with `Bash` `run_in_background`; watch them with `Monitor`.
 - Do not create markdown TODO lists for work tracking; use Substrate Issues.
-
-<!-- gitnexus:start -->
-# GitNexus — Code Intelligence
-
-This project is indexed by GitNexus as **core** (16498 symbols, 36702 relationships, 560 execution flows).
-
-> Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
-
-## Always Do
-
-- **MUST run impact before editing.** Use `impact({target: "symbolName", direction: "upstream"})` or `node .gitnexus/run.cjs impact "symbolName" --direction upstream --repo .`; report callers, processes, and risk. Never substitute grep for graph analysis.
-- **MUST analyze graph changes before committing.** Use `detect_changes({scope: "all"})` (MCP) or `node .gitnexus/run.cjs detect-changes --scope all --repo .` (CLI fallback). `partial: true` or `truncated: true` is not a clean check — a zero means unseen, not unaffected; re-run it. For regression review: `detect_changes({scope: "compare", base_ref: "main"})` or `node .gitnexus/run.cjs detect-changes --scope compare --base-ref "main" --repo .`.
-- MUST warn on HIGH/CRITICAL `risk` pre-edit; never use `riskSharedAxes` to waive a HIGH/CRITICAL `risk` warning. Compare File/symbol: MCP File omits axes; Graph-RAG expands File.
-- **MUST treat `risk: UNKNOWN` as unresolved, not as low.** An empty caller set is not evidence the symbol is unused — it can also mean the callers are not resolvable by the index (plain-object property access, dynamic dispatch, cross-language calls). `impact` pairs `UNKNOWN` with a `riskNote` saying so. Confirm with a text search before treating the symbol as safe to change or delete; do not proceed on the strength of a zero.
-- **MUST use `query({search_query: "concept"})` for concepts/flows, `context({name: "symbolName"})` for a named symbol, or `impact` for blast radius, on read-only callers, dependencies, imports, or execution flow.** Graph first; text search only for empty/`UNKNOWN`/literals.
-- For security review, `explain({target: "fileOrSymbol"})` lists taint findings (source→sink flows; needs `analyze --pdg`).
-
-## Never Do
-
-- NEVER edit a function, class, or method before MCP/CLI impact analysis.
-- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis, and never read `UNKNOWN` as an all-clear — it means the walk could not answer, which is the one verdict that requires confirming by other means.
-- NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
-- NEVER commit before MCP/CLI graph change analysis.
-
-## Resources
-
-| Resource | Use for |
-| --- | --- |
-| `gitnexus://repo/core/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/core/clusters` | All functional areas |
-| `gitnexus://repo/core/processes` | All execution flows |
-| `gitnexus://repo/core/process/{name}` | Step-by-step execution trace |
-
-## CLI
-
-| Task | Read this skill file |
-| --- | --- |
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
-
-<!-- gitnexus:end -->
 
 ## OpenWolf rules
 
@@ -271,7 +227,7 @@ This project is indexed by GitNexus as **core** (16498 symbols, 36702 relationsh
 - Runtime skills view is flat `.xtrm/skills/active` (composed) and `~/.xtrm/skills/active` (global); legacy `active/claude` or `active/pi` paths are stale.
 - New skills go under `~/.xtrm/skills/default/<name>/` (global SSOT); run `npm run gen-registry` and validate pack/registry parity.
 - Specialist-owned skills must be edited in the specialists repo first, then vendored into xtrm-tools and shipped to `~/.xtrm/skills/default/`.
-- Pi npm-provided skills (for example GitNexus skills) may need exclusion from Pi runtime views to avoid collisions.
+- Pi npm-provided skills may need exclusion from Pi runtime views to avoid collisions with the managed skill set.
 - Worktrees do not carry ignored dependencies (`node_modules`, `.venv`); run the repo bootstrap inside the worktree when needed.
 - `.xtrm/reports/` is gitignored; use `git add -f` only when a report should be committed.
 - Per-repo `default/` and `optional/` are deprecated; migrate with `xt migrate skills --apply`.

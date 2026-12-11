@@ -66,6 +66,23 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install pytest ruff==0.17.6
+        # Import-time dependencies of the vendored service-knowledge verifier suite.
+        pip install pyyaml markdown-it-py jsonschema
+
+    # The suite existed but nothing ran it: pytest was installed and never invoked,
+    # so a test that exists was never a test that runs. Scope is the verifier suite
+    # only; widening it is a separate job.
+    - name: Run Python tests
+      # SERVICE_KNOWLEDGE_CONSUMER_ROOT keeps the verifier's telemetry out of the
+      # checkout: the CLI smoke tests append to it and would dirty a tracked path.
+      env:
+        SERVICE_KNOWLEDGE_CONSUMER_ROOT: ${{ runner.temp }}/sk-telemetry
+      run: |
+        python -m pytest .xtrm/skills/default/service-knowledge/scripts/verifier/tests -q
+        # journal-search carries its own unittest suite (no pytest fixtures). It runs here
+        # because a test nobody executes is not a test: the earlier gap was a suite that
+        # existed while CI installed pytest and never invoked it.
+        python .xtrm/skills/optional/project-management/journal-search/scripts/test_jsearch.py
 
     - name: Run Linting
       run: |

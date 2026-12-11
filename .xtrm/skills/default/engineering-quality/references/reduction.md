@@ -14,7 +14,7 @@ no change
 
 Before deleting, inlining, merging, or replacing machinery, verify callers, configuration,
 dynamic/string-based uses, persistence/compatibility contracts, and operational recovery
-paths. Use GitNexus plus repository search where appropriate.
+paths. Use `codegraph impact`/`callers` plus repository search where appropriate.
 
 For performance reduction, measure a real hot-path cost before optimizing: repeated I/O,
 N+1 work, redundant reads/parsing, avoidable serialization, unnecessary sequential waits,

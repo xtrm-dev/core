@@ -6,7 +6,8 @@ description: >-
   asks "which agents were open / reopen them / what did I have running", or the
   durable xtmux session snapshot needs interpreting (`xtmux-obs sessions`,
   xtmux.session-snapshot.v1, xt attach into lost worktrees). Also use to verify
-  the snapshot writer (cron) is running BEFORE something is lost. Not for live
+  BEFORE something is lost that the snapshot writer (cron) and the
+  tmux-resurrect/continuum save chain actually work. Not for live
   coordination between running panes (${multiplexing}): /skill:multiplexing —
   not for production incident triage: /skill:sre-ops — not for resuming one's
   own work contracts inside an Issue: /skill:using-xtrm.
@@ -42,6 +43,33 @@ default — xtmux-obs is a `#!/usr/bin/env node` script, so seed the path
 2026-10-05 verified on this host: without the PATH prefix every minute failed
 silently (`env: 'node': No such file or directory`).
 
+## Phase 0b — the tmux save chain (never trust "auto-recovery on")
+
+`@continuum-restore on` restores whatever `~/.local/share/tmux/resurrect/last` holds; it says
+nothing about whether saves ever ran. On this host (2026-11-30) a reboot came back with nothing
+to restore although restore had been on for months. Two failures, both silent:
+
+- **The save job never ran.** tmux-continuum arms its periodic save only as a
+  `#(continuum_save.sh)` job appended to `status-right`. A config that sets `status-format[0]`
+  explicitly makes `status-right` inert, so the job is never evaluated. Check:
+  `tmux show -g status-format | grep -c continuum_save.sh` (must be >= 1) and compare the newest
+  file in the resurrect dir with `tmux show -g @continuum-save-last-timestamp`.
+  Fix: put `#(~/.tmux/plugins/tmux-continuum/scripts/continuum_save.sh)` inside
+  `status-format[0]`; it self-throttles to `@continuum-save-interval` and prints nothing.
+- **`last` poisoned by a dead-server save.** A `Type=forking` user unit without `PIDFile` makes
+  systemd kill the server about a second after boot; `ExecStop=save.sh` then writes an empty
+  snapshot, which becomes `last` because it differs from the previous one. Restore reads zero
+  bytes and silently restores nothing. Check: `stat -L -c %s <resurrect>/last` (0 = poisoned)
+  and `journalctl --user -u tmux.service -b | grep 'no server running'`.
+  Unit shape that works: `Type=oneshot`, `RemainAfterExit=yes`, `ExecStop` guarded by
+  `tmux has-session`.
+
+A fresh server restores `last` itself when `@continuum-restore` is on, no marker file exists in
+`$HOME`, and the server start is within `@continuum-restore-max-delay` (10 s).
+
+Replicating the whole configuration on another machine (plugins, the status-line save hook, the
+boot unit, verification commands): `references/tmux-durable-config.md`.
+
 ## Phase 1 — read the inventory
 
 The goal is everything that was open in the session just before the loss,
@@ -75,7 +103,10 @@ One row per claude/pi transcript: time, kind, id, `LIVE`/`DOWN` (a process
 already runs in that cwd), cwd, last role and the tip of the conversation. A
 last role of `user` means the agent died mid-turn. `DOWN` rows carry the reopen
 command. A session already resumed writes after boot and drops out of the window.
-Procedure details and manual parsing: `references/manual-playbook.md`.
+Every pane started through the xt launcher is recoverable as `xt attach <slug>`:
+the transcript cwd is the worktree, so no pane, window or layout needs
+reconstruction by hand. Procedure details and manual parsing:
+`references/manual-playbook.md`.
 
 ```bash
 scripts/transcript-tips.py --session xtrm-rc   # only rows under dev/core, dev/xtrm, dev/specialists

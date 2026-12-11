@@ -276,6 +276,24 @@ function markerRefusal(args) {
 }
 
 /**
+ * The create's argv with a derived marker appended, or null when derivation is
+ * not possible (CORE-2890). Fail-open like every other check here: no holder, no
+ * runtime session id, no single ref, an existing marker, a --body-file body, or a
+ * slow/absent xt all leave the create exactly as the author wrote it.
+ */
+function deriveMarker(args) {
+  const answer = xtJson(
+    ['identity', 'marker-derive', '--argv', JSON.stringify(args), '--cwd', process.cwd()],
+    markerCheckTimeoutMs(),
+  );
+  if (answer.status !== 0 || !answer.data || answer.data.derived !== true) return null;
+  const next = answer.data.argv;
+  if (!Array.isArray(next) || next.length !== args.length) return null;
+  if (next.some((item) => typeof item !== 'string')) return null;
+  return next;
+}
+
+/**
  * Refuse a write verb whose effective marker carries a tmux session id in run=.
  * One message for create and edit (CORE-2622): the create refusal is pointless
  * if a pr edit can set the same marker a command later. Fail-open on an absent,
@@ -312,7 +330,23 @@ function linkCreatedPr(stdout, args) {
  */
 function createAndLink(real, args) {
   if (args.indexOf('--help') >= 0 || args.indexOf('-h') >= 0) { pass(real, args); return; }
-  refuseBadRun(args, 'create the pull request');
+  // CORE-2890: a create naming one Issue but carrying no marker is born
+  // unreviewable (review-post refuses it, the merge guard refuses the merge), so
+  // write the marker before the create from what the process already knows.
+  // No in-shim shortcut: whether a body already carries a marker is decided by the
+  // fence-aware parser in deriveMarkerArgv, and every cheap approximation (a
+  // substring over the argv, or over the body text) is wrong for a fenced, quoted,
+  // title-only or prose marker. A wrong "already has one" leaves the create
+  // marker-less, which is the defect this step removes (review round 4). The
+  // subprocess is the price; it costs one start per create that carries a body.
+  const derived = deriveMarker(args);
+  if (derived) {
+    // The derived run went through markerRunVerdict already (a tmux id is a skip,
+    // not a marker), so the check would only re-read the line it just wrote.
+    args = derived;
+  } else {
+    refuseBadRun(args, 'create the pull request');
+  }
   const run = spawnSync(real, args, { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
   if (run.error) die('cannot run ' + real + ': ' + run.error.message);
   const out = typeof run.stdout === 'string' ? run.stdout : '';

@@ -21,10 +21,12 @@ Skills location: .xtrm/skills/<pack>/service-skills/services/<service-id>/
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import Any
+from territory_glob import expand_globs  # noqa: E402
 
 SERVICE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-_]{0,63}$")
 SKILLS_ROOT_SUFFIX = Path(".xtrm") / "skills"
@@ -322,7 +324,7 @@ def find_service_for_path(file_path: str, project_root: str | None = None) -> st
     test_path = project_root / file_path_obj if not file_path_obj.is_absolute() else file_path_obj
     for service_id, service_data in registry.get("services", {}).items():
         for pattern in service_data.get("territory", []):
-            for glob_match in Path(project_root).glob(pattern):
+            for glob_match in expand_globs(Path(project_root), [pattern]):
                 if glob_match == test_path:
                     return service_id
             base = pattern.replace("/**/*", "").replace("/**", "").rstrip("/")
@@ -412,7 +414,10 @@ def _kill_process_tree(proc: "subprocess.Popen") -> None:
 
 
 def run_gitnexus_json(args: list[str], timeout: float = 2.0, repo_name: str | None = None) -> dict[str, Any] | list[Any] | None:
-    cmd = ["npx", "gitnexus", *args]
+    # --no-install: an absent CLI must be observable, never fetched. Plain `npx gitnexus`
+    # downloads the package from the registry when it is missing, which is a silent network
+    # install — and the tool this probe asks about is retired (2026-12-01).
+    cmd = ["npx", "--no-install", "gitnexus", *args]
     tool_name = _gitnexus_tool_name(args)
     if tool_name and "--repo" not in args:
         cmd.extend(["--repo", repo_name or _gitnexus_repo_name()])
@@ -449,6 +454,18 @@ def run_gitnexus_json(args: list[str], timeout: float = 2.0, repo_name: str | No
 def is_gitnexus_available(timeout: float = 2.0) -> tuple[bool, str]:
     if os.environ.get("GITNEXUS_DISABLE"):
         return False, "disabled by GITNEXUS_DISABLE"
+    # Resolve the binary before probing: `npx` resolves from the npm cache and a global
+    # install even when the project has none, so a probe alone reported (True, "ok") on a
+    # host where the tool is retired. Absent must be a fact, not an inference.
+    #
+    # Check the same three places `npx --no-install` looks, in the same order: the project's
+    # own node_modules/.bin (normally NOT on PATH), then a global install on PATH.
+    candidates = [
+        Path.cwd() / "node_modules" / ".bin" / "gitnexus",
+        Path(__file__).resolve().parents[4] / "node_modules" / ".bin" / "gitnexus",
+    ]
+    if shutil.which("gitnexus") is None and not any(c.exists() for c in candidates):
+        return False, "absent"
     try:
         probe = run_gitnexus_json(["detect_changes", "--scope", "unstaged"], timeout=timeout)
     except Exception as exc:

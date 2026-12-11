@@ -208,7 +208,7 @@ def extract_promises(text: str) -> list[dict]:
 # ---------------------------------------------------------------- journal side
 def bound_issue(cwd: str) -> str | None:
     """The session's issue: .substrate-issue / SUBSTRATE_ISSUE_REF, else the config's manager_issue / epic for a
-    manager (the same fallback checkpoint_warn.handoff_ref uses; a lead binds its own epic)."""
+    manager (a lead binds its own epic)."""
     ref = common.bound_ref(cwd)
     if ref:
         return ref

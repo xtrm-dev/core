@@ -15,15 +15,11 @@
           "version": "0.15.3"
         },
         "dispatch.mjs": {
-          "hash": "e4e6e53c2279187dcbe6c84817382d50a45b71b5f7ce6b9bb140ccd0cff09331",
-          "version": "0.15.3"
-        },
-        "gitnexus/gitnexus-hook.cjs": {
-          "hash": "8631c7ac403d8a4a224aea6b53db9a2b252af547b0e9722bf5834a9d52089af3",
+          "hash": "5da9007357e60cfc385861c7250d383b34f07223dcb3a245b027d69c2ffd9e20",
           "version": "0.15.3"
         },
         "hook-routing.mjs": {
-          "hash": "a654da51403c1f455b40710a97d22137fd7671e827e539901072363f2d6fe43f",
+          "hash": "8af4e25d97aa85e2531b51e1abc45ff3ebc0d45aae8a8096a0c5ac3a4193e39d",
           "version": "0.15.3"
         },
         "inbox-reminder-stop.mjs": {
@@ -43,7 +39,7 @@
           "version": "0.15.3"
         },
         "README.md": {
-          "hash": "d9692988726cde807d5bc12e1e7df37f74aa4bf1652c13f75c26ad60e90a7af5",
+          "hash": "3b88edcbbc5cd1729a028c7a90d0008a989f4a2d230bae868f9fc1f1511fb4a3",
           "version": "0.15.3"
         },
         "specialists-agent-guard.mjs": {
@@ -97,6 +93,30 @@
       "install_mode": "copy",
       "install_scope": "global",
       "files": {
+        "code-graph/references/cli.md": {
+          "hash": "9bde31bc9209e5646631b0f8ab8f9c11f35fe2634ee52494c5d82e71067ff45a",
+          "version": "0.15.3"
+        },
+        "code-graph/references/debugging.md": {
+          "hash": "c6a69cca89efd2346c934494b2918e7535fc7146374ade97c29e0f645b57cb7f",
+          "version": "0.15.3"
+        },
+        "code-graph/references/exploring.md": {
+          "hash": "f8ee968074bca809cb91b1fa147d11ed40dbaa5e2548cc43794af36824a2aa77",
+          "version": "0.15.3"
+        },
+        "code-graph/references/impact-and-refactoring.md": {
+          "hash": "05b7ce105771588b8a8022de3381f9e05640a1d83288b83d08e3d37a38f92feb",
+          "version": "0.15.3"
+        },
+        "code-graph/references/pr-review.md": {
+          "hash": "b837abeedf3e1cc72093a24d074ca536f5c80c3a89fa7d5f42218934b8242346",
+          "version": "0.15.3"
+        },
+        "code-graph/SKILL.md": {
+          "hash": "6b9b1ee930a60881a691b8d35d7920d6d9d50043d077ac826a7fc971882d051e",
+          "version": "0.15.3"
+        },
         "codemode/references/kernel-mechanics.md": {
           "hash": "8ed79613b827b54f9ff974483c117e96606ec474cb7927fdc5b549b34a0cb035",
           "version": "0.15.3"
@@ -114,11 +134,11 @@
           "version": "0.15.3"
         },
         "engineering-quality/references/causal-debugging.md": {
-          "hash": "097477d5061af6baab68bfe63a8b47c513c70df2762b0d04a443d42045665530",
+          "hash": "d42b1b11de9fa0691ef67641db4e1bb9466d7aa86c47c5c84f32cc56bf7a7a14",
           "version": "0.15.3"
         },
         "engineering-quality/references/kernel-workbench.md": {
-          "hash": "2b47afc64123b6df92ab3e76ecb3b4c1c877a4a01b705810f7be76a707dba2ac",
+          "hash": "c9361b60cf4fd2da2331ed960edaae27a6884c63035bb9f1e031bee3877345e5",
           "version": "0.15.3"
         },
         "engineering-quality/references/planning-tests.md": {
@@ -130,15 +150,15 @@
           "version": "0.15.3"
         },
         "engineering-quality/references/reduction.md": {
-          "hash": "d182122c8d097bf276e8397758060f1cf368b11acbc9c5a36072830778011135",
+          "hash": "ffc7a9075a31c6b24b41f0f9a7009eac4be11c23b14c8352b22e0b4d95b9d2cc",
           "version": "0.15.3"
         },
         "engineering-quality/references/review.md": {
-          "hash": "6e22f1503d8aff69b1e75b8ef04c40ae2702e359b24c8fd83c9af1a21bb50b4f",
+          "hash": "dba5b7065c2577f74caa294f8758d5ff2536a030ffd3943e21408e03b45c1ae0",
           "version": "0.15.3"
         },
         "engineering-quality/references/testing.md": {
-          "hash": "73ada3642e6da0068aa11c15b6560f059f6fbd1be947d4f2f41265494d84da4d",
+          "hash": "e0e3f0be1e64ea551edebf8156d6504f9de2f36c3c8c47959f3f93100ec6c418",
           "version": "0.15.3"
         },
         "engineering-quality/references/verification.md": {
@@ -154,35 +174,11 @@
           "version": "0.15.3"
         },
         "engineering-quality/SKILL.md": {
-          "hash": "fab6ff89903a94e2c7afbd47fd2600fab38c48a0c0c4793b1c792cbac9c35ce4",
+          "hash": "e38553debf418970626d8cb82403f0fa83df6e5dd25a66abcdac8c07d867f784",
           "version": "0.15.3"
         },
         "find-skills/SKILL.md": {
           "hash": "f1bf1874bf430aa18bb39f49c33160dd795e7ef3ab0985bbd151cd734b6dbb20",
-          "version": "0.15.3"
-        },
-        "gitnexus/references/cli.md": {
-          "hash": "f62c5981d7e4f28393cb406e58f03bce9e1e60b429ff303d829cbf64961f4848",
-          "version": "0.15.3"
-        },
-        "gitnexus/references/debugging.md": {
-          "hash": "b86212afa6d32b57805a1acb6aeb7cfe804c3c833cf2c848e83cd1bb2f97c4e4",
-          "version": "0.15.3"
-        },
-        "gitnexus/references/exploring.md": {
-          "hash": "48bbc954f249cb83a5f07f10ffa4743da5df2bb24ef4a5ddb4f8be54b64ff42a",
-          "version": "0.15.3"
-        },
-        "gitnexus/references/impact-and-refactoring.md": {
-          "hash": "2ba1730c4ad5a72060909b0f9bd2ac58c3a391007ef859face979e87a773c1bd",
-          "version": "0.15.3"
-        },
-        "gitnexus/references/pr-review.md": {
-          "hash": "eb795f2657a12926759a609f1ff0d01f9d27b1c0ec95a4623c0a90445a34655d",
-          "version": "0.15.3"
-        },
-        "gitnexus/SKILL.md": {
-          "hash": "03953d8d199be148c0b005784d8a419630a7cc8bc2d825e54e6dffc44f595ade",
           "version": "0.15.3"
         },
         "goal-prompt/references/output-shape.md": {
@@ -314,11 +310,11 @@
           "version": "0.15.3"
         },
         "planning/SKILL.md": {
-          "hash": "81527befceb5a114b244eb65554ffb552cbaa6a8d8d151e2f00dc90432df7617",
+          "hash": "44b910fe1a0b44cb14d32fed5b7dfbab0817167dfafbacdb2dc9c9272c0ee844",
           "version": "0.15.3"
         },
         "README.txt": {
-          "hash": "1fc9be0c7af66125f1dc97b490b28d1bd485c475ab28194a78b388f5083a68dc",
+          "hash": "920f9241d53721de999e00bc05667e67420b4f4e28f7c6cda3536c8238256ce3",
           "version": "0.15.3"
         },
         "service-knowledge/contracts/service_skill_contract.json": {
@@ -330,15 +326,15 @@
           "version": "0.15.3"
         },
         "service-knowledge/install/git-hooks/post_checkout_drift_sweep.py": {
-          "hash": "580f0d64d770ec35b63fd5df03d761e48c8e32cec59dd2dfd38843824f4a4e7f",
+          "hash": "f05f2e7fc6b3878821cf57d479034cbb2727f65b2e1238d9d014a96d129d02da",
           "version": "0.15.3"
         },
         "service-knowledge/install/git-hooks/post_merge_drift_sweep.py": {
-          "hash": "759d59020c8aad3b5e1dfa158bfcc102d464390d1a2271bc9bfb467b39158c69",
+          "hash": "fa7bd062f4e349ec44d5b59579579d9d3617a689e8f08432434c19ead09bad9d",
           "version": "0.15.3"
         },
         "service-knowledge/install/git-hooks/post_rewrite_drift_sweep.py": {
-          "hash": "831e1af0c3237dc95c86df387749bf7e45ff19e69e9422fc966da2acb1864159",
+          "hash": "59604756000a96d0ccfacccc510bf8258079a06b574452f2f574aa6a7c68eefa",
           "version": "0.15.3"
         },
         "service-knowledge/install/git-hooks/skill_staleness.py": {
@@ -358,11 +354,11 @@
           "version": "0.15.3"
         },
         "service-knowledge/references/creating.md": {
-          "hash": "1ef08e777a22ef5aae162473a647f4c51f48b2f9d88b368805aefa4a9908a7ee",
+          "hash": "3409c9b59ed7266db91c399b9020f84fbce9ab42cee47401db45599533667018",
           "version": "0.15.3"
         },
         "service-knowledge/references/routing.md": {
-          "hash": "a19b5656c2a531d3bab55391eef573ce50f990badf6ba8e4d7828b31c971273e",
+          "hash": "c40c86fbb7391ccce4828eaf5e66ee3590d81ddff846270c1f560254bd2ad5a4",
           "version": "0.15.3"
         },
         "service-knowledge/references/script_quality_standards.md": {
@@ -374,19 +370,15 @@
           "version": "0.15.3"
         },
         "service-knowledge/references/updating.md": {
-          "hash": "b401c256c0a6311a74bb3df23d47bd3686928d075715a5f88516e43f7ca8cb16",
+          "hash": "3a1a30f20a296bfb10f38dd521361eb3a79ba1b8a70d31adcc3f31c0e483616e",
           "version": "0.15.3"
         },
         "service-knowledge/references/using.md": {
-          "hash": "8cd29e0cf78be93058e39eb27da630335a246b2faade67b0fe1f422686bab790",
-          "version": "0.15.3"
-        },
-        "service-knowledge/scripts/.xtrm/state/service-knowledge/events.jsonl": {
-          "hash": "d62d1e5f2ca56af8c41298e7473aad0882b472a1b43f73c0a2beea821122b9e0",
+          "hash": "7427cacba8f306b9a3afffcc18d6fc8665a40017b8fefefb3c7adcab686ab6a1",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/bootstrap.py": {
-          "hash": "38a2ea74ed209f56a9114c7c58c3ce9178e9395e5cafa8475b2e91f5ef90f69b",
+          "hash": "0790327304649db9fe501492c180ff5bb99653d11563589b783f88123d4b8219",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/build_territory_index.py": {
@@ -430,11 +422,11 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/deep_dive.py": {
-          "hash": "5774af24f405701ce66536f7b9eeda2268ab908ef412649d85fcc8da4cfbe565",
+          "hash": "6b22d4d32e487c463f0b1b443ed7ad22e3a5a2f99a05df9b1cc1670c5c5010a1",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/drift_detector.py": {
-          "hash": "b1e17eadc145238b447b881cad3f384e9aa450741fbd66171f5a2bec8dd5bcb5",
+          "hash": "42c4d89f080bf15fa2062bfa99e87ad59517c9bdc73e848617c36e4ecb9b5db8",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/hook_prefilter.sh": {
@@ -446,15 +438,15 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/reconcile.py": {
-          "hash": "1dae04ab67c65cb268d63e4d84f9fe712d7a9706355403d4ca9865b6b67617cd",
+          "hash": "5a6a00ce94d4054596febcb547e9b6fe59ead0bdd526c57cb11b39a39bbc4d49",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/scaffolder.py": {
-          "hash": "c4d7f3c000122c6cdf0315ed9b7fa0a9e6196406fc9e23d9d44caa3243f480b4",
+          "hash": "1b16778a38ec3336006b3288f18bf303c8122955d343771d703bff488d10dba2",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/scope.py": {
-          "hash": "2f0f5a4d6f4af4a93e3a4fa5db18e32f5aba87743bafc0105905cccbb2f41cf6",
+          "hash": "1c47bcda9e96b7d5810abb93b7b80c3e79dfe2f1a7c01f882d949cdaad02ce2c",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/skill_activator.py": {
@@ -465,16 +457,20 @@
           "hash": "dd506d14ae725b1b439670bce5a9cb1f7956e0446a2dc04aa8988a63d758637a",
           "version": "0.15.3"
         },
+        "service-knowledge/scripts/territory_glob.py": {
+          "hash": "a32a5fc58db13f1f8d1c58a3ca18a58ee17751d0f8798cde2a45f2edef4ec8f1",
+          "version": "0.15.3"
+        },
         "service-knowledge/scripts/umbrella_generator.py": {
-          "hash": "17dea0d8bbb3aaa687df5de69f6ada2656936c841e29708523c6c60e5bb369e3",
+          "hash": "96b2b788dfd41583b2581e85c4f2e931621108cd66a67cc90e9192a9477054bd",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/__init__.py": {
-          "hash": "94eb073bc4859185e6907e775840c7e58e5f164c013754d4542590a4d47d42b5",
+          "hash": "19f5d17580b74f71345b512c54376e5707fcacb779570d2b611f2aefef1bb90a",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/__main__.py": {
-          "hash": "02cdaae488ed21e89eacb0ea3546d2292c83854240df406b899384253ef304d8",
+          "hash": "db8f628564cc54a4cd4741d36b10a33935527787ef26ae1943fb5462ee4255e9",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/authority.py": {
@@ -498,7 +494,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/gate.py": {
-          "hash": "ab5604b0b63abcc01225ba8186519a24b06b508dec95b2f75ce9f0a40742ed7b",
+          "hash": "4b37306469c4a09b0cc3d25bb026d1b21da56ed44c600416999f838534b40d24",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/manifest.py": {
@@ -510,7 +506,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/source_corpus.py": {
-          "hash": "2a6f24c5ebddce1271937951886f4e853e831030aa9cc5cd68877d59aebab95d",
+          "hash": "68938f60db4e3fee8482ee7f3f23efdcf22a93de7b378d4e026ebc77b1992661",
           "version": "0.15.3"
         },
         "service-knowledge/scripts/verifier/structural_validator.py": {
@@ -526,7 +522,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/SKILL.md": {
-          "hash": "c32a70550617578c7df7e21d6ee0781cd20010d04a38b280de4f98027740fa7a",
+          "hash": "fa21e489f933d73b8119bf888b21753e95e357a6d7f10a433f370db4b803fd33",
           "version": "0.15.3"
         },
         "service-knowledge/VERSION": {
@@ -630,7 +626,7 @@
           "version": "0.15.3"
         },
         "using-specialists/references/monitoring.md": {
-          "hash": "47ead8b37be8dc75fe8334f44249c1de1bd0dc135df173b83467c556a8cd6043",
+          "hash": "d4db7ef9e5b2d1f54d38c865270ea3b6b8bc32bc2d2279c15da80c31b8aaa9af",
           "version": "0.15.3"
         },
         "using-specialists/references/nodes.md": {
@@ -646,7 +642,7 @@
           "version": "0.15.3"
         },
         "using-specialists/references/specialist-definitions.md": {
-          "hash": "e8656980a7a35f6173d25dc2a109e4a03a1fe2cafc57ed6ff94d23e41c076755",
+          "hash": "860a8ce70d56be1875eb41b9257299e5bface6acc3d51e961b2f2b509490d3de",
           "version": "0.15.3"
         },
         "using-specialists/scripts/specialist-definitions/audit-spec-uniformity.mjs": {
@@ -666,7 +662,7 @@
           "version": "0.15.3"
         },
         "using-specialists/SKILL.md": {
-          "hash": "31457ae1ba06e8201dcda0bc22e4807d07632e32cb822f76c9fc7a50dbb2e15d",
+          "hash": "74e8ef13756555cd4eb976d008f789d1368dea080b3d1ba785aebd8cb1c46091",
           "version": "0.15.3"
         },
         "using-xtrm/references/agent-identities.md": {
@@ -682,7 +678,7 @@
           "version": "0.15.3"
         },
         "using-xtrm/SKILL.md": {
-          "hash": "b7310d5d40b84bb66d937bc5b3029cc4356a8a1039417d7a746ae07c9c5bc979",
+          "hash": "19a2546fd4bde6ea74fe4cf0df20461ff78b9f679443279c9608e9a64f6140af",
           "version": "0.15.3"
         }
       }
@@ -917,7 +913,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/r46-apply.py": {
-          "hash": "1c9ab48525709f293a41196066a814fb7a3d2eab7fa36a932a4cddaa51e93cb6",
+          "hash": "40d53e4f0e79966c194eb3f84e49eeee153c504783d138a9b2c4c884cf374dd4",
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/reconcile-answers.py": {
@@ -997,23 +993,19 @@
           "version": "0.15.3"
         },
         "project-management/journal-search/scripts/jsearch.py": {
-          "hash": "7f8b8c689c4c8a0100558706dd61b131c96919bab20e22f5594182bbb2465de8",
+          "hash": "f498ac3fc039fb6ce0ce26ea19477499bc82e16ca2e353b3d28c77716be705a7",
           "version": "0.15.3"
         },
         "project-management/journal-search/SKILL.md": {
-          "hash": "001184f1fc8d5d57fbb27db48b69240a20fdd7316b6c6ae69e709a07a4c54c4b",
+          "hash": "3f75d799ada331197bb09d04570e9c3b7e0afde02a4aff206baf22b51b99f242",
           "version": "0.15.3"
         },
         "project-management/PACK.json": {
-          "hash": "910727adbb81c660b82b7b92de566862de16a8ba29a80f5daa226755d8027e3a",
+          "hash": "7152d9a56cf5be3962d33d0c5b9430054ab43d3ed108b137a3dbbac0572e6c79",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/action_gate.py": {
           "hash": "2145ff7c31cf472c536d126e48d3f8c518469ab084e4cff414cf6e383c897ae3",
-          "version": "0.15.3"
-        },
-        "project-management/project-management/hooks/checkpoint_warn.py": {
-          "hash": "2677662e0347be8c5982334da6ac288ce2054595c209e107783eafeb8b4064e9",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/operator-questions.py": {
@@ -1021,15 +1013,15 @@
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/pm_hook_common.py": {
-          "hash": "df079d6d18f74410cead1e486038bca7f70cdabc1e46a68ab343690b140817f3",
+          "hash": "77765dffe6c40e8ead992ac0288728764ad0bda1bba0631c1dd9120df41f40e5",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/post_compact.py": {
-          "hash": "35af75b0aef5a400ed9ddfd06944a2e7f88f180716f57040004f4c43b0d4b090",
+          "hash": "1dd8807bd6d91380c35a1e2a925755f2b3552b1255b8a1f6ae4e26b65bc5d285",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/promise-check.py": {
-          "hash": "fab90694744bc5f577658e982eb93bf67b07b5fcd81bb5209432801dc1c68eb0",
+          "hash": "9ea377845b6f046e8401bbeaef17d6e801671b4b7b7855d1849b6bda6698cbce",
           "version": "0.15.3"
         },
         "project-management/project-management/references/agentrun.md": {
@@ -1037,31 +1029,35 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/continuity.md": {
-          "hash": "a6361a893ecc45542e2d2b6c10577daa76aa65d499634ac226795685d4b030df",
+          "hash": "cc6674c785b16e1308b4d5ae00c0b01c6eaa6f115203c6d7b63fe0d571d09c29",
+          "version": "0.15.3"
+        },
+        "project-management/project-management/references/eval.md": {
+          "hash": "65c4f43bc23f67e58ae2216066121bcbd79378e9a875c92d05d39c65b7b777db",
           "version": "0.15.3"
         },
         "project-management/project-management/references/handover.md": {
-          "hash": "e3be7d2b309208a7ad3019d5884e27ecaf384a2372aa57c0098a5729aa5a554b",
+          "hash": "64ed83a19eda79ec68fda1bd122e5875a3fdf99125004b6dcb1fa693ea131dbe",
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "fd02233447aa501fba946f76dd4e605f7eefcb73d1e692cd7dede3b15a8cd698",
+          "hash": "2e6ba232d9df9f88fbc81cb8c32a7a5244cbb5a96704688e8278687fd0d6c2e8",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
-          "hash": "911f3716df23ea1cb4b93a61fd1249b12d131ce3b0727fb87fe5c7358fa1cf40",
+          "hash": "3323618899f52ed1b4e0bf1a627bb7d8cc396487e96ace1f82dea11ec84b521e",
           "version": "0.15.3"
         },
         "project-management/project-management/references/launching.md": {
-          "hash": "6702adcec9fdf1a4e3e6e881eaa3737666a174e94f0d52618fd4c81d521a2b26",
+          "hash": "f389992f63a938a41b73b2bef5b53d7fae42ccdf819c0dbe0df54b29313ca9f1",
           "version": "0.15.3"
         },
         "project-management/project-management/references/lead.md": {
-          "hash": "8b096ebd1e680f42b8b99f36df53b1a5779b825954962f383502af5dde697595",
+          "hash": "152e250e018121a477ff1d53199b1ce8e73ebda08c5202a79e42c1ff89449d47",
           "version": "0.15.3"
         },
         "project-management/project-management/references/manager.md": {
-          "hash": "f8e7278672c53d74bcfc882e05dcdd7c3a863c89d70e91dd17166fa4549dcc8c",
+          "hash": "f3a2cc466179ca032b8d113b5d2cad9737bf00718a2302eaff558946c11bb238",
           "version": "0.15.3"
         },
         "project-management/project-management/references/project-start.md": {
@@ -1069,7 +1065,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/setup.md": {
-          "hash": "63549762372e8fc3bf281663f87063b978f45c4f55a07c16cf9eb1be4271c800",
+          "hash": "8a517f7c8470e158d84dd88cdc5a5ddeb73dd542e3479744ad0bc746ce4ca3aa",
           "version": "0.15.3"
         },
         "project-management/project-management/references/substrate.md": {
@@ -1081,7 +1077,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/worker.md": {
-          "hash": "7f9e983cbd58efc2f59d906387f8144e8d895c23f8bee2b617d64c74841b480e",
+          "hash": "a2b1089d7df181aec23397b3f08ce0d5839378d66b84b90063c6c538590ff3d0",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/jira.py": {
@@ -1089,7 +1085,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_check.py": {
-          "hash": "c130f803c8fe56ad0691e60f2684cbf14bccf5700ccf111e639d7dd104d4dcc7",
+          "hash": "2dd0665f723d83fd90fcb921a162c98b2292de45fa5ec8c727529ea61f2f6eb6",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_config.py": {
@@ -1113,7 +1109,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_tools.py": {
-          "hash": "cd229c6afbaaf4e1c05b7678cde3167b5fa8ff20bf5f354312fcb879f6a0f708",
+          "hash": "471de303968494dd2dccefacc36127202eaace2c3df629440daa698c0e728dc1",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_wakes.py": {
@@ -1122,6 +1118,10 @@
         },
         "project-management/project-management/scripts/post-guard.py": {
           "hash": "363cf532be32203b3462ab18d5bb38c1e69968caf70dcb6f0dac738ed18327cb",
+          "version": "0.15.3"
+        },
+        "project-management/project-management/scripts/remove_pm_hooks.py": {
+          "hash": "fc48081ba4ce4592258d73b9fa5bcda4f74caf7b654d4550264da00763d5422d",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/route_target.py": {
@@ -1133,7 +1133,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/SKILL.md": {
-          "hash": "7aff0449b581902356fe737fd7a53d341ca6209b0da300e8291f265e6ada2fb5",
+          "hash": "aff29de36b9c8845eca7d022a175af2c50ea78d44a2a4b3b2804d15a7bd1bbe8",
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/references/integration.md": {
@@ -1173,7 +1173,7 @@
           "version": "0.15.3"
         },
         "research-methods/research/references/exa.md": {
-          "hash": "e270d4da0931e77e42b135e5e8a31783932afc04e9540c7da328f2d93c84e3aa",
+          "hash": "0441765bf99356a5826188e590540bdc9232f1fe3d5c06aec3531680fe6dcf23",
           "version": "0.15.3"
         },
         "research-methods/research/references/fact-checking.md": {
@@ -1185,7 +1185,7 @@
           "version": "0.15.3"
         },
         "research-methods/research/SKILL.md": {
-          "hash": "550827b281410125f743ef4625ff8b4717e039b1f3dbdf7805beb1caabf4c81f",
+          "hash": "5bb72c48693173712d48c9a5659ee4ef46a50fadf58b837f7b5f8726adcc4ff9",
           "version": "0.15.3"
         },
         "security-ops/PACK.json": {
@@ -1252,6 +1252,10 @@
           "hash": "52d20bf327bde4de4b2596dbfd1fe2aa8cb8d1fc8a567a8c0b4c1c452545297a",
           "version": "0.15.3"
         },
+        "session-recovery/session-recovery/references/tmux-durable-config.md": {
+          "hash": "714179d1b0e35e3a56918401ee4db4905cf9ac435ae55d10a6de898cb4682bd7",
+          "version": "0.15.3"
+        },
         "session-recovery/session-recovery/scripts/restore-plan.sh": {
           "hash": "2030a7971fa941968a4f7564c66cf6143632f1d62dea746d2ccfe37fe7e799a9",
           "version": "0.15.3"
@@ -1261,7 +1265,7 @@
           "version": "0.15.3"
         },
         "session-recovery/session-recovery/SKILL.md": {
-          "hash": "8067e420adf6f77bd0ea761c82f5a6606b041523687f9c45375556c309e36a0e",
+          "hash": "ff2806e1091c851e8782f98eb6fed77ee597ac3c150980feaf5a55b5169b6a74",
           "version": "0.15.3"
         },
         "sre-ops/PACK.json": {
@@ -1273,7 +1277,7 @@
           "version": "0.15.3"
         },
         "sre-ops/sre-ops/references/causal-tracing.md": {
-          "hash": "22b8d075c57278b42698bed13976ed24bb8bc694f1116bebe5dca35743320fce",
+          "hash": "3d83486d8d9b45bd8c86ee846448680e2078d2ca05ccc03b8bfdaefd5b907ba0",
           "version": "0.15.3"
         },
         "sre-ops/sre-ops/references/deploy-monitoring.md": {
@@ -1281,7 +1285,7 @@
           "version": "0.15.3"
         },
         "sre-ops/sre-ops/references/incident-response.md": {
-          "hash": "739fb3a13c5889e873838acaef6fe050a470edbd660a87696da4dbdd293b735f",
+          "hash": "592d6ac8118b8f63565259c2bec318282ff85361a5781724f7bbd624fc84482b",
           "version": "0.15.3"
         },
         "sre-ops/sre-ops/references/triage.md": {
@@ -1481,7 +1485,7 @@
           "version": "0.15.3"
         },
         "xtrm-development/hook-development/SKILL.md": {
-          "hash": "3f314d3c051bfb0e5805ba7a67b7984fff9d6afae30f2ce4b64199ba910bdf04",
+          "hash": "ec9e07da9e7a61dc726462a926bcb607419ac889440636074ff5ceea25834652",
           "version": "0.15.3"
         },
         "xtrm-development/PACK.json": {
@@ -1620,11 +1624,11 @@
           "version": "0.15.3"
         },
         "claude.mcp.json": {
-          "hash": "4214ac8a6567a6059096d42fbd22029eb80a8aced828e562d24bb083e0a258a0",
+          "hash": "19e35ab897310dc8db5d7c771da0dfa6746a616aa63c5e7349f94bbaa05eae37",
           "version": "0.15.3"
         },
         "claude.mcp.optional.json": {
-          "hash": "6cf39ec4a4cf6096a8108c883456c80bd45f0d37430f9403ea44aea1590f4d5c",
+          "hash": "4171f02e7042826c71620d9083b06b59a322969115bf35b22254eacb06c69b0c",
           "version": "0.15.3"
         },
         "hooks.json": {
@@ -1632,15 +1636,15 @@
           "version": "0.15.3"
         },
         "instructions/agent-contract.md": {
-          "hash": "4554444a588e6685548efe1933ef3c3a69641124f9af9ae3f0c1b09ffa40df40",
+          "hash": "7ff6ec23267012c94751d628c0aef72c1c9c372bc487493c0d274fcaa1e3fb1d",
           "version": "0.15.3"
         },
         "instructions/agents-top.md": {
-          "hash": "231d69203d2a6f0ffd8a653ba345362e3d4771d59c80c6d70a32ba4680382f79",
+          "hash": "1786b9e4b2523aa021e43390ea0fa245b22ddf5f8febc5f3d219f9adcb391988",
           "version": "0.15.3"
         },
         "instructions/claude-top.md": {
-          "hash": "395018a1724cee83b9a6f77f611907f06470da4a97e35529eb30d96c8ca2740c",
+          "hash": "31048f092934d7f53084eed9380687e217b6fe29237cee4bc9a8ce51a008446a",
           "version": "0.15.3"
         },
         "instructions/global-system-prompt.md": {
@@ -1652,7 +1656,7 @@
           "version": "0.15.3"
         },
         "pi.mcp.json": {
-          "hash": "78223cddf447571adb9dba1a1a5bf223065fa68d975d868eac85f5e691dc0757",
+          "hash": "1ef39c9ea5978c0714a32e0ccaa76e7d960f4957f0df30c14b3b3ee6d695a6a8",
           "version": "0.15.3"
         },
         "pi/auth.json.template": {
@@ -1660,7 +1664,7 @@
           "version": "0.15.3"
         },
         "pi/install-schema.json": {
-          "hash": "e27731f5355e16d165fe4fc616b0613b0f84af65b42528a1f9d390cf8399effd",
+          "hash": "c67a2f6cdc4699d1921cf4b78623e5440881918d18a924731ebb8b75008c92ae",
           "version": "0.15.3"
         },
         "pi/models.json.template": {
@@ -1672,7 +1676,7 @@
           "version": "0.15.3"
         },
         "pi/settings.json.template": {
-          "hash": "35acfe758a6f9df707033f4bca378a9a68ba07c321cbd3538ac6196588a84fff",
+          "hash": "ee5d298730cb969aafb847d8e337a1d0adba5f599d196e13518178cdc660d1d9",
           "version": "0.15.3"
         },
         "README.md": {
@@ -1690,9 +1694,9 @@
     "version": 2,
     "digest": "git-blob-sha1",
     "source": {
-      "kind": "repo",
-      "ref": "346eea1d6a758e3386fe53b8384d8d83aeb41b01",
-      "resolved_sha": "346eea1d6a758e3386fe53b8384d8d83aeb41b01",
+      "kind": "ref",
+      "ref": "1f35f4e1793e30195a2de92c1d1f4a398bb29ff6",
+      "resolved_sha": "1f35f4e1793e30195a2de92c1d1f4a398bb29ff6",
       "repo_path": "../specialists",
       "source_path": "config/skills"
     },
@@ -1712,16 +1716,16 @@
         "references/issue-contracts.md": "635cd6930d0aee03656108d24f278782123844b5",
         "references/kpi.md": "93caf443c4f3d19f824b4ebbec133a902addb520",
         "references/merge-and-integration.md": "730f8e3bb85754ee14e1ea1d1c48cb24f7650ce7",
-        "references/monitoring.md": "d89916dcc6c4c796b571a8913e8f1e43bc173969",
+        "references/monitoring.md": "8d469dbcba9f2686c9a03d7376d8a3724a9fe5c8",
         "references/nodes.md": "8f1ada01a2940601fe758757d0ab1bfe0a7b6e60",
         "references/registry-and-locations.md": "2eda7aae1c140d63d94d02d403604d2fbfef4d4f",
         "references/script-class.md": "243b58d36f26d2f775a63905763fb10d06b3b99a",
-        "references/specialist-definitions.md": "9da12390a2e779618854ed75f6326e0a84593b8b",
+        "references/specialist-definitions.md": "5ad80c935b4cff03f3aa87649f2406c1ec894de3",
         "scripts/specialist-definitions/audit-spec-uniformity.mjs": "72bc5772d8fc4f8afdd323668bac6db5ed75582c",
         "scripts/specialist-definitions/resolve-specialists-root.mjs": "6bd6a3593e4ce89f39a3024d35f7033e78858397",
         "scripts/specialist-definitions/scaffold-specialist.ts": "e993d46432492429b72ccac5ac498813026013af",
         "scripts/specialist-definitions/validate-specialist.ts": "19f298eae0e0dbc809d0fa6ac282bf204cec1d4c",
-        "SKILL.md": "183e4840ac8f645a3b9d439bab37ea2afba785a1"
+        "SKILL.md": "5d9a11a73e9d5879dffa94cc629bbdf570b3ee3d"
       }
     }
   }

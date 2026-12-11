@@ -15,6 +15,8 @@ from pathlib import Path
 
 import yaml
 
+from territory_glob import expand_globs
+
 _COMPOSE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 
 
@@ -31,19 +33,18 @@ class SourceCorpus:
     def from_globs(cls, base_dir: Path, globs: list[str]) -> "SourceCorpus":
         corpus = cls(base_dir=base_dir)
         seen: set[Path] = set()
-        for pattern in globs:
-            for path in sorted(base_dir.glob(pattern)):
-                if not path.is_file() or path in seen:
-                    continue
-                seen.add(path)
-                rel = path.relative_to(base_dir).as_posix()
-                try:
-                    text = path.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                corpus.files[rel] = text
-                if path.name.lower() in _COMPOSE_NAMES:
-                    corpus._absorb_compose(rel, text)
+        for path in expand_globs(base_dir, globs):
+            if not path.is_file() or path in seen:
+                continue
+            seen.add(path)
+            rel = path.relative_to(base_dir).as_posix()
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            corpus.files[rel] = text
+            if path.name.lower() in _COMPOSE_NAMES:
+                corpus._absorb_compose(rel, text)
         return corpus
 
     def _absorb_compose(self, rel: str, text: str) -> None:

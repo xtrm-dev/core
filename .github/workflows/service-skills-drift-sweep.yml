@@ -88,7 +88,7 @@ on:
         type: string
         default: 'moonshotai/kimi-k2.6'
       specialists-stall-timeout-ms:
-        description: 'Override for service-skills-sync.execution.stall_timeout_ms. Upstream specialist default of 120000 fires on real-drift workloads (xtrm-efa2a market-data run 28118772361 stalled at 120s even with the non-:thinking model). 600000 (10min) accommodates the multi-phase Serena+gitnexus tool-call architecture. Pre-step seeds this via sp edit --global; codex-side default bump tracked separately.'
+        description: 'Override for service-skills-sync.execution.stall_timeout_ms. Upstream specialist default of 120000 fires on real-drift workloads (xtrm-efa2a market-data run 28118772361 stalled at 120s even with the non-:thinking model). 600000 (10min) accommodates the multi-phase Serena+graph tool-call architecture. Pre-step seeds this via sp edit --global; codex-side default bump tracked separately.'
         type: number
         default: 600000
       # ─── Deprecated nano-gpt-* aliases (xtrm-g5hk2) ─────────────────────

@@ -14,7 +14,7 @@ incident contract
   -> deploy/provenance lane
        artifact -> commit -> PR -> Bead/worker -> original intent
   -> source/data-flow lane
-       GitNexus + targeted source confirmation
+       code graph + targeted source confirmation
   -> coordinator synthesis
        one causal graph + confidence / competing hypotheses
   -> remediation contract

@@ -82,7 +82,7 @@ older assumption elsewhere. Understand why the change existed before undoing it.
 
 ## Phase 3 — trace code/data/control flow
 
-Use `/gitnexus` plus targeted source reads to connect candidate changes to the symptom.
+Use `/code-graph` (`codegraph callers`, `codegraph node`) plus targeted source reads to connect candidate changes to the symptom.
 
 ```text
 query error/symptom
@@ -137,7 +137,7 @@ Once cause is confirmed:
 3. preserve valid intent of the change that introduced/exposed the regression;
 4. re-run the original failing case;
 5. run affected regression/integration checks;
-6. inspect GitNexus blast radius for shared-symbol changes;
+6. inspect blast radius for shared-symbol changes (`codegraph impact <sym>`);
 7. record the causal chain in durable work.
 
 A useful root-cause note:
@@ -157,7 +157,7 @@ Regression proof:
 
 Measure before optimizing. Compare current bad state with a known-good baseline and trace
 the changed hot path. Use language/runtime profilers when needed, then correlate the
-hotspot with recent commits and callers via GitNexus. A slower release plus nearby commit
+hotspot with recent commits and callers (`codegraph callers`). A slower release plus nearby commit
 is correlation until profile/control-flow evidence explains the cost.
 
 ## Stop conditions

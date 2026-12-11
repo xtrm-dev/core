@@ -41,7 +41,7 @@ class Hooks(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("absent", out)
         self.assertEqual(out.count("MISSING hook"), len(pm_check.HOOKS))
-        self.assertIn('"Stop"', out)
+        self.assertIn('"SessionStart"', out)
 
     def test_unreadable_settings_does_not_crash(self):
         (self.root / "claude").mkdir()
@@ -57,23 +57,49 @@ class Hooks(unittest.TestCase):
         path.write_text(text)
         code, out = self.run_hooks()
         self.assertEqual(code, 0, out)
-        self.assertIn("all 9 pack hooks wired", out)
+        self.assertIn("all 5 pack hooks wired", out)
         self.assertEqual(path.read_text(), text)
 
     def test_partial_wiring_and_argument_match(self):
-        settings = {"hooks": {"Stop": [{"hooks": [{"type": "command",
-                                                   "command": "python3 /x/hooks/operator-questions.py --event stop"}]}],
-                              "UserPromptSubmit": [{"hooks": [{"type": "command",
-                                                               "command": "python3 /x/hooks/operator-questions.py"}]}]}}
+        settings = {"hooks": {"PreToolUse": [{"hooks": [{"type": "command",
+                                                         "command": "python3 /x/hooks/action_gate.py --event pre"}]}],
+                              "SessionStart": [{"hooks": [{"type": "command",
+                                                           "command": "python3 /x/hooks/action_gate.py"}]}]}}
         wired = dict(zip([(n, e, a) for n, e, _m, a in pm_check.HOOKS], pm_check.wired_hooks(settings)))
-        self.assertTrue(wired[("operator-questions.py", "Stop", "--event stop")])
-        self.assertFalse(wired[("operator-questions.py", "UserPromptSubmit", "--event prompt")])
+        self.assertTrue(wired[("action_gate.py", "PreToolUse", "--event pre")])
+        self.assertFalse(wired[("action_gate.py", "SessionStart", "--event start")])
         self.assertFalse(wired[("post_compact.py", "SessionStart", "--mode compact")])
+
+    def test_retired_hook_entry_is_reported_stale(self):
+        settings = pm_check.hooks_snippet(pm_check.HOOKS)
+        settings["hooks"]["PostToolUse"].append(
+            {"matcher": "*", "hooks": [{"type": "command", "command": "python3 /p/project-management/hooks/checkpoint_warn.py"}]})
+        path = self.root / "claude" / "settings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings))
+        code, out = self.run_hooks()
+        self.assertEqual(code, 1)
+        self.assertIn("STALE   hook checkpoint_warn.py", out)
+        self.assertIn("1 stale entry", out)
+
+    def test_two_retired_entries_and_a_lookalike(self):
+        settings = pm_check.hooks_snippet(pm_check.HOOKS)
+        old = "python3 /p/project-management/hooks/checkpoint_warn.py"
+        settings["hooks"]["PostToolUse"].append({"matcher": "*", "hooks": [{"type": "command", "command": old}]})
+        settings["hooks"]["UserPromptSubmit"] = [{"hooks": [{"type": "command", "command": old}]}]
+        settings["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "python3 /x/my_checkpoint_warn.py.bak"}]}]
+        path = self.root / "claude" / "settings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings))
+        code, out = self.run_hooks()
+        self.assertEqual(code, 1)
+        self.assertIn("2 stale entries", out)
 
     def test_snippet_groups_by_event_and_matcher(self):
         block = pm_check.hooks_snippet(pm_check.HOOKS, pack="/p")["hooks"]
         self.assertEqual([g.get("matcher") for g in block["SessionStart"]], ["compact", "startup", None])
-        self.assertEqual(len(block["UserPromptSubmit"][0]["hooks"]), 2)
+        self.assertNotIn("UserPromptSubmit", block)
+        self.assertNotIn("Stop", block)
         self.assertEqual(block["PreToolUse"][0]["hooks"][0]["command"],
                          "python3 /p/project-management/hooks/action_gate.py --event pre")
 

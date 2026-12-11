@@ -76,6 +76,6 @@ Prefer native/runtime messaging over tmux scraping. Exact CLI syntax belongs to 
 
 ## Code intelligence and validation
 
-Use `/gitnexus` when code-graph context materially reduces uncertainty. For debugging/review/testing/verification, route through `/engineering-quality`.
+Use `/code-graph` when call-graph context materially reduces uncertainty; ast-grep answers structural questions without an index. For debugging/review/testing/verification, route through `/engineering-quality`.
 
 Before completion, verify the intended state, required validation, durable work state, and unresolved workers/replies/risks. Do not bypass a valid runtime gate merely to continue.

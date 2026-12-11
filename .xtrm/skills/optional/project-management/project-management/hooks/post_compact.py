@@ -9,7 +9,7 @@ configured project (pm_config: PM_PROJECT, or the cwd inside a project's repo_di
 A config error: one warning line, then the steps without the project's issue.
 
 Both modes print the project's common goal (scripts/pm_session.py: goal_doc, epic, jira_epic, goal_refs) and the role's tool cards
-(scripts/pm_tools.py). Only managers and leads get this hook; a worker sees its cards in pm_session.py show and the tools reminder.
+(scripts/pm_tools.py). Only managers and leads get this hook; a worker sees its cards in pm_session.py show.
 Compact mode prints: role line; the bound issue (.substrate-issue; an unbound manager gets manager_issue, else
 epic; an unbound lead is told to bind its own epic) with `sb issue renew --ttl-ms <claim_ttl_ms>`; GOAL RELOAD (the
 goal was saved BEFORE the compaction, so step 2 prints the newest GOAL PROMPT handoff of the bound issue, else
@@ -59,7 +59,7 @@ def step0(role: str, ref: str | None) -> str:
         "0. You are a %s. Read the references, then, based on your assigned task and who you are "
         "(SUBSTRATE_HOLDER=%s, SUBSTRATE_ISSUE_REF=%s, XTRM_DISPATCHER_NAME=%s, XTRM_SESSION_NAME=%s), apply only "
         "the layer that is yours: manager (manager.md), lead (lead.md), worker (worker.md), reviewer or board helper. "
-        "Use specialists for heavy work (/using-specialists) and subagents or the advisor for critical decisions. "
+        "Work in your own loop; a specialist, subagent or the advisor only for a SKILL.md rule-1 case, with its letter. "
         "Pointers: /using-xtrm (doctrine, continuity), /project-management (managers and leads: Substrate+Jira, "
         "launching, windows, reaping; references/handover.md for hand-offs), /using-specialists, /multiplexing."
         % (role, common.holder(), ref or "<none>", env("XTRM_DISPATCHER_NAME") or "<none>",
@@ -158,7 +158,7 @@ def common_goal() -> list[str]:
 
 
 def tool_cards(role: str) -> list[str]:
-    """The role's tool cards (scripts/pm_tools.py), the one source shared with pm_session and the tools reminder."""
+    """The role's tool cards (scripts/pm_tools.py), the one source shared with pm_session."""
     try:
         import pm_tools
         return pm_tools.block(role)

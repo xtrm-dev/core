@@ -5,10 +5,7 @@ Mechanics only: launch syntax, liveness, reaping, specialists, limits. Who launc
 
 ## Tmux placement
 
-`xt claude` and `xt pi` accept `--pane <target>`, `--workers`, `--window-name <name>`, `--session <name>`, and `--layout <layout>`. `--pane` splits an existing window; `--workers` fills a `workers*` window up to `workersMaxPanes` (default 4) and rolls over to the next window. Placement defaults are configured in the user-owned `~/.xtrm/config/launch.json` (override with `XTRM_LAUNCH_CONFIG`), for example `{ "version": 1, "placement": { "worker": "workers" } }`. Explicit placement flags override defaults. An absent file preserves existing behavior.
-
-## Fresh attach and placement
-Use `xt attach <slug> --fresh --no-attach` to start a new runtime in an existing worktree; use plain `xt attach <slug>` for the normal continuation path. Pass `--workers`, `--pane <session:window|%pane>`, `--session <name>`, or `--layout <layout>` when the fresh session needs an explicit destination. The user-owned `~/.xtrm/config/launch.json` (or `XTRM_LAUNCH_CONFIG`) supplies role defaults, and explicit flags win.
+`xt claude` and `xt pi` accept `--pane <target>`, `--workers`, `--window-name <name>`, `--session <name>`, and `--layout <layout>`. `xt attach <slug> --fresh --no-attach` starts a new runtime in an existing worktree (plain `xt attach <slug>` continues it). `--pane` splits an existing window; `--workers` fills a `workers*` window up to `workersMaxPanes` (default 4) and rolls over to the next window. Placement defaults are configured in the user-owned `~/.xtrm/config/launch.json` (override with `XTRM_LAUNCH_CONFIG`), for example `{ "version": 1, "placement": { "worker": "workers" } }`. Explicit placement flags override defaults. An absent file preserves existing behavior.
 
 ## Rule
 
@@ -22,8 +19,8 @@ Run the budget preflight first (SKILL.md rule 2) and record its line in the laun
 
 | Shape | Exact syntax | Notes |
 |---|---|---|
-| **Worker (default)** | `specialist_dispatch {specialist: "worker", issue_ref}`; next issue of its role: `specialist_reply` / `specialist_resume` | Kept alive and reused (SKILL.md rule 1); no pane. Stop with `specialist_stop_activation` when its role has no queued work. |
-| **PR review (default)** | `specialist_dispatch {specialist: "pr-reviewer", issue_ref[, model_override]}`; next PR: `specialist_reply` | Through `claude-bridge`; keep one alive per lead and give it each new PR (rule 44). |
+| **Worker** | `specialist_dispatch {specialist: "worker", issue_ref}`; next issue of its role: `specialist_reply` / `specialist_resume` | A build that needs its own issue and context (SKILL.md rule 1); kept alive and reused; no pane. Stop with `specialist_stop_activation` when its role has no queued work. |
+| **PR review** | `specialist_dispatch {specialist: "pr-reviewer", issue_ref[, model_override]}`; new head, PARTIAL fix, next PR of the family: `specialist_reply` | Rule 44. Claude through `claude-bridge` (Opus by `model_override`) for substantive code; `model_override` to the `opencode-go` or `commandcode` DeepSeek model for docs, guide text, CI-config one-liners, dependency bumps. One reviewer open per PR family; a delta review always goes to the same reviewer. |
 | `xt claude` worker | `xt claude <name> --window --model sonnet\|opus --prompt '/<skill> ... /goal ...' -- --effort low\|medium\|high\|xhigh\|max` | Effort goes after `--`. `--thinking` is dropped with a warning. |
 | worker role (`xt`) | `xt claude\|pi <name> --window --role worker --issue <ref> [--model sonnet\|opus] [-- --effort high]` | `~/.specialists/user/worker.specialist.json` (MMD-3200). Loads this skill and using-specialists at turn 1; Claude default `sonnet`, pi default DeepSeek V4.1 Flash. `--issue` is the prompt. |
 | `xt pi` worker | `xt pi <name> --window --model <provider/id> --thinking off\|minimal\|low\|medium\|high\|xhigh --prompt '/skill:<name> ... /goal ...'` | Default `deepseek/deepseek-v4.1-flash` (provider `commandcode`), thinking high; never Muse Spark (it stops mid-task, operator 2026-10-30). `--skill <name>` repeats. |
@@ -36,7 +33,7 @@ Run the budget preflight first (SKILL.md rule 2) and record its line in the laun
 
 **Roles on Claude: pin the model (fri30-coord, 2026-10-31, MMD-3200).** `xt claude --role <role>` takes system prompt and model from
 `sp view <role> --raw --surface claude`; the first user message comes from `sp render-task`.
-- `~/.config/specialists/user.json` sets most roles to `commandcode/deepseek/...` (rule 38) and cannot set `surface_models`; the `xt` foreign-model
+- `~/.config/specialists/user.json` sets most roles to `commandcode/deepseek/...` (rule 30) and cannot set `surface_models`; the `xt` foreign-model
   guard lacks `commandcode`, so Claude refuses the model at turn 1.
 - Neither `xt` nor `sp` has an inline system-prompt flag (`xt` rejects `--system-prompt` and `--append-system-prompt` after `--`); write one with
   `sp edit <role> --set specialist.prompt.system _ --file <f>`.
@@ -64,30 +61,26 @@ launched under the shared `project-manager` role, or a running session from befo
 
 ### Identity and restore
 
-`xt` exports the dispatcher as three observed labels, never authority. `XTRM_DISPATCHER_PARTICIPANT` is the participant named by the
-explicit `--dispatcher <participant>` flag, else the caller's own `SUBSTRATE_HOLDER` (the name a worker messages and claims by, and the only
-one that names a participant). It is never discovered from an ancestor process. `XTRM_DISPATCHER_NAME` is the display name of that
-participant's live session, such as `g04z-lead`, and `XTRM_DISPATCHER_ADDRESS` is its `uds:` socket when it publishes one. `SUBSTRATE_HOLDER=<name>`
-beside them is the worker's OWN holder. With neither the flag nor a caller `SUBSTRATE_HOLDER`, all three are absent.
-
-Every launch with `--issue` also records the dispatcher on the Issue's ExecutionBinding (`sb provenance dispatch
---dispatcher-participant/--dispatcher-session`) and writes that binding's id into the worktree's `.xtrm/session-meta.json`. After a pause,
-`xt attach` restores the dispatcher from THAT binding, refreshed against the live sessions by participant — so a restarted lead is found again,
-an absent one leaves the keys absent, and the attacher's own dispatcher is never adopted. A bead read from a live pane may only restore a binding
-made in the worker's own worktree: two workers on one issue keep their own dispatchers, and no one can elect a dispatcher by writing
-`@agent_issue`.
-
-These values are advisory. They tell a worker and the record WHO dispatched it; they never authorize a claim, a merge, a release or a production
-change. Check a worker's first journal entry after launch rather than trusting the pane (`references/worker.md`).
+`xt` exports `XTRM_DISPATCHER_PARTICIPANT` (the participant named by the explicit `--dispatcher <participant>` flag, else the caller's own
+`SUBSTRATE_HOLDER` — never discovered from an ancestor process: the name a worker messages and claims by), `XTRM_DISPATCHER_NAME`
+(display name) and `XTRM_DISPATCHER_ADDRESS` (its `uds:` socket, when it publishes one); `SUBSTRATE_HOLDER=<name>` is the worker's OWN holder. Values
+with neither the flag nor a caller holder are absent. Every launch with `--issue` records the dispatcher on the Issue's ExecutionBinding (`sb provenance dispatch`) and writes the binding id
+into `.xtrm/session-meta.json`; `xt attach` restores the dispatcher from that binding, refreshed against live sessions, so a restarted lead is found again.
+The values are advisory: they never authorize a claim, a merge, a release or a production change. Check a worker's first journal entry after launch
+(`participantId = <name>`), not the pane.
 
 ## Launch
 
+- **Code mode (TRIAL, operator 2026-12-02; SKILL.md rule 39):** start Claude sessions with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the
+  pane's environment: `xt` forwards only four names (`LAUNCH_FORWARDED_ENV`), so a prefix on `xt claude --window` does not arrive. Set it in the `env` block of
+  the Claude settings the pane reads, or `export` it in the pane before `claude`, and check `echo $CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`; the session loads `/codemode`. Pi has its own code-mode cell; batching
+  discipline is the same on both.
 - `--window` opens a detached window in the caller's tmux session and prints `<session>:<pane_id>`: keep that id, it is the stable target. Window
   names can repeat (`<runtime>-<slug>`, lower case): target the pane id, never the name.
 - The worktree is made in the repo of the current directory. Another repo: `(cd ~/dev/<repo> && xt claude <name> --window --prompt '...')`. `xt codex`
   starts only from the main checkout.
 - `--prompt` starts the session; a leading `/<skill>` loads a skill on turn 1. Builder skills:
-  `/using-xtrm /multiplexing /engineering-quality /gitnexus`. Investigator: `/using-xtrm /multiplexing /service-knowledge /sre-ops`; add
+  `/using-xtrm /multiplexing /engineering-quality /code-graph`. Investigator: `/using-xtrm /multiplexing /service-knowledge /sre-ops`; add
   `/using-substrate` if the runtime lacks it.
 - A prompt names skills, the issue ref, "report with `SendMessage` and journal on your issue" and `/goal`:
   `xt claude <name> --window --prompt '<skills> Resume CORE-2401 and follow its contract. Report with SendMessage and journal on your issue. /goal ...'`
@@ -108,14 +101,13 @@ consult the advisor.
    (`sb issue edit <ref> --context-refs <file|json>` before attesting, naming `<goal document>#<section>`; SKILL.md rule 56).
 2. **Attest:** `sb issue attest <ref> --outcome ready --policy default --attested-by <you>`; `sb issue show <ref> --json` must show `readinessState`
    `ready`, `dispatchable` `true`.
-3. **Launch** (after the rule 2.2 preflight): by default a `worker` specialist, `specialist_dispatch {specialist: "worker", issue_ref: <ref>}`,
+3. **Launch** (after the rule 2.2 preflight, with the rule-1 letter): a `worker` specialist, `specialist_dispatch {specialist: "worker", issue_ref: <ref>}`,
    or the next issue to a kept-alive one with `specialist_reply`. Only for what SKILL.md rule 1 lists, from the main checkout:
    `xt claude <name> --window --role worker --issue <ref> --model sonnet|opus -- --effort high` or `xt pi <name> --window --role worker --issue <ref>`.
    Effort defaults to medium: pass high for builders (Opus for maths and data meaning). Pi or Sonnet builder: choose per task (SKILL.md rule 40); a
    pi builder needs a tight contract and a first-diff check. Refuse or queue when a cap or
    gate fails; a new builder launch waits for the operator's word when the operator has ruled so. A start-up line "could not read <ref>" is harmless.
-4. **Place an `xt` pane:** use `--workers` for a tiled `workers*` window (at most 4 panes by default), `--window` for a lead window, or `--pane <target>` for a manager/helper pane. Use `--session <name>` to select the project session; set role defaults in `~/.xtrm/config/launch.json`. Explicit placement flags override defaults.
-5. **Supervise by exception:** `specialist_status` for a specialist, the pane monitor for an `xt` worker; verify claims against the live tree. A
+4. **Supervise by exception:** `specialist_status` for a specialist, the pane monitor for an `xt` worker; verify claims against the live tree. A
    different scope means a new issue. When the issue closes: reap an `xt` pane by id, or keep the specialist for its role's next issue.
 
 Another role (`--role executor`) is not a worker: on Claude it MUST pass `--model sonnet|opus` or the session dies at turn 1, and its prompt carries
@@ -196,14 +188,15 @@ Forgotten windows keep runtimes alive: ten once pushed server load to about 700.
 
 ## Specialists and AgentRun
 
-Specialists are on par with `xt` sessions and the default for most work (SKILL.md rule 1, operator 2026-11-17).
+A specialist is a tool call for the cases of SKILL.md rule 1 (operator 2026-12-02; it replaced the 2026-11-17 "default for most work" ruling): one question in, the compact result schema out.
 
 **Specialists**
 - Dispatch through the plugin MCP, not the `sp` CLI; `specialist_status` is authoritative. Create the issue under its theme and attest it first: an
   inline `contract` makes a parentless issue and `sb` cannot set a parent later.
 - **Keep-alive:** a specialist that finished its issue waits; give it the next issue of its role with `specialist_reply` (it re-reads the new
-  contract) or `specialist_resume`. A warm reviewer or builder skips the cold start, which for an Opus reviewer is the largest single cost. Stop it
-  with `specialist_stop_activation` when its role has no queued work, or 2 h after its last result.
+  contract) or `specialist_resume`. A warm reviewer or builder skips the cold start, which for an Opus reviewer is the largest single cost, and
+  a delta review needs the context of the first review. Stop it
+  with `specialist_stop_activation` when its role has no queued work; a `pr-reviewer` when its PR family is merged (rule 44).
 - Default specialists have no network, `gh`, tmux, ListAgents or host writes: that work goes to an `xt` worker. Exception `board-helper` (LOW +
   `execution.lease_waiver`, v1.7.0): per-Issue worktree with `gh pr view/list`, `git merge-base --is-ancestor`, `python3 scripts/jira.py` and `sb`
 reads; Jira writes only through the board helper, journal writes only on the order of the manager or the owning lead. A `board-helper`
@@ -237,4 +230,10 @@ specialist does not write Jira: it proposes, and the board helper writes on that
 - Caps: SKILL.md rule 2.3 (per lead 3 live agents; host cap 18 while the memory gate holds; once 10 processes were live while one session
   counted 3 workers). Quota 429: pause dispatch, tell the operator in one line (rule 30). Compacting a Pi worker: `references/continuity.md`.
 - Reviewer, investigator, release or monitor roles are specialists (or `xt` workers by rule 1) with their own issue.
-
+- Naming: a worker is `<story-key>-<slug>` (`PROJ-260-pi-runtime`): branch `xt/<name>`, window `claude-<name>` lower case, so the Jira key reaches
+  branches, PRs and commits. Several projects in one config: every launch, timer and lead sets `PM_PROJECT=<name>` (`references/setup.md`, "Several
+  projects"); the scripts stop rather than guess. A claim is a lease (about 15 minutes): claim with `--ttl-ms` covering the checkpoint interval, renew
+  with `sb issue renew <ref>`.
+- Reaping: read the latest handoff's fleet line first; panes the operator owns ("never reap") stay. Superseding a manager or lead: collect its
+  full report as a `handoff` entry, take over every live duty, journal the takeover list, then `kill-pane` its panes one by one.
+- Pi panes: send `Enter` after `send-keys -l` text and capture the pane to confirm it was submitted.

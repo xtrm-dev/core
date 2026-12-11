@@ -118,7 +118,7 @@ const PLUGIN_ROOT_HOOK_RE = /\$\{?CLAUDE_PLUGIN_ROOT\}?\/hooks\/([A-Za-z0-9_\-./
 const HOOKS_PAYLOAD_DIR = process.env.XTRM_HOOKS_PAYLOAD_DIR || join(ROOT, '.xtrm', 'hooks');
 
 // xtrm-wiy5n.4.38 Codex P2 (directories) — a command that accidentally omits
-// the filename and targets a directory (`${CLAUDE_PLUGIN_ROOT}/hooks/gitnexus`)
+// the filename and targets a hook directory (`${CLAUDE_PLUGIN_ROOT}/hooks/<name>`)
 // would pass `existsSync`, so the gate has to require a regular file. Missing
 // paths and non-file entries are both rejected as mismatches.
 function payloadEntryStatus(absPath) {
