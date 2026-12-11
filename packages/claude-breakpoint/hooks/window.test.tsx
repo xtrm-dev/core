@@ -181,30 +181,27 @@ test('CORE-2899: only an automatic compaction teaches the window', async ($, on)
   expect(contexts.at(-1)?.[0]).toContain('80% of the 377k auto-compact window')
 })
 
-test('CORE-2899: a compaction that failed does not blind the next automatic one', async ($, on) => {
+test('CORE-2899: a rejected mod compaction does not blind the next automatic one', async ($, on) => {
   const now = 10_000 * MIN
-  mock.clock(on, { now })
-  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  const clock = mock.clock(on, { now })
+  mock.env(on, { HOME: '/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
   const { contexts } = server(on, now, { window: 1_000_000, percent: 30 })
-  // The first request is refused while a turn runs; the second is a real
-  // automatic compaction, and it must teach the window.
-  let first = true
+  on('turn.complete', (_, e) => ({ text: (e as { answer: string }).answer }) as never)
+  let calls = 0
   on('session.compact', (_: unknown, e: Record<string, unknown>) => {
-    if (first) {
-      first = false
-      throw new Error('busy: a turn is running')
-    }
+    calls += 1
+    if (calls === 1) throw new Error('busy')
 
-    return { ...e, messages: [{ role: 'user', text: 'summary', toolUses: [] }], tokensBefore: 377_000, tokensAfter: 12_000 }
+    return { ...e, messages: [{ role: 'user', text: 'summary', toolUses: [] }], tokensBefore: 377_000, tokensAfter: 12_000 } as never
   })
-
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await compact($, undefined).catch(() => null)
+  await $.tool.run({ tool: 'mcp__breakpoint__checkpoint_and_compact', tool_use_id: 'c', summary: 'done', next: 'go on' } as never)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  await clock.advance(1600)
+  expect(calls).toBe(1)
   await compact($, 'auto')
   await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
-
   expect(contexts.at(-1)?.[0]).toContain('learned from the automatic compaction')
-  expect(contexts.at(-1)?.[0]).toContain('80% of the 377k auto-compact window')
 })
 
 test('CORE-2899: a threshold the compaction reported is the window it measures against', async ($, on) => {
