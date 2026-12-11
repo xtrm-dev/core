@@ -16,7 +16,7 @@ import {
   type Settings,
   type Verdict,
 } from './policy'
-import { learnedFromTranscript, measure, resolveLimit, type CompactWindow } from './autocompact'
+import { learnFrom, measure, resolveLimit, type CompactWindow } from './autocompact'
 import { sbJson, sbPlace } from './sb'
 import { claimIn, mergeIn, splitCommands } from './shell'
 import { appendHandoff, candidateIssues, claimedBy, isSafeRef, projectIdOf, readIssue } from './substrate'
@@ -43,6 +43,7 @@ const INITIAL_POLICY: Policy = {
   modelWindow: null,
   autoCompactWindow: null,
   windowSource: null,
+  reportedWindowTokens: null,
   learnedWindowTokens: null,
   lastActivityAt: null,
   holdUntil: null,
@@ -97,32 +98,15 @@ let refreshing: Promise<void> | null = null
 // PRs already merged when an issue is first read; never counted as breaks.
 let seededPrs = new Set<string>()
 
-// The last compact_boundary preTokens this session saw, from its own compaction
-// (the engine reports it) or from its transcript when the host names one. It is
-// the best evidence of where Claude Code actually compacts.
+// The threshold Claude Code reported when it compacted (thresholdTokens), and
+// the preTokens of an automatic compaction this session saw. The host sends
+// only { cwd, surface, isInteractive } at session start (probed on 2.1.346), so
+// there is no transcript path and no model id there: these two come from the
+// compaction, which is the only place Claude Code states its real window.
+let reported: number | null = null
 let learned: number | null = null
-// The model the host named for this session, when a payload carried it.
-let hostModel: string | undefined
-
-const transcriptOf = (e: unknown): string | null => {
-  const o = (e ?? {}) as Record<string, unknown>
-  for (const key of ['transcriptPath', 'transcript_path', 'transcriptPathForMods']) {
-    const v = o[key]
-    if (typeof v === 'string' && v.trim()) return v.trim()
-  }
-
-  return null
-}
-
-const modelOf = (e: unknown): string | undefined => {
-  const o = (e ?? {}) as Record<string, unknown>
-  for (const key of ['model', 'modelId', 'model_id']) {
-    const v = o[key]
-    if (typeof v === 'string' && v.trim()) return v.trim()
-  }
-
-  return undefined
-}
+// A compaction this mod queued is not evidence of Claude Code's own threshold.
+let modCompacting = false
 
 // The folder sb runs in (see sb.ts), and the project it resolves to there.
 let place: string | undefined
@@ -307,9 +291,9 @@ let limitCache: { at: number; value: CompactWindow } | null = null
 const compactWindow = async ($: EngineInterface, now: number): Promise<CompactWindow> => {
   if (limitCache && now - limitCache.at < LIMIT_TTL_MS) return limitCache.value
   const value = await resolveLimit($, cwd, {
+    reported,
     learned,
     fallback: settings.compactWindowTokens,
-    model: hostModel,
   })
   limitCache = { at: now, value }
 
@@ -355,6 +339,7 @@ const runCompaction = async ($: EngineInterface): Promise<void> => {
   const { queued } = await read($, policyAtom)
   if (!queued) return
   try {
+    modCompacting = true
     const res = await $.session.compact({ instructions: queued.instructions })
     attempts = 0
     if (res.skip !== undefined) {
@@ -412,13 +397,9 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     cwd = e.cwd
-    hostModel = modelOf(e)
+    reported = null
     learned = null
-    const transcript = transcriptOf(e)
-    if (transcript) {
-      const text = await $.fs.read(transcript).catch(() => null)
-      learned = text ? learnedFromTranscript(text) : null
-    }
+    modCompacting = false
     const first = await $.session.usage()
     startedAt = first.startedAt
     limitCache = null
@@ -725,14 +706,18 @@ export const register: Register = (on, options) => {
 
   on('session.compact', async ($, e, next) => {
     const res = await next(e)
+    const byMod = modCompacting
+    modCompacting = false
     if (e.agentId || e.trigger === 'precompute' || res.skip !== undefined) return res
-    const before = typeof res.tokensBefore === 'number' && res.tokensBefore > 0 ? Math.round(res.tokensBefore) : null
-    if (before !== null && before >= 100_000 && before !== learned) {
-      // Claude Code compacted at this size: measure against it from now on.
-      learned = before
+    const learnedFromCompact = learnFrom(res, e.trigger, byMod)
+    const shown = learnedFromCompact.reported
+    if (shown !== undefined && shown !== reported) reported = shown
+    if (learnedFromCompact.learned !== undefined && learnedFromCompact.learned !== learned) learned = learnedFromCompact.learned
+    if (reported !== null || learned !== null) {
       limitCache = null
-      await update($, policyAtom, p => ({ ...p, learnedWindowTokens: learned }))
+      await update($, policyAtom, p => ({ ...p, reportedWindowTokens: reported, learnedWindowTokens: learned }))
     }
+    const before = typeof res.tokensBefore === 'number' && res.tokensBefore > 0 ? Math.round(res.tokensBefore) : null
     await markCompacted($, { before, after: res.tokensAfter ?? null })
 
     return res

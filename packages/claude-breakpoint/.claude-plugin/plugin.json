@@ -57,6 +57,12 @@
       "title": "Substrate checkout",
       "description": "Folder sb runs in to reach the Substrate server; empty means the session's folder when the server maps it, else your core checkout.",
       "default": ""
+    },
+    "compactWindowTokens": {
+      "type": "number",
+      "title": "Compact window (tokens)",
+      "description": "The window used when Claude Code states no auto-compact size and none has been learned yet (the auto compactions observed were at 367k-377k).",
+      "default": 360000
     }
   }
 }

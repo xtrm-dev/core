@@ -4,8 +4,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   DEFAULT_COMPACT_WINDOW,
   MIN_AUTO_COMPACT,
-  learnedFrom,
-  learnedFromTranscript,
+  learnFrom,
   measure,
   modelId,
   parseSize,
@@ -79,25 +78,27 @@ test('CORE-2899: the environment states the window first, then the model setting
     {
       '/a/.claude/settings.json': JSON.stringify({
         autoCompactWindow: '200k',
-        modelSettings: { opus: { autoCompactWindow: '300k' } },
+        modelSettings: { 'claude-opus-4-5': { autoCompactWindow: '300k' } },
       }),
       '/a/.git/HEAD': 'ref: refs/heads/main\n',
     },
   )
   expect(await resolveLimit(both, '/a', { ...query, model: 'claude-opus-4-5' })).toEqual({ limit: 400_000, source: 'env' })
 
-  // The per-model row beats the top-level key, and "opus" fits "claude-opus-4-5".
+  // The per-model row for this exact id beats the top-level key.
   const perModel = engine(
     { HOME: '/h' },
     {
       '/a/.claude/settings.json': JSON.stringify({
         autoCompactWindow: '200k',
-        modelSettings: { opus: { autoCompactWindow: '300k' } },
+        modelSettings: { 'claude-opus-4-5': { autoCompactWindow: '300k' } },
       }),
       '/a/.git/HEAD': 'ref: refs/heads/main\n',
     },
   )
   expect(await resolveLimit(perModel, '/a', { ...query, model: 'claude-opus-4-5' })).toEqual({ limit: 300_000, source: 'settings' })
+  // A row for a neighbouring id does not apply.
+  expect(await resolveLimit(perModel, '/a', { ...query, model: 'claude-opus-4' })).toEqual({ limit: 200_000, source: 'settings' })
 
   // An "auto" per-model row states no size: the top-level key is the fallback.
   const autoRow = engine(
@@ -128,7 +129,9 @@ test('CORE-2899: the model id and its per-model row', () => {
 
   const map = { opus: { autoCompactWindow: '300k' }, 'claude-opus-4-5': { autoCompactWindow: '400k' } }
   expect(perModelSize(map, 'claude-opus-4-5')).toBe('400k')
-  expect(perModelSize({ opus: { autoCompactWindow: '300k' } }, 'claude-opus-4-1')).toBe('300k')
+  // Exact only: a row for another model id never decides this one's window.
+  expect(perModelSize({ 'claude-opus-4': '200k' }, 'claude-opus-4-5')).toBeUndefined()
+  expect(perModelSize({ opus: { autoCompactWindow: '300k' } }, 'claude-opus-4-1')).toBeUndefined()
   expect(perModelSize(map, 'claude-haiku-4-5')).toBeUndefined()
   expect(perModelSize(map, undefined)).toBeUndefined()
 })
@@ -160,25 +163,32 @@ test('CORE-2899: auto-compact off uses the model window; otherwise learned, then
   })
 })
 
-test('CORE-2899: a compact_boundary line yields its preTokens', () => {
-  const line = JSON.stringify({
-    type: 'system',
-    subtype: 'compact_boundary',
-    compactMetadata: { trigger: 'auto', preTokens: 367_412 },
-  })
-  expect(learnedFrom(line)).toBe(367_412)
-  expect(learnedFrom(JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { pre_tokens: 301_000 } }))).toBe(301_000)
-  expect(learnedFrom(JSON.stringify({ type: 'user', message: {} }))).toBeNull()
-  expect(learnedFrom('not json')).toBeNull()
+test('CORE-2899: only an automatic compaction the mod did not queue teaches the window', () => {
+  // An automatic compaction is Claude Code's own decision.
+  expect(learnFrom({ tokensBefore: 377_000 }, 'auto', false)).toEqual({ learned: 377_000 })
+  // A person's /compact says nothing about the threshold.
+  expect(learnFrom({ tokensBefore: 377_000 }, 'manual', false)).toEqual({})
+  // Neither does the mod's own queued compaction, whatever trigger the host calls it.
+  expect(learnFrom({ tokensBefore: 377_000 }, 'auto', true)).toEqual({})
+  expect(learnFrom({ tokensBefore: 377_000 }, undefined, false)).toEqual({})
+  // A reported threshold is the window, and it outranks the preTokens.
+  expect(learnFrom({ tokensBefore: 377_000, thresholdTokens: 400_000 }, 'auto', false)).toEqual({ reported: 400_000 })
+  // Unusable numbers teach nothing.
+  expect(learnFrom({ tokensBefore: 80_000 }, 'auto', false)).toEqual({})
+  expect(learnFrom({}, 'auto', false)).toEqual({})
+})
 
-  const transcript = [
-    JSON.stringify({ type: 'user' }),
-    line,
-    JSON.stringify({ type: 'assistant' }),
-    JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { preTokens: 377_000 } }),
-  ].join('\n')
-  expect(learnedFromTranscript(transcript)).toBe(377_000)
-  expect(learnedFromTranscript('')).toBeNull()
+test('CORE-2899: a reported threshold is used as stated, ahead of a learned one', async () => {
+  // The compaction reported the threshold it used: that is the window.
+  expect(await resolveLimit(engine({ HOME: '/h' }), '/a', { reported: 400_000, learned: 377_000, fallback: DEFAULT_COMPACT_WINDOW })).toEqual({
+    limit: 400_000,
+    source: 'reported',
+  })
+  // An automatic compaction's preTokens is the fallback evidence.
+  expect(await resolveLimit(engine({ HOME: '/h' }), '/a', { reported: null, learned: 377_000, fallback: DEFAULT_COMPACT_WINDOW })).toEqual({
+    limit: 377_000,
+    source: 'learned',
+  })
 })
 
 test('CORE-2899: context.percent is a share of the model window, and is rescaled', () => {

@@ -21,13 +21,14 @@ A break is a `result` or `handoff` journal entry, a merged PR, the issue closing
 
 Shares are measured against the window Claude Code compacts at, not the model's. Claude Code summarizes at its own auto-compact limit — 400k tokens in a 1M model, by default — so a floor or ceiling taken against the model window would fire at 400k and 750k, long after a compaction at 400k. The limit is taken from what Claude Code states, never guessed, in this order:
 
-1. A size Claude Code states: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (for example `400k`), then `modelSettings.<model-id>.autoCompactWindow` for the session's model (the model comes from the host payload, else the `model` setting, else `ANTHROPIC_MODEL`), with the top-level `autoCompactWindow` as the fallback.
-2. The session's own last `compact_boundary` `preTokens`: the compaction the engine reports, or the last one in the session transcript when the host names the transcript. It is what Claude Code actually compacted at.
-3. The `compactWindowTokens` setting (default `360000`): the observed auto compactions were at 367k–377k tokens, so 360k keeps the ceiling ahead of one.
+1. A size Claude Code states: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (for example `400k`), then `modelSettings.<model-id>.autoCompactWindow` for the session's model — the exact model id only, from the `model` setting or else `ANTHROPIC_MODEL` — with the top-level `autoCompactWindow` as the fallback.
+2. The threshold a compaction reported (`thresholdTokens`), when the host reports one.
+3. The `preTokens` of an automatic compaction this session saw. A person's `/compact` and the mod's own queued compaction teach nothing.
+4. The `compactWindowTokens` setting (default `360000`): the observed auto compactions were at 367k–377k tokens, so 360k keeps the ceiling ahead of one.
 
 With a 400k window inside a 1M model, a 300k-token context is 75%, and that is where the ceiling fires. The model window is used only with auto-compact off, and the status line says which window it measured against and where the number came from: `context 75% of the 400k auto-compact window, from the environment`, `…, from the settings`, `…, learned from the last compaction`, `…, the breakpoint default`, or `context 30% of the 1M model window, auto-compact off`.
 
-Two sources are **not** read: the `--auto-compact-window` command-line flag, and per-agent (subagent) settings — a subagent inherits the session's window. Managed policy settings are not read either.
+Two sources are **not** read: the `--auto-compact-window` command-line flag, and per-agent (subagent) settings — a subagent inherits the session's window. Managed policy settings are not read either. The session start carries only `cwd`, `surface` and `isInteractive` (probed on 2.1.346), so there is no transcript path and no model id to read from it: the window comes from the sources above, and the model id from the `model` setting or `ANTHROPIC_MODEL`. The status line's `reported by Claude Code` and `learned from the automatic compaction` name the two cases where Claude Code itself answered.
 
 When all of that passes, the next prompt carries a reminder to the agent. The agent calls the `checkpoint_and_compact` tool with its handoff: summary, goal, next action and open promises. The tool writes a `handoff` entry with `sb journal append` and queues the compaction for the end of the turn. Substrate's own SessionStart hook loads the resume summary afterwards.
 

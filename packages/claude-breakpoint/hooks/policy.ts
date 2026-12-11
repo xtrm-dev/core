@@ -165,8 +165,10 @@ export const windowLabel = (p: WindowInfo): string => {
       return `the ${size} auto-compact window, from the environment`
     case 'settings':
       return `the ${size} auto-compact window, from the settings`
+    case 'reported':
+      return `the ${size} auto-compact window, reported by Claude Code`
     case 'learned':
-      return `the ${size} auto-compact window, learned from the last compaction`
+      return `the ${size} auto-compact window, learned from the automatic compaction`
     case 'default':
       return `the ${size} auto-compact window, the breakpoint default`
     case 'off':

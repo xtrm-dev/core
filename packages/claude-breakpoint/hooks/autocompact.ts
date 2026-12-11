@@ -9,25 +9,32 @@ import type { EngineInterface } from 'claude-code'
 //   1. a size Claude Code states: CLAUDE_CODE_AUTO_COMPACT_WINDOW, then the
 //      modelSettings.<model-id>.autoCompactWindow setting (top-level
 //      autoCompactWindow as a fallback);
-//   2. the session's own last compact_boundary preTokens, once this session has
-//      seen a compaction (the transcript's record of it);
-//   3. the breakpoint setting compactWindowTokens (default 360000).
+//   2. the threshold a compaction reported (thresholdTokens), when the host
+//      reports one;
+//   3. the preTokens of an automatic compaction this session saw;
+//   4. the breakpoint setting compactWindowTokens (default 360000).
 // The model window is used only when auto-compact is off.
+//
+// The host sends only { cwd, surface, isInteractive } at session start (probed
+// on a live session, 2.1.346): no transcript path and no model id arrive there,
+// so the window is not read from the session's transcript.
 
 export const MIN_AUTO_COMPACT = 100_000
 /** The observed auto compactions were at 367k-377k tokens, so 360k keeps the ceiling before one. */
 export const DEFAULT_COMPACT_WINDOW = 360_000
 
-export type WindowSource = 'env' | 'settings' | 'learned' | 'default' | 'off'
+export type WindowSource = 'env' | 'settings' | 'reported' | 'learned' | 'default' | 'off'
 
 export type CompactWindow = { limit: number | null; source: WindowSource }
 
 export type LimitQuery = {
-  /** Auto-compact preTokens from the last boundary this session observed. */
+  /** The threshold a compaction reported (thresholdTokens). */
+  reported?: number | null
+  /** Auto-compact preTokens of the last automatic compaction this session saw. */
   learned: number | null
-  /** The breakpoint setting used when no size is stated and none is learned. */
+  /** The breakpoint setting used when nothing states or reports a size. */
   fallback: number
-  /** The model this session runs, when a host payload named it. */
+  /** The model this session runs, from the host payload when it names one. */
   model?: string
 }
 
@@ -142,24 +149,15 @@ export function modelId(fromHost: string | undefined, fromSettings: string | und
   return first || undefined
 }
 
-// The per-model autoCompactWindow: the exact key, else the longest key the
-// model id names (a key like "opus" fits "claude-opus-4-5").
+// The per-model autoCompactWindow, for the exact model id and no other: a row
+// for "claude-opus-4" must not decide the window for "claude-opus-4-5".
 export function perModelSize(map: Record<string, unknown>, model: string | undefined): unknown {
   if (!model) return undefined
-  const row = (id: string): unknown => {
-    const entry = map[id]
-    if (entry === undefined) return undefined
-    if (!entry || typeof entry !== 'object') return entry
+  const entry = map[model]
+  if (entry === undefined) return undefined
+  if (!entry || typeof entry !== 'object') return entry
 
-    return (entry as Record<string, unknown>).autoCompactWindow
-  }
-  if (model in map) return row(model)
-  const lower = model.toLowerCase()
-  const keys = Object.keys(map)
-    .filter(k => k.trim() && lower.includes(k.trim().toLowerCase()))
-    .sort((a, b) => b.length - a.length)
-
-  return keys.length > 0 ? row(keys[0] as string) : undefined
+  return (entry as Record<string, unknown>).autoCompactWindow
 }
 
 // What Claude Code states about the auto-compact window this session runs with.
@@ -180,39 +178,34 @@ export async function resolveLimit($: EngineInterface, cwd: string | undefined, 
   const top = parseSize(values.top)
   if (top !== null) return { limit: top, source: 'settings' }
 
+  if (typeof query.reported === 'number' && query.reported >= MIN_AUTO_COMPACT) {
+    return { limit: Math.round(query.reported), source: 'reported' }
+  }
   if (query.learned !== null && query.learned >= MIN_AUTO_COMPACT) return { limit: Math.round(query.learned), source: 'learned' }
 
   return { limit: query.fallback, source: 'default' }
 }
 
-// The auto-compact tokens of a transcript line, when it carries a boundary.
-export function learnedFrom(line: string): number | null {
-  let data: unknown
-  try {
-    data = JSON.parse(line)
-  } catch {
-    return null
-  }
-  if (!data || typeof data !== 'object') return null
-  const o = data as Record<string, unknown>
-  if (o.subtype !== 'compact_boundary') return null
-  const metadata = (o.compactMetadata ?? o.compact_metadata ?? {}) as Record<string, unknown>
-  const n = metadata.preTokens ?? metadata.pre_tokens ?? o.preTokens ?? o.pre_tokens
+export type Learned = { reported?: number; learned?: number }
 
-  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : null
-}
+const tokenCount = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= MIN_AUTO_COMPACT ? Math.round(value) : null
 
-// The last boundary's preTokens in a transcript, when it has one.
-export function learnedFromTranscript(text: string): number | null {
-  const lines = text.split('\n')
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i] as string
-    if (!line.includes('compact_boundary')) continue
-    const n = learnedFrom(line)
-    if (n !== null) return n
-  }
+// What a compaction teaches about Claude Code's window. A threshold it reports
+// is the window; otherwise only an automatic compaction that this mod did not
+// queue says anything — a person's /compact and the mod's own request do not
+// describe Claude Code's own decision.
+export function learnFrom(
+  result: { tokensBefore?: unknown; thresholdTokens?: unknown },
+  trigger: string | undefined,
+  byMod: boolean,
+): Learned {
+  const threshold = tokenCount(result.thresholdTokens)
+  if (threshold !== null) return { reported: threshold }
+  const before = tokenCount(result.tokensBefore)
+  if (before !== null && trigger === 'auto' && !byMod) return { learned: before }
 
-  return null
+  return {}
 }
 
 export type Measured = {

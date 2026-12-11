@@ -147,24 +147,52 @@ test('CORE-2899: a .claude above the checkout is not read', async ($, on) => {
   expect(contexts.at(-1)?.[0]).not.toContain('from the settings')
 })
 
-test('CORE-2899: a compaction this session saw becomes the window it measures against', async ($, on) => {
+// The compaction result the host hands the mod: the event, the token counts and
+// sometimes the threshold it compacted at.
+const compaction = (extra: Record<string, unknown>) => (_: unknown, e: Record<string, unknown>) => ({
+  ...e,
+  messages: [{ role: 'user', text: 'summary', toolUses: [] }],
+  tokensBefore: 377_000,
+  tokensAfter: 12_000,
+  ...extra,
+})
+
+const compact = ($: { session: { compact: (o: unknown) => Promise<unknown> } }, trigger: string | undefined) =>
+  $.session.compact({ trigger, messages: [{ role: 'user', text: 'go', toolUses: [] }] })
+
+test('CORE-2899: only an automatic compaction teaches the window', async ($, on) => {
   const now = 10_000 * MIN
   mock.clock(on, { now })
   mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
-  const { contexts } = server(on, now, { window: 1_000_000, percent: 30 }, {
-    '/t/s.jsonl': [
-      JSON.stringify({ type: 'user' }),
-      JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto', preTokens: 377_000 } }),
-    ].join('\n'),
-  })
+  const { contexts } = server(on, now, { window: 1_000_000, percent: 30 })
+  on('session.compact', compaction({}))
 
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true, transcriptPath: '/t/s.jsonl' } as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  // A manual compaction (a person's /compact) says nothing about the threshold.
+  await compact($, 'manual')
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(contexts.at(-1)?.[0] ?? '').toContain('the breakpoint default')
+
+  // An automatic one is Claude Code's own decision: 300k of its 377k is 80%.
+  await compact($, 'auto')
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(contexts.at(-1)?.[0]).toContain('learned from the automatic compaction')
+  expect(contexts.at(-1)?.[0]).toContain('80% of the 377k auto-compact window')
+})
+
+test('CORE-2899: a threshold the compaction reported is the window it measures against', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  const { contexts } = server(on, now, { window: 1_000_000, percent: 30 })
+  on('session.compact', compaction({ thresholdTokens: 400_000 }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await compact($, 'auto')
   await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
 
-  // The transcript's last boundary says Claude Code compacted at 377k tokens:
-  // 300k is 80% of that, past the ceiling.
-  expect(contexts.at(-1)?.[0]).toContain('learned from the last compaction')
-  expect(contexts.at(-1)?.[0]).toContain('80% of the 377k auto-compact window')
+  expect(contexts.at(-1)?.[0]).toContain('75% of the 400k auto-compact window, reported by Claude Code')
 })
 
 test('CORE-2899: auto-compact off keeps the model window, and the status says so', async ($, on) => {
