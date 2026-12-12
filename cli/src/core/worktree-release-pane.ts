@@ -389,6 +389,18 @@ export function confirmWith(
 export const confirmRelease: ConfirmFn = input => confirmWith(spawnSync, input);
 
 /**
+ * Whether the worktree's index tracks this launcher-link path. A repo may commit
+ * `.specialists/<name>` as a symlink (mercury/market-data does), and then the link is a
+ * tracked entry of the worktree, not scaffolding git ignores.
+ */
+function trackedInWorktree(worktree: string, relPath: string): boolean {
+    const result = spawnSync('git', ['-C', worktree, 'ls-files', '--error-unmatch', '--', relPath], {
+        encoding: 'utf8', stdio: 'pipe',
+    });
+    return result.status === 0;
+}
+
+/**
  * The one removal call, never forced. A helper so the caller's `let` keeps the `utf8`
  * overload and its stderr stays a string.
  */
@@ -890,9 +902,11 @@ export interface RemovePreparedTreeOptions {
     prefix?: string;
     /** What the caller does next when the tree is kept. */
     retryHint: string;
-    /** Test seams: the removal call and the interrupt handlers. */
+    /** Test seams: the removal call, the tracked-link check and the interrupt handlers. */
     /** Only the fields the failure path reads: a test can return a bare refusal. */
     runRemove?(repoRoot: string, worktree: string): { status: number | null; stderr?: string | Buffer | null };
+    /** A test's own answer for "does this tree track the link"; real git otherwise. */
+    isTracked?(worktree: string, relPath: string): boolean;
     handleSignals?: boolean;
 }
 
@@ -993,9 +1007,14 @@ export function removePreparedTree(opts: RemovePreparedTreeOptions): RemovePrepa
 
         // Unlink only the launcher's own links, re-verified now, and say so: an operator who
         // looks after a failed removal must know the tree is no longer wired to the main
-        // checkout's skills.
+        // checkout's skills. A link the tree TRACKS is left alone: the removal deletes it inside
+        // the tree and never touches the main checkout's directory, while unlinking it leaves a
+        // pending deletion that the never-forced removal refuses — a deadlock for every repo that
+        // commits `.specialists/<name>` (one market-data worktree, rev 2220, hit exactly this).
+        const isTracked = opts.isTracked ?? trackedInWorktree;
         for (const name of launcherLinks(opts.worktree, opts.repoRoot)) {
             const linkPath = join(opts.worktree, '.specialists', name);
+            if (isTracked(opts.worktree, join('.specialists', name))) continue;
             try {
                 // Remembered so a failed removal can put the tree back the way it was.
                 const target = readlinkSync(linkPath);

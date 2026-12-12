@@ -81824,6 +81824,13 @@ function confirmWith(spawn4, { client, prompt }) {
   return (result.stdout ?? "").includes(CONFIRM_MARKER) ? "confirmed" : "declined";
 }
 var confirmRelease = (input2) => confirmWith(import_node_child_process26.spawnSync, input2);
+function trackedInWorktree(worktree, relPath) {
+  const result = (0, import_node_child_process26.spawnSync)("git", ["-C", worktree, "ls-files", "--error-unmatch", "--", relPath], {
+    encoding: "utf8",
+    stdio: "pipe"
+  });
+  return result.status === 0;
+}
 function runGitRemove(repoRoot, worktree) {
   return (0, import_node_child_process26.spawnSync)("git", ["worktree", "remove", worktree], {
     cwd: repoRoot,
@@ -82281,8 +82288,10 @@ function removePreparedTree(opts) {
     } catch (error62) {
       return kept(`xt state could not be stashed (${messageOf(error62)}); nothing was removed`);
     }
+    const isTracked = opts.isTracked ?? trackedInWorktree;
     for (const name of launcherLinks(opts.worktree, opts.repoRoot)) {
       const linkPath = (0, import_node_path49.join)(opts.worktree, ".specialists", name);
+      if (isTracked(opts.worktree, (0, import_node_path49.join)(".specialists", name))) continue;
       try {
         const target = (0, import_node_fs24.readlinkSync)(linkPath);
         (0, import_node_fs24.unlinkSync)(linkPath);

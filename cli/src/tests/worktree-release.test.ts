@@ -1155,6 +1155,65 @@ describe('self-signal safety, the release lock and the shared removal (CORE-2842
         if (fourth.ok) dropReleaseLock(fourth.lock);
     });
 
+    it('leaves a tracked launcher link for git to remove, so the never-forced removal is not given a pending deletion', () => {
+        // mercury/market-data commits `.specialists/<name>` as a symlink. Unlinking it before the removal
+        // leaves a deleted tracked entry in the index, and a removal that is never forced then refuses the
+        // tree on every retry — rev 2220 stopped exactly this way, with "2/2 launch links restored".
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const specialists = path.join(worktree, '.specialists');
+        fs.mkdirSync(specialists, { recursive: true });
+        const linkPath = path.join(specialists, 'user');
+        const source = path.join(repoRoot, '.specialists', 'user');
+        fs.symlinkSync(path.relative(path.dirname(linkPath), source), linkPath);
+        git(['add', '-A'], worktree);
+        git(['commit', '--quiet', '-m', 'commit the launch link'], worktree);
+
+        let linkAtRemoval: boolean | null = null;
+        const result = removePreparedTree({
+            worktree,
+            repoRoot,
+            paneId: '',
+            actor: 'app:threads',
+            branch: 'xt/test',
+            head: '0123456789ab',
+            xtState: [],
+            retryHint: 'xt worktree release --worktree <path> --confirmed-by <actor>',
+            runRemove: () => { linkAtRemoval = fs.lstatSync(linkPath, { throwIfNoEntry: false }) !== undefined; return { status: 0, stderr: '' }; },
+            handleSignals: false,
+        });
+
+        expect(result.removed).toBe(true);
+        expect(result.unlinked).toBe(0);
+        expect(linkAtRemoval).toBe(true);
+    });
+
+    it('still unlinks a launcher link the tree does not track', () => {
+        const { repoRoot, worktree } = makeRepoWithWorktree();
+        const specialists = path.join(worktree, '.specialists');
+        fs.mkdirSync(specialists, { recursive: true });
+        const linkPath = path.join(specialists, 'user');
+        const source = path.join(repoRoot, '.specialists', 'user');
+        fs.symlinkSync(path.relative(path.dirname(linkPath), source), linkPath);
+
+        let linkAtRemoval: boolean | null = null;
+        const result = removePreparedTree({
+            worktree,
+            repoRoot,
+            paneId: '',
+            actor: 'app:threads',
+            branch: 'xt/test',
+            head: '0123456789ab',
+            xtState: [],
+            retryHint: 'xt worktree release --worktree <path> --confirmed-by <actor>',
+            runRemove: () => { linkAtRemoval = fs.lstatSync(linkPath, { throwIfNoEntry: false }) !== undefined; return { status: 0, stderr: '' }; },
+            handleSignals: false,
+        });
+
+        expect(result.removed).toBe(true);
+        expect(result.unlinked).toBe(1);
+        expect(linkAtRemoval).toBe(false);
+    });
+
     it('puts the tree back and releases the lock when the removal throws or refuses', () => {
         for (const failure of ['throw', 'refuse']) {
             const { repoRoot, worktree } = makeRepoWithWorktree();
