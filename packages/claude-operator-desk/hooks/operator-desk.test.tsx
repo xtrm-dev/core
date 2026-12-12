@@ -223,6 +223,8 @@ test('the agent clears a misread promise with the resolve tool, and the operator
   expect((await resolve({ id, outcome: 'not_a_question', reason: 'x' })).deny).toContain('is a promise')
   const ok = await resolve({ id, outcome: 'not_a_promise', reason: 'a plan, not a commitment' })
   expect(ok.text).toContain('Resolved')
+  // The host takes a string result, never an object (CORE-2930).
+  expect(typeof (ok as { result?: unknown }).result).toBe('string')
 
   const after = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await after.find({ type: 'Text', text: /18:00Z/ })).toBeUndefined()

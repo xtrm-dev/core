@@ -473,7 +473,8 @@ export const register: Register = (on, options) => {
     if (!id || !OUTCOMES.includes(outcome) || !reason) return { deny: 'id, outcome and reason are required; nothing was cleared.' }
     const out = await resolveItem($, id, outcome, reason)
 
-    return 'deny' in out ? out : { result: { resolved: id, outcome }, text: out.text }
+    // The host takes a string result, never an object (CORE-2930).
+    return 'deny' in out ? out : { result: out.text, text: out.text }
   }).catch(() => ({ deny: 'operator-desk failed to clear the item; nothing changed.' }))
 
   on('command.run', { command: 'desk' }, async $ => {

@@ -39,7 +39,7 @@ export async function sbPlace(
   $: EngineInterface,
   sessionCwd: string | undefined,
   override: string,
-  preferProject = 'prj_core',
+  preferProject?: string,
 ): Promise<string | undefined> {
   const home = (await $.env.get('HOME')) ?? ''
   if (override) return override.replace(/^~(?=\/)/, home)
@@ -55,5 +55,9 @@ export async function sbPlace(
   }
   if (sessionCwd && roots.some(r => sessionCwd === r.root || sessionCwd.startsWith(`${r.root}/`))) return sessionCwd
 
-  return (roots.find(r => r.projectId === preferProject) ?? roots[0])?.root ?? sessionCwd
+  // The session's SUBSTRATE_PROJECT first, so an inherited project never
+  // contradicts the folder sb runs in (CORE-2903).
+  const prefer = preferProject || (await $.env.get('SUBSTRATE_PROJECT')) || 'prj_core'
+
+  return (roots.find(r => r.projectId === prefer) ?? roots[0])?.root ?? sessionCwd
 }
