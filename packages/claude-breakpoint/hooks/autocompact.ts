@@ -15,9 +15,14 @@ import type { EngineInterface } from 'claude-code'
 //   4. the breakpoint setting compactWindowTokens (default 360000).
 // The model window is used only when auto-compact is off.
 //
-// The host sends only { cwd, surface, isInteractive } at session start (probed
-// on a live session, 2.1.346): no transcript path and no model id arrive there,
-// so the window is not read from the session's transcript.
+// The model id the per-model row is read under is the full id of the model the
+// session runs (CORE-2902): /autocompact writes its size under the full id, so
+// a settings file that says "model": "opus" must not miss it. The host states
+// that id on every turn — turn.complete carries usage.model, probed on a live
+// 2.1.346 session. Session start sends only { cwd, surface, isInteractive }:
+// no transcript path and no model id arrive there. A configured alias resolves
+// through ANTHROPIC_DEFAULT_<ALIAS>_MODEL and by no other rule: a settings key
+// matched by family could apply another model's size (lead ruling, CORE-2902).
 
 export const MIN_AUTO_COMPACT = 100_000
 /** The observed auto compactions were at 367k-377k tokens, so 360k keeps the ceiling before one. */
@@ -25,7 +30,15 @@ export const DEFAULT_COMPACT_WINDOW = 360_000
 
 export type WindowSource = 'env' | 'settings' | 'reported' | 'learned' | 'default' | 'off'
 
-export type CompactWindow = { limit: number | null; source: WindowSource }
+export type CompactWindow = {
+  limit: number | null
+  source: WindowSource
+  /**
+   * True when the person set a model name but no full id is resolved yet, so no
+   * per-model row was read; the status says the model is not known yet.
+   */
+  modelUnresolved?: boolean
+}
 
 export type LimitQuery = {
   /** The threshold a compaction reported (thresholdTokens). */
@@ -34,6 +47,8 @@ export type LimitQuery = {
   learned: number | null
   /** The breakpoint setting used when nothing states or reports a size. */
   fallback: number
+  /** The full id of the model the running turn reports (turn.complete usage.model). */
+  running?: string | null
 }
 
 const SIZE = /^(\d+(?:\.\d+)?)\s*([kmKM]?)$/
@@ -147,6 +162,86 @@ export function modelId(fromSettings: string | undefined, fromEnv: string | unde
   return first || undefined
 }
 
+// The aliases that name exactly one model family. The others (best, default,
+// opusplan) name none or two, so no default variable resolves them.
+const FAMILY_ALIASES = new Set(['opus', 'sonnet', 'haiku'])
+
+// A versioned suffix (the [1m] context marker) does not change the model id.
+const stripSuffix = (value: string): string => value.trim().replace(/\[[^\]]*\]$/, '')
+const lower = (value: string): string => stripSuffix(value).toLowerCase()
+
+// A full model id in the forms Claude Code accepts: claude-…, a Vertex id
+// (us.anthropic.claude-…), a Bedrock profile ARN, with an optional [1m] suffix.
+export function isFullModelId(value: string): boolean {
+  const base = lower(value)
+
+  return base.startsWith('arn:aws:bedrock:') || /(^|\.)claude-[a-z0-9][a-z0-9.-]*$/.test(base)
+}
+
+// The family an alias names, when it names exactly one.
+const familyOfAlias = (alias: string): string | null => {
+  const base = lower(alias)
+
+  return FAMILY_ALIASES.has(base) ? base : null
+}
+
+export type ModelResolution = {
+  /** The full id of the model the session runs. */
+  id: string
+  /**
+   * The same model in another spelling: the person's own [1m] form when the id
+   * comes from the host (which strips the suffix), or the unstripped form of an
+   * ANTHROPIC_DEFAULT_<ALIAS>_MODEL value. Only the same base id qualifies.
+   */
+  also?: string[]
+}
+
+// The full id of the model the session runs, in the order Claude Code resolves
+// it:
+//   1. the id the host states for the running turn (turn.complete usage.model);
+//   2. the model setting or ANTHROPIC_MODEL when it is already a full id;
+//   3. an alias resolved by Claude Code's own rule, ANTHROPIC_DEFAULT_<ALIAS>_MODEL.
+// Null when the session's model stays unresolved — a bare alias with no default
+// variable — and the window then falls through to the reported, learned and
+// default sources. No settings key is ever matched by family: that could apply
+// another model's size.
+// The model the session states on its own: a full id, or an alias resolved by
+// ANTHROPIC_DEFAULT_<ALIAS>_MODEL. The rule's own [1m] spelling is the same
+// model in another spelling, kept as an alternate key, not a different model.
+const statedModel = (
+  value: string,
+  defaults: { opus?: unknown; sonnet?: unknown; haiku?: unknown },
+): ModelResolution | null => {
+  if (isFullModelId(value)) return { id: value }
+  const family = familyOfAlias(value)
+  if (family === null) return null
+  const byRule = defaults[family as 'opus' | 'sonnet' | 'haiku']
+  if (typeof byRule !== 'string' || !byRule.trim()) return null
+  const raw = byRule.trim()
+  const id = stripSuffix(raw)
+
+  return id === raw ? { id } : { id, also: [raw] }
+}
+
+export function resolveModel(
+  running: string | null | undefined,
+  stated: string | undefined,
+  defaults: { opus?: unknown; sonnet?: unknown; haiku?: unknown },
+): ModelResolution | null {
+  const host = typeof running === 'string' ? running.trim() : ''
+  const value = typeof stated === 'string' ? stated.trim() : ''
+  const own = value ? statedModel(value, defaults) : null
+  if (!host) return own
+  // The host states the id on every turn, and it strips the [1m] suffix: carry
+  // the same model's other spelling from what the session states, so the row is
+  // read before and after the first turn alike. A different base id never
+  // qualifies, and neither does another model's row.
+  const alternates =
+    own && lower(own.id) === lower(host) ? [own.id, ...(own.also ?? [])].filter(id => id !== host) : []
+
+  return { id: host, ...(alternates.length > 0 ? { also: alternates } : {}) }
+}
+
 // The per-model autoCompactWindow, for the exact model id and no other: a row
 // for "claude-opus-4" must not decide the window for "claude-opus-4-5".
 export function perModelSize(map: Record<string, unknown>, model: string | undefined): unknown {
@@ -165,23 +260,43 @@ export async function resolveLimit($: EngineInterface, cwd: string | undefined, 
   if (envOff || values.off) return { limit: null, source: 'off' }
 
   const rawModel = await $.env.get('ANTHROPIC_MODEL')
-  const model = modelId(values.model, typeof rawModel === 'string' ? rawModel : undefined)
-  const fromEnv = parseSize(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))
-  if (fromEnv !== null) return { limit: fromEnv, source: 'env' }
+  const stated = modelId(values.model, typeof rawModel === 'string' ? rawModel : undefined)
+  const model = resolveModel(query.running, stated, {
+    opus: await $.env.get('ANTHROPIC_DEFAULT_OPUS_MODEL'),
+    sonnet: await $.env.get('ANTHROPIC_DEFAULT_SONNET_MODEL'),
+    haiku: await $.env.get('ANTHROPIC_DEFAULT_HAIKU_MODEL'),
+  })
+  // A model name the session states but no full id resolves: no per-model row is
+  // read, and the status says the model is not known yet.
+  const unresolved = stated !== undefined && model === null
+  const know = (w: CompactWindow): CompactWindow => (unresolved ? { ...w, modelUnresolved: true } : w)
 
-  const row = perModelSize(values.modelSettings, model)
-  const perModel = parseSize(row)
-  if (perModel !== null) return { limit: perModel, source: 'settings' }
+  const fromEnv = parseSize(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))
+  if (fromEnv !== null) return know({ limit: fromEnv, source: 'env' })
+
+  // The exact row for the running model, then the person's own spelling of the
+  // same model (the [1m] variant), and never another model's row.
+  let readId = model?.id
+  let perModel = parseSize(perModelSize(values.modelSettings, readId))
+  for (const also of model?.also ?? []) {
+    if (perModel !== null) break
+    const alt = parseSize(perModelSize(values.modelSettings, also))
+    if (alt !== null) {
+      perModel = alt
+      readId = also
+    }
+  }
+  if (perModel !== null) return know({ limit: perModel, source: 'settings' })
   // An "auto" row states no size; the top-level key is the fallback.
   const top = parseSize(values.top)
-  if (top !== null) return { limit: top, source: 'settings' }
+  if (top !== null) return know({ limit: top, source: 'settings' })
 
   if (typeof query.reported === 'number' && query.reported >= MIN_AUTO_COMPACT) {
-    return { limit: Math.round(query.reported), source: 'reported' }
+    return know({ limit: Math.round(query.reported), source: 'reported' })
   }
-  if (query.learned !== null && query.learned >= MIN_AUTO_COMPACT) return { limit: Math.round(query.learned), source: 'learned' }
+  if (query.learned !== null && query.learned >= MIN_AUTO_COMPACT) return know({ limit: Math.round(query.learned), source: 'learned' })
 
-  return { limit: query.fallback, source: 'default' }
+  return know({ limit: query.fallback, source: 'default' })
 }
 
 export type Learned = { reported?: number; learned?: number }

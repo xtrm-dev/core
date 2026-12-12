@@ -151,29 +151,37 @@ export const kTokens = (n: number | null): string =>
 export const tokens = (n: number | null): string =>
   n === null ? '?' : n >= 1_000_000 && n % 1_000_000 === 0 ? `${n / 1_000_000}M` : kTokens(n)
 
-export type WindowInfo = Pick<Policy, 'window' | 'modelWindow' | 'autoCompactWindow' | 'windowSource'>
+export type WindowInfo = Pick<Policy, 'window' | 'modelWindow' | 'autoCompactWindow' | 'windowSource' | 'modelUnresolved'>
 
 // How the status names the window percent is measured against, and where the
 // number came from: the environment, the settings, the last compaction this
 // session saw, the breakpoint default, or the model window when auto-compact
-// is off.
+// is off. When a model name is set but no full id is resolved yet, the per-model
+// row was not read, and the status says the model is not known yet — except on
+// an explicit environment window, which states its size whatever the model is.
 export const windowLabel = (p: WindowInfo): string => {
   if (p.window === null) return 'the window'
   const size = tokens(p.window)
-  switch (p.windowSource) {
-    case 'env':
-      return `the ${size} auto-compact window, from the environment`
-    case 'settings':
-      return `the ${size} auto-compact window, from the settings`
-    case 'reported':
-      return `the ${size} auto-compact window, reported by Claude Code`
-    case 'learned':
-      return `the ${size} auto-compact window, learned from the automatic compaction`
-    case 'default':
-      return `the ${size} auto-compact window, the breakpoint default`
-    case 'off':
-      return `the ${size} model window, auto-compact off`
-    default:
-      return `the ${size} window`
-  }
+  const where = (() => {
+    switch (p.windowSource) {
+      case 'env':
+        return `the ${size} auto-compact window, from the environment`
+      case 'settings':
+        return `the ${size} auto-compact window, from the settings`
+      case 'reported':
+        return `the ${size} auto-compact window, reported by Claude Code`
+      case 'learned':
+        return `the ${size} auto-compact window, learned from the automatic compaction`
+      case 'default':
+        return `the ${size} auto-compact window, the breakpoint default`
+      case 'off':
+        return `the ${size} model window, auto-compact off`
+      default:
+        return `the ${size} window`
+    }
+  })()
+
+  return p.modelUnresolved && p.windowSource !== 'off' && p.windowSource !== 'env'
+    ? `${where} (model not known yet)`
+    : where
 }

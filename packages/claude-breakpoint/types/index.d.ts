@@ -63,6 +63,13 @@ export type Policy = {
   autoCompactWindow: number | null
   /** Where the window above came from, for the status line. */
   windowSource: 'env' | 'settings' | 'reported' | 'learned' | 'default' | 'off' | null
+  /**
+   * True when the person set a model name but no full id is resolved yet — a
+   * bare alias with no ANTHROPIC_DEFAULT_<ALIAS>_MODEL, before the first turn
+   * states the running model. No per-model row is read then, and the status
+   * says the model is not known yet.
+   */
+  modelUnresolved: boolean
   lastActivityAt: number | null
   /** Epoch ms until which no reminder is sent and nothing compacts; null when no hold. */
   holdUntil: number | null

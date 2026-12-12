@@ -43,6 +43,7 @@ const INITIAL_POLICY: Policy = {
   modelWindow: null,
   autoCompactWindow: null,
   windowSource: null,
+  modelUnresolved: false,
   lastActivityAt: null,
   holdUntil: null,
   holdBy: null,
@@ -58,7 +59,7 @@ const candidatesAtom = atom({ plugin: 'breakpoint', key: 'candidates' } as const
 })
 const breaksAtom = atom({ plugin: 'breakpoint', key: 'breaks' } as const, [], { shape: 'breaks-1' })
 const policyAtom = atom({ plugin: 'breakpoint', key: 'policy' } as const, INITIAL_POLICY, {
-  shape: 'policy-4',
+  shape: 'policy-5',
 })
 
 const CLOSED = new Set(['done', 'cancelled', 'archived'])
@@ -103,6 +104,11 @@ let seededPrs = new Set<string>()
 // compaction, which is the only place Claude Code states its real window.
 let reported: number | null = null
 let learned: number | null = null
+// The full id of the model the running turn reports (turn.complete usage.model,
+// probed on a live 2.1.346 session). Session start states no model id, so this
+// is what finds the modelSettings row /autocompact wrote under the full id when
+// the settings file names an alias ("model": "opus").
+let runningModel: string | null = null
 // A compaction this mod queued is not evidence of Claude Code's own threshold,
 // and the host may label that request however it likes (including 'auto'), so
 // the flag — not the trigger alone — decides. runCompaction clears it in a
@@ -295,17 +301,31 @@ const compactWindow = async ($: EngineInterface, now: number): Promise<CompactWi
     reported,
     learned,
     fallback: settings.compactWindowTokens,
+    running: runningModel,
   })
   limitCache = { at: now, value }
 
   return value
 }
 
+// The full id of the model the turn ran, as the host states it on turn.complete.
+// The field is read defensively: a host that states no model leaves it null and
+// the window falls through to the learned or default source.
+const turnModel = (e: unknown): string | null => {
+  if (!e || typeof e !== 'object') return null
+  const usage = (e as { usage?: unknown }).usage
+  if (!usage || typeof usage !== 'object') return null
+  const model = (usage as { model?: unknown }).model
+
+  return typeof model === 'string' && model.trim().length > 0 ? model.trim() : null
+}
+
 const usage = async ($: EngineInterface): Promise<void> => {
   const { context } = await $.session.usage()
   const modelWindow = context.window ?? null
   const now = await $.clock.now()
-  const m = measure(modelWindow, context.percent ?? null, await compactWindow($, now))
+  const found = await compactWindow($, now)
+  const m = measure(modelWindow, context.percent ?? null, found)
   await update($, policyAtom, p => ({
     ...p,
     percent: m.percent ?? p.percent,
@@ -313,6 +333,7 @@ const usage = async ($: EngineInterface): Promise<void> => {
     modelWindow: m.modelWindow ?? p.modelWindow,
     autoCompactWindow: m.limit,
     windowSource: m.source,
+    modelUnresolved: found.modelUnresolved === true,
   }))
 }
 
@@ -404,19 +425,22 @@ export const register: Register = (on, options) => {
     cwd = e.cwd
     reported = null
     learned = null
+    runningModel = null
     modCompacting = false
     const first = await $.session.usage()
     startedAt = first.startedAt
     limitCache = null
     // The window is known before any turn reports the context: the status line
     // can name it without pretending to know the share.
-    const m = measure(first.context?.window ?? null, null, await compactWindow($, await $.clock.now()))
+    const found = await compactWindow($, await $.clock.now())
+    const m = measure(first.context?.window ?? null, null, found)
     await update($, policyAtom, p => ({
       ...p,
       window: m.window ?? p.window,
       modelWindow: m.modelWindow ?? p.modelWindow,
       autoCompactWindow: m.limit,
       windowSource: m.source,
+      modelUnresolved: found.modelUnresolved === true,
     }))
     await $.tool.register({
       name: TOOL,
@@ -684,6 +708,13 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const ran = await next(e)
     if (e.agentId) return ran
+    // A /model switch shows up here on the next turn; the re-read follows it at
+    // once instead of waiting out the minute.
+    const model = turnModel(e)
+    if (model !== null && model !== runningModel) {
+      runningModel = model
+      limitCache = null
+    }
     const now = await $.clock.now()
     await usage($)
     await update($, policyAtom, p => ({ ...p, turnsSince: p.turnsSince + 1, lastActivityAt: now }))
