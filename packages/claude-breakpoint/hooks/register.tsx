@@ -17,7 +17,7 @@ import {
   type Verdict,
 } from './policy'
 import { learnFrom, measure, resolveLimit, type CompactWindow } from './autocompact'
-import { sbJson, sbPlace } from './sb'
+import { sbJson, sbPlace, sbPlaceOf } from './sb'
 import { claimIn, mergeIn, splitCommands } from './shell'
 import { appendHandoff, candidateIssues, claimedBy, isSafeRef, projectIdOf, readIssue } from './substrate'
 
@@ -418,6 +418,11 @@ const markCompacted = async (
   await update($, breaksAtom, () => [])
 }
 
+// A tool's result is what the model reads: the host takes a string (or
+// content blocks), never an object, and refuses the whole call otherwise
+// (CORE-2930). The same words go to the hooks as text.
+const answer = (text: string) => ({ result: text, text })
+
 export const register: Register = (on, options) => {
   settings = settingsFrom(options)
 
@@ -543,7 +548,7 @@ export const register: Register = (on, options) => {
       if (holdBy === 'person') return { deny: 'The hold was set by the person; only they can clear it (/breakpoint resume).' }
       await update($, policyAtom, p => ({ ...p, holdUntil: null, holdBy: null, holdReason: null }))
 
-      return { result: { held: false }, text: 'Breakpoint hold cleared: reminders and compaction resume.' }
+      return answer('Breakpoint hold cleared: reminders and compaction resume.')
     }
     const reason = str(input.reason)
     if (!reason) return { deny: 'reason is required (for example: "deploy window at 18:00Z").' }
@@ -553,14 +558,11 @@ export const register: Register = (on, options) => {
     if (until - now > AGENT_HOLD_MAX_MS) return { deny: 'A hold can last at most 6 hours; ask the person for a longer one.' }
     const { holdBy, holdUntil } = await read($, policyAtom)
     if (holdBy === 'person' && holdUntil !== null && holdUntil > until) {
-      return { result: { held: true, until: holdUntil }, text: `The person already holds breakpoint until ${hhmmZ(holdUntil)}; that hold stands.` }
+      return answer(`The person already holds breakpoint until ${hhmmZ(holdUntil)}; that hold stands.`)
     }
     await update($, policyAtom, p => ({ ...p, holdUntil: until, holdBy: 'agent' as const, holdReason: reason, queued: null, ceilingNudges: 0 }))
 
-    return {
-      result: { held: true, until },
-      text: `Breakpoint held until ${hhmmZ(until)}: no checkpoint reminders and no compaction until then. Clear it early with ${HOLD_TOOL_ID} { clear: true }.`,
-    }
+    return answer(`Breakpoint held until ${hhmmZ(until)}: no checkpoint reminders and no compaction until then. Clear it early with ${HOLD_TOOL_ID} { clear: true }.`)
   }).catch(() => ({ deny: 'breakpoint failed to set the hold; nothing changed.' }))
 
   on('tool.run', { tool: TOOL_ID }, async ($, e) => {
@@ -588,7 +590,11 @@ export const register: Register = (on, options) => {
     }
     let seq: number | null = null
     if (ref) {
-      const appended = await appendHandoff($, ref, semantic, await placeOf($), issue?.projectId || (await projectIdOf($, await placeOf($), ref)))
+      const projectId = issue?.projectId || (await projectIdOf($, await placeOf($), ref))
+      // Write in the issue's own checkout: run in another project's folder, sb
+      // refuses a SUBSTRATE_PROJECT that contradicts it (CORE-2903).
+      const at = settings.substrateCwd || !projectId ? await placeOf($) : ((await sbPlaceOf($, projectId)) ?? (await placeOf($)))
+      const appended = await appendHandoff($, ref, semantic, at, projectId)
       if (!appended.ok) return { deny: `The handoff was not recorded on ${ref}, so nothing is queued: ${appended.error}` }
       seq = appended.seq
       await refresh($)
@@ -598,10 +604,7 @@ export const register: Register = (on, options) => {
     await update($, policyAtom, p => ({ ...p, queued: { instructions, at: now, reason: 'handoff' as const } }))
     const where = ref ? `on ${ref}${seq !== null ? ` (entry ${seq})` : ''}` : 'nowhere (no issue is bound; the summary goes into the compaction instead)'
 
-    return {
-      result: { recorded: Boolean(ref), seq, queued: true },
-      text: `Handoff recorded ${where}. The conversation compacts when this turn ends: end the turn now with a one-line status.`,
-    }
+    return answer(`Handoff recorded ${where}. The conversation compacts when this turn ends: end the turn now with a one-line status.`)
   }).catch(() => ({ deny: 'breakpoint failed before anything was recorded or queued.' }))
 
   on('tool.call', async ($, e, next) => {

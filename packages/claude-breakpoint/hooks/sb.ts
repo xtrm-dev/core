@@ -32,28 +32,48 @@ export async function sbJson<T>(
 
 type RemoteConfig = { checkouts?: Record<string, { root?: string; projectId?: string }> }
 
+type Root = { root: string; projectId: string }
+
+// The checkouts the sb server maps, or null when sb runs locally (no remote config).
+async function mappedRoots($: EngineInterface, home: string): Promise<Root[] | null> {
+  try {
+    const cfg = JSON.parse(await $.fs.read(`${home}/.xtrm/config/substrate.json`)) as RemoteConfig
+
+    return Object.values(cfg.checkouts ?? {})
+      .filter(c => typeof c.root === 'string')
+      .map(c => ({ root: String(c.root), projectId: String(c.projectId ?? '') }))
+  } catch {
+    return null
+  }
+}
+
 // The folder sb runs in: `override` when set; the session's folder when it lies
-// in a checkout the server maps; else the checkout of `preferProject`, else the
-// first mapped one.
+// in a checkout the server maps; else the checkout of `preferProject` (the
+// session's SUBSTRATE_PROJECT when set, so an inherited SUBSTRATE_PROJECT never
+// contradicts the folder: CORE-2903), else the first mapped one.
 export async function sbPlace(
   $: EngineInterface,
   sessionCwd: string | undefined,
   override: string,
-  preferProject = 'prj_core',
+  preferProject?: string,
 ): Promise<string | undefined> {
   const home = (await $.env.get('HOME')) ?? ''
   if (override) return override.replace(/^~(?=\/)/, home)
-  let roots: { root: string; projectId: string }[] = []
-  try {
-    const cfg = JSON.parse(await $.fs.read(`${home}/.xtrm/config/substrate.json`)) as RemoteConfig
-    roots = Object.values(cfg.checkouts ?? {})
-      .filter(c => typeof c.root === 'string')
-      .map(c => ({ root: String(c.root), projectId: String(c.projectId ?? '') }))
-  } catch {
-    // No remote config: sb runs locally and any folder will do.
-    return sessionCwd
-  }
+  const roots = await mappedRoots($, home)
+  // No remote config: sb runs locally and any folder will do.
+  if (!roots) return sessionCwd
   if (sessionCwd && roots.some(r => sessionCwd === r.root || sessionCwd.startsWith(`${r.root}/`))) return sessionCwd
+  const prefer = preferProject || (await $.env.get('SUBSTRATE_PROJECT')) || 'prj_core'
 
-  return (roots.find(r => r.projectId === preferProject) ?? roots[0])?.root ?? sessionCwd
+  return (roots.find(r => r.projectId === prefer) ?? roots[0])?.root ?? sessionCwd
+}
+
+// The mapped checkout of one project, so a write to that project's issue runs
+// where sb resolves that project, whatever folder the session is in (CORE-2903).
+// Undefined when sb runs locally or no checkout maps the project.
+export async function sbPlaceOf($: EngineInterface, projectId: string): Promise<string | undefined> {
+  const home = (await $.env.get('HOME')) ?? ''
+  const roots = await mappedRoots($, home)
+
+  return roots?.find(r => r.projectId === projectId)?.root
 }
