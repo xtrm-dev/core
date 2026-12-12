@@ -23,7 +23,7 @@ const mocked = vi.hoisted(() => {
         machineBootstrap: { allRequiredPresent: true, missingRequired: [] },
         claudeRuntime: { xtrmToolsPlugin: true, officialPlugins: ['context7'], missingPlugins: [] },
         piRuntime: { allRequiredPresent: true, missingExtensions: [], missingPackages: [] },
-        projectBootstrap: { beadsInitialized: true, gitnexusIndexed: true, instructionHeaders: true },
+        projectBootstrap: { beadsInitialized: true, instructionHeaders: true },
         allPassed: true,
     }));
     const renderVerificationSummary = vi.fn();
@@ -204,11 +204,6 @@ function setupSpawnSync(projectRoot: string, calls: string[], opts: { linked?: b
     // linked, mirroring the real sb store. Without this, Phase 7
     // re-verification would see a stale unlinked state.
     let linkSucceeded = false;
-    // Tracks whether `gitnexus analyze` has already run. The gitnexus init phase
-    // analyzes first; the later dependency-maintenance phase (Phase 8) re-checks the
-    // index — once analyzed it must report fresh, otherwise the mock would trigger a
-    // spurious second analyze that the real (stateful) index never would.
-    let gitnexusAnalyzed = false;
     mocked.spawnSync.mockImplementation((command: string, args: string[] = [], options: any = {}) => {
         // Enrollment fixture: real execution, hermetic script, no network.
         if (command === 'node' && typeof args[0] === 'string' && args[0].endsWith(path.join('integrations', 'setup.ts'))) {
@@ -226,24 +221,8 @@ function setupSpawnSync(projectRoot: string, calls: string[], opts: { linked?: b
             return { status: 0, stdout: `${projectRoot}\n`, stderr: '' };
         }
 
-        if (key === 'gitnexus status') {
-            return gitnexusAnalyzed
-                ? { status: 0, stdout: 'indexed', stderr: '' }
-                : { status: 1, stdout: 'not indexed', stderr: '' };
-        }
-
-        if (key === 'gitnexus --version') {
-            return { status: 0, stdout: 'gitnexus 1.0.0', stderr: '' };
-        }
-
         if (key === 'git rev-parse HEAD') {
             return { status: 0, stdout: 'abc123\n', stderr: '' };
-        }
-
-        if (key === 'gitnexus analyze') {
-            calls.push('gitnexus analyze');
-            gitnexusAnalyzed = true;
-            return { status: 0, stdout: 'indexed', stderr: '' };
         }
 
         // R4: Substrate onboarding owns creation/derivation/binding. A
@@ -471,7 +450,7 @@ describe('xtrm init phased orchestrator', () => {
                 machineBootstrap: { allRequiredPresent: true, missingRequired: [] },
                 claudeRuntime: { xtrmToolsPlugin: true, officialPlugins: ['context7'], missingPlugins: [] },
                 piRuntime: { allRequiredPresent: true, missingExtensions: [], missingPackages: [] },
-                projectBootstrap: { beadsInitialized: true, gitnexusIndexed: true, instructionHeaders: true },
+                projectBootstrap: { beadsInitialized: true, instructionHeaders: true },
                 allPassed: true,
             };
         });
@@ -510,7 +489,6 @@ describe('xtrm init phased orchestrator', () => {
             'runPiInstall',
             'ensureAgentsSkillsSymlink',
             'sb doctor --json',
-            'gitnexus analyze',
             'sb doctor --json',
             'runInitVerification',
         ]);

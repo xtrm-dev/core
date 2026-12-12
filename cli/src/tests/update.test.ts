@@ -155,7 +155,6 @@ beforeEach(() => {
   runDependencyMaintenanceMock.mockResolvedValue({
     tools: [],
     substrateDoctor: { state: 'checked' },
-    gitnexusIndex: { state: 'current' },
   });
   ensureServiceSkillsMock.mockReset();
   ensureServiceSkillsMock.mockResolvedValue({ applicable: false, migratedPacks: [], alreadyCurrent: true, notes: [] });
@@ -674,7 +673,7 @@ describe('xtrm update', () => {
       repos: [{
         repo,
         status: 'already-current',
-        maintenance: { tools: [], substrateDoctor: { state: 'checked' }, gitnexusIndex: { state: 'current' } },
+        maintenance: { tools: [], substrateDoctor: { state: 'checked' } },
         migration: { needed: false, status: 'planned', reason: 'no .beads directory' },
       }],
       packages: { statuses: [], missing: [], outdated: [], installed: [], refreshed: [], failed: [], provided: [], retiredM1: { paths: [], removedPaths: [], found: false, removed: false, settingsFiles: [], npmManifests: [] } },

@@ -23,8 +23,8 @@ function mockNpm(prefixStdout: string, prefixStatus = 0): void {
     const ok = (stdout: string) => ({ status: 0, stdout, stderr: '' });
     if (cmd === 'npm' && args[0] === 'prefix') return { status: prefixStatus, stdout: prefixStdout, stderr: '' };
     if (cmd === 'npm' && args[0] === 'install') { installs.push(args); return { status: 1, stdout: '', stderr: 'stubbed' }; }
-    if (cmd === 'npm' && args[0] === 'view') return ok('9.0.0'); // sb/gitnexus below
-    if (cmd === 'sb' || cmd === 'gitnexus') return { status: 1, stdout: '', stderr: '' }; // missing
+    if (cmd === 'npm' && args[0] === 'view') return ok('9.0.0'); // sb below
+    if (cmd === 'sb') return { status: 1, stdout: '', stderr: '' }; // missing
     return ok('');
   });
 }
