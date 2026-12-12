@@ -43,23 +43,22 @@ Each role decides inside its scope; a decision outside it goes to its owner. Pee
 
 ## Invariants
 
-These lines are not crossed. Each names what enforces it; where nothing enforces it yet, the follow-up is named and the line holds as prose.
+These lines are not crossed. Each names what enforces it; where no enforcer or follow-up issue exists, the line is held as prose.
 
 - **I1 Production.** Production changes only through the repository's `make` targets, DRY first, inside the documented windows. A GO entry
   carries the window lineage (`scripts/window-lineage.py`), one live read per precondition with its UTC time from `date -u`, and PASS/STOP
   criteria taken from a traced artefact, never from a message. *Why:* each part was a real near-miss (references/production.md). *Enforced by:* the checkout guard and the make targets; GO evidence is manager prose until `pm_check go` (CORE-2919).
-- **I2 Merges.** A PR merges only with an `xtrm-reviewer[bot]` review at the exact head, `--match-head-commit`, and SHAs pasted from `gh`/`git`. After the merge, confirm main equals the head CI tested; if another PR merged between, the next CI or a
-  canary proves the combination. *Enforced by:* the `gh` shim merge-check.
-- **I3 Jira.** Only the board helper writes Jira; every comment goes through `scripts/post-guard.py`. *Why:* one writer keeps the operator's view
+- **I2 Merges.** A PR merges only with an `xtrm-reviewer[bot]` review at the exact head, `--match-head-commit`, and SHAs pasted from `gh`/`git`. *Enforced by:* the `gh` shim merge-check (review at the head). After the merge, confirm main equals the head CI tested; if another PR merged between, the next CI or a
+  canary proves the combination (prose; no tool).
+- **I3 Jira.** Only the board helper writes Jira; every comment goes through `scripts/post-guard.py`; Substrate drives Jira status (no Automation rule or smart commit). *Why:* one writer keeps the operator's view
   consistent. *Enforced by:* `post-guard.py` for comments and `jira.py` AT-01 for attachments; other writes hold as prose until `jira.py`
   checks the writer role (tooling.md T4, CORE-2909).
 - **I4 Host budget.** A launch or merge runs only while the memory gate holds (PSI full avg10 <= 10, MemAvailable >= 4 GB), load1 <= 15 for
   launches, and at most 18 live agent processes on the host. Fan-out and per-item CLI loops: load1 <= 10, concurrency <= 2. Production jobs:
   memory gate, fail closed, refuse above 2 x nproc. A refused gate leaves a retry with id and deadline, or a journaled skip with the reading;
-  it is never skipped silently. *Why:* the 2026-10-18 swap storm. *Enforced by:* `$PM_LANE_DIR/gate.py` in the launch command, until the
-  launcher does it (F1, CORE-2920). Inside this budget, how many agents you run is your call.
+  it is never skipped silently. *Why:* the 2026-10-18 swap storm. *Enforced by:* `$PM_LANE_DIR/gate.py` in the launch command; CORE-2920 moves only the launch-time refusal into the launcher, the rest stays here. Inside this budget, how many agents you run is your call.
 - **I5 Shared machine.** No `sudo`. No kill of a process you did not start. No reaping of a pane the operator owns. No change to a shared
-  environment (gate venvs, another worktree). An Edit/Write hook refusal is never worked around through the shell. Secrets are never printed.
+  environment (gate venvs, another worktree). An Edit/Write hook refusal is never worked around through the shell. Secrets are never printed. A privileged approval is never relayed between sessions; only the operator's own word authorises it.
   *Why:* other sessions and production share this host. *Enforced by:* no tool; held as prose, reviewed in the doctrine sweep.
 - **I6 One record.** Substrate holds contracts, decisions, evidence and handoffs; no shadow tracker (no PLAN.md, TODO file, handoff markdown). A
   contract has PROBLEM, SUCCESS, SCOPE, NON_GOALS, CONSTRAINTS, VALIDATION, OUTPUT and SCRUTINY. *Enforced by:* `sb` (create fails closed on
@@ -89,21 +88,19 @@ A default is what to do without a better reason. With one, depart from it and wr
   its lead does; the owner orders the Jira move through the board helper the same day.
 - **D4 Journal first, wake on events.** Every message wakes its receiver, and a wake re-reads its whole context and instructions: that is
   the usage quota, not the message. So decide what your contract lets you decide and journal it; others read it on their own cycle. Send a message only when the receiver must act or decide now: a blocker, a decision due within 2 h, a production anomaly, a
-  data-correctness finding, a contract conflict. Put several questions in one message. Do not wait on an answer you do not need or message only to
-  inform, acknowledge or report progress. Pass refs (issue, journal seq, PR head SHA), not retellings. The manager reads every lead journal each cycle and rules there; a blocker addressed to it is answered when it arrives.
+  data-correctness finding, a contract conflict. On crossed messages, act on the newest. Put several questions in one message. Do not message only to inform, acknowledge or report progress. Pass refs (issue, journal seq, PR head SHA), not retellings. The manager reads every lead journal each cycle and rules there; a blocker addressed to it is answered when it arrives.
 - **D5 Reviews and second opinions.** Review depth follows the PR's risk class (tooling.md T3). Claude `pr-reviewer` for code, schema, config that changes behaviour, and agent doctrine; the DeepSeek
   `pr-reviewer` for documentation and one-line config. One reviewer per PR family; every new head goes to the same reviewer as a delta review. The
-  advisor (Opus) argues each option, not one lean; whoever decides writes their own position before reading it. *Why:* experts followed an agent's lean 86% of
-  the time (Anthropic, "How AI agents shape experts' judgment calls").
+  advisor (Opus) argues each option, not one lean; whoever decides writes their own position before reading it.
 - **D6 Land as soon as ready.** One PR per code area; a lead merges its master-only PRs on review; the manager merges what deploys, rides a
-  promotion or spans workstreams. A night carries several changes, each with its own verify and rollback. Batch quant rulings and reviews. A faster way to the goal changes the schedule the same day.
+  promotion or spans workstreams. A night carries several changes, each with its own verify and rollback. A faster way to the goal changes the schedule the same day.
 - **D7 Evidence before edits.** Service questions: the service-knowledge tools first. Code structure: `/code-graph` (ast-grep for shapes;
   `codegraph` for callers and blast radius on a fresh index). Production symptoms: `/sre-ops` first. Every peer claim and specialist result gets one live read before it drives an action.
 - **D8 Evidence the operator can open.** Audits and research become review pages (`here-now`); quant and research
   claims ship with a `verification/` folder that a reader with no stake builds and runs at the PR head. Operator questions are one `@operator`
   Jira comment (via the board helper) plus a `questions` row: what, why, the choice with a recommendation, links.
 - **D9 Spend tokens on the problem.** Batch independent tool calls and filter output in the call. Finish the whole task: work through ordinary
-  obstacles; stop only for a real blocker or a decision that is not yours. Compact after a handoff entry.
+  obstacles; stop only for a real blocker or a decision that is not yours.
 
 - **D10 Runtime by lifetime.** A bounded job with a contract and one result (review, probe, test, research, a LOW/MEDIUM build) is a
   specialist (`specialist_dispatch`): its lifecycle, feed and result are tracked for you. A long-lived seat that steers others or talks to the
@@ -118,5 +115,4 @@ Agents add rules far more often than they remove them (Anthropic, "The political
 - A line that a tool can enforce goes into the tool; the doctrine keeps one sentence naming it.
 - Adding a line removes or merges one. This file stays under 3k tokens; incidents live in the journal, not here.
 - Absolute words (never, must, mandatory) belong to the Invariants only. Elsewhere write the reason and the condition.
-- No eval runs. Measure a change from existing data one week before and after install (wakes per role, review rounds, time to merge,
-  reverts within 7 days). Rollback is reverting the install PR. The manager sweeps expired lines monthly.
+- No eval runs. Measure a change from existing data one week before and after install (README, "How to adopt it"). The manager sweeps expired lines monthly.

@@ -12,8 +12,8 @@ Every rule id in the v1 `SKILL.md` (39 ids after the CORE-2866 retirements; rule
 | v1 id | v1 title (short) | Class | v2 destination | Why |
 |---|---|---|---|---|
 | 1 | Fewer, richer agents (letters a-e) | DEFAULT, rewritten | SKILL D1 "Decompose by judgement" | The article's split conditions are kept as guidance, not as a proof gate. The "name the letter" and "measure with ccusage before splitting" requirements are dropped: the coordinator decides and journals the plan. The article targets product agents and itself keeps subagents for parallel work and verification, which is the coordinator's job. |
-| 2 | Budget preflight before ANY launch | INVARIANT, relocated | SKILL I4 "Host budget"; enforcement follow-up F1 | Real failure (2026-10-18 swap storm). Belongs in the launcher (`xt`, `specialist_dispatch`), not in every coordinator's reasoning. Until F1 lands, `gate.py --mode check` runs in the launch command. |
-| 2.2 | Gate by action class | INVARIANT, relocated | SKILL I4 holds all thresholds: launch load1 <= 15, fan-out and per-item loops load1 <= 10 and concurrency <= 2, production jobs memory gate, fail closed, refuse above 2 x nproc (merges: memory gate only, as in I4) | Real failure (2026-10-18 swap storm). v1 `launching.md` "Limits" never held the thresholds, so I4 carries them until F1 puts them in the launcher. |
+| 2 | Budget preflight before ANY launch | INVARIANT, relocated | SKILL I4 "Host budget"; enforcement follow-up F1 | Real failure (2026-10-18 swap storm). The launch-time refusal belongs in the launcher (`xt`, `specialist_dispatch`): F1 (CORE-2920). Until F1 lands, `gate.py --mode check` runs in the launch command. |
+| 2.2 | Gate by action class | INVARIANT, relocated | SKILL I4 holds all thresholds: launch load1 <= 15, fan-out and per-item loops load1 <= 10 and concurrency <= 2, production jobs memory gate, fail closed, refuse above 2 x nproc (merges: memory gate only, as in I4) | Real failure (2026-10-18 swap storm). v1 `launching.md` "Limits" never held the thresholds, so I4 carries them. CORE-2920 does not cover them (it covers launch-time refusal only), so they stay prose in I4 until CORE-2920 is extended. |
 | 2.3 | Caps (3 per lead, 2 subagents, manager launches no builders, host 18) | split | Host cap 18 + memory gate: INVARIANT I4. Per-lead 3 and per-role 2: DELETED. Manager launches no builders: DEFAULT D1 (Q1, decided yes) | The host cap protects the machine. Per-role caps duplicate it and stop a coordinator from using free capacity. |
 | 2.4 | Preflight line in launch entry; reap after 2 h | REFERENCE | `references/launching.md` "Reaping" | Mechanics. |
 | 3 | Save context and tokens (fresh scope, same-scope continuation, compaction) | REFERENCE | `references/worker.md` "Lifecycle", `references/continuity.md` | Mechanics of scope and compaction. The "Opus at effort low for routine" line is DELETED: effort follows the model guide (D2). |
@@ -25,7 +25,7 @@ Every rule id in the v1 `SKILL.md` (39 ids after the CORE-2866 retirements; rule
 | 19 | DRY is per target | REFERENCE | `references/production.md` 1.1 | Repo fact. Better in the repo's DEPLOY.md. |
 | 20 | Times from `date -u`; name the band | INVARIANT (narrow) | SKILL I1 (GO entries); detail in `references/production.md` 1.2 | Real failure (stamps 7-15 min off). Scope narrowed to GO/window entries. |
 | 21 | Prefer hotfix to promotion | REFERENCE | `references/production.md` 1.3 | Procedure. |
-| 23 | Gate by cost; never skip silently | INVARIANT | SKILL I4 (a refused gate leaves a retry with id and deadline, or a journaled skip with the reading) | v1 text: no retry id means a skip. The `gate.py --mode check\|watch` command stays in the launch command until F1 (CORE-2920) makes the launcher arm the retry. Light work gating on memory only is covered by I4's memory gate. |
+| 23 | Gate by cost; never skip silently | INVARIANT | SKILL I4 (a refused gate leaves a retry with id and deadline, or a journaled skip with the reading) | v1 text: no retry id means a skip. The `gate.py --mode check\|watch` command stays in the launch command. Arming the retry is not in CORE-2920's contract; the clause stays prose in I4 until CORE-2920 is extended. Light work gating on memory only is covered by I4's memory gate. |
 | 24 | Stop loops before `/new` | REFERENCE | `references/continuity.md` | Mechanics. |
 | 27 | Several changes per night | DEFAULT | SKILL D6 "Land as soon as ready" | Kept. |
 | 29 | Models per role | DEFAULT, rewritten | SKILL D2 "Model by the work, not by the seat" | v1 put judgement roles (planner, board-helper audit, worker on HIGH) on flash models. v2 picks the model by scrutiny of the work. |
@@ -60,24 +60,26 @@ The v1 `SKILL.md` also carries lines with no rule number. Each has a class and a
 
 | v1 section | Class | v2 destination | Why |
 |---|---|---|---|
-| Header ("Rule numbers are stable ids", "Slim way", setup note, "Lost?") | DELETED / REFERENCE | Rule-number note: DELETED (v2 has no stable rule numbers; this map is the bridge). Setup note and "Lost?": `references/setup.md`, `references/instructions.md` (indexed in SKILL) | v2 ids are I1-I7 and D1-D10. |
+| Header ("Rule numbers are stable ids", "Slim way", setup note, "Lost?") | DELETED / DEFAULT / REFERENCE | Rule-number note: DELETED (v2 has no stable rule numbers; this map is the bridge). "Slim way" (rules 48-50): SKILL D6. Setup note and "Lost?": `references/setup.md`, `references/instructions.md` (indexed in SKILL) | v2 ids are I1-I7 and D1-D10. |
+| Intro: "Neither the manager nor a lead builds or reviews code"; the advisor line | DEFAULT | D1 (manager launches no builders, Q1) and D5 (advisor argues each option) | Kept as defaults. |
+| 3. Workers (fleet) preamble: re-read the section and "Daily operations" after every compaction and every 4 h | DEFAULT, rewritten | SKILL "Goal" (`pm_session.py show` after every compaction); SKILL index (worker.md "at launch and after compaction") | The 4 h timer is DELETED: v2 re-reads on compaction and launch only. |
 | Who does what (roles table, "address peers by role") | DEFAULT | SKILL "Roles"; routing by role stays in `scripts/route_target.py` | Roles shortened to accountability. |
 | The rule: two systems, bound files | INVARIANT + REFERENCE | I6 (no shadow tracker, one record); scratch/durable-document binding (`path@sha` decision, `--context-refs`, `--artifact`, Jira attachment) stays in `references/substrate.md` | The binding commands are mechanics. |
 | 1. Start / Shape of a project | REFERENCE | Dropped from the v2 index; v1 `references/project-start.md` stays in the pack (README, "What v2 keeps and drops") | Read once per project. |
 | 2. Run: journal one fact per entry; finding becomes a child issue; scope change is a new revision | REFERENCE | `references/substrate.md` (unchanged); I6 for the revision rule | Mechanics. |
 | 2. Run: a deploying PR needs a window Task | REFERENCE | `references/production.md` 3 and 6 | Production procedure. |
 | 2. Run: every PR reviewed, delta by the same reviewer | DEFAULT | D5, D6 | Kept. |
-| 2. Run: after the merge confirm main equals the head CI tested; else the next CI or a canary proves the combination | INVARIANT | SKILL I2 | Restored in this revision; the earlier draft dropped it. |
-| 2. Run: review at the exact head; marker `run=` is the agent session id | INVARIANT + REFERENCE | I2; `references/substrate.md` "Merges: the review at the exact head" | The merge guard enforces it. |
+| 2. Run: after the merge confirm main equals the head CI tested; else the next CI or a canary proves the combination | INVARIANT | SKILL I2 | Restored in this revision; the earlier draft dropped it. The merge-check enforces only the review at the head; this post-merge clause is held as prose (no follow-up exists). |
+| 2. Run: review at the exact head; marker `run=` is the agent session id | INVARIANT + REFERENCE | I2; `references/substrate.md` "Merges: the review at the exact head" | The merge guard enforces the review at the head. |
 | 2. Run: close with outcome and reason; the close gate reads link rows | REFERENCE | `references/substrate.md` "Links and the close gate" | Mechanics. |
-| 2. Run: Jira reads, status moves by transition id, every comment through `post-guard.py` | INVARIANT I3 + REFERENCE | I3; `references/jira.md` | Enforced by `post-guard.py`. |
+| 2. Run: Jira reads, status moves by transition id, every comment through `post-guard.py` | INVARIANT I3 + REFERENCE | I3 (includes "Substrate drives Jira status; no Automation rule or smart commit"); `references/jira.md` | Comments enforced by `post-guard.py`; the rest is prose. |
 | 2. Run: board-scale checks as AgentRun workflows | REFERENCE | v1 `references/agentrun.md` stays in the pack | Board audit only. |
 | 4. /goal keeps everyone alive | DEFAULT | SKILL "Goal" and `pm_session.py show`; the `/goal` stored as a `handoff` entry stays in `references/continuity.md` | The goal prompt is mechanics. The v1 "mandatory" and 4,000-character limit are dropped as style. |
 | 5. Continuity | REFERENCE | `references/continuity.md` | Pointer only. |
 | Modes (Light vs Full; Jira is the only calendar) | REFERENCE | `references/jira.md` (window Task, four date fields) and `references/production.md` 4 | Mode choice happens once at project start. |
 | Pitfalls: fan-out can lock the host | INVARIANT | SKILL I4 | Same incident as rule 2. |
 | Pitfalls: scripted Jira create must not duplicate (search label `substrate:<ref>` and exact summary) | REFERENCE | `references/jira.md`; follow-up T4 (the projection tool does it) | Mechanics. |
-| Pitfalls: plain-words operator Jira text; never relay a privileged approval; newest of two crossed messages | DEFAULT + INVARIANT | D8; I5 (a privileged approval is never relayed) | Kept in short form. |
+| Pitfalls: plain-words operator Jira text; never relay a privileged approval; newest of two crossed messages | DEFAULT + INVARIANT | D8 (plain-words operator text); I5 (a privileged approval is never relayed between sessions); D4 (act on the newest of two crossed messages) | Kept in short form. |
 | Evals | DELETED | none | Operator decision 2026-12-12: no eval runs; README "Operator decisions" and SKILL "Changing this doctrine" give the before and after measure. v1 `references/eval.md` stays in the pack. |
 | Read-when index (instructions, evals, Jira scripts) | REFERENCE | SKILL index; dropped entries listed in README | See README. |
 | v1 manager §2 Journal discipline | REFERENCE | `references/substrate.md` (syntax, `--semantic <file>`, wrapper entries). The service-knowledge drift note is DELETED: the per-edit hook was removed on 2026-10-24 | Mechanics. |
@@ -97,7 +99,7 @@ The 42 rows are 39 ids plus 2.2, 2.3, 2.4. Entries sum to 50 (13 + 17 + 12 + 8) 
 ## Follow-ups this draft depends on (not in CORE-2905's scope)
 
 - **F1** (CORE-2920) Launcher gate: `xt claude|pi` and `specialist_dispatch` run the memory and load gate and the host cap themselves, and refuse with the
-  reading. Then I4 leaves the prompts entirely.
+  reading. Only the launch-gate part of I4 then leaves the prompts. The fan-out and per-item gate, the production-job gate and the retry arming stay in I4 until CORE-2920 is extended.
 - **F2** (CORE-2921) Refread gate (`hooks/action_gate.py`): require only the session's own role file (v2 manager.md is about 2k tokens), not three files.
 - **F3** (CORE-2924) Event wakes: a `blocker` or `decision-needed` journal entry wakes its addressee (manager or lead) at once; the hourly read stays as the
   sweep. Related: CORE-2713.
