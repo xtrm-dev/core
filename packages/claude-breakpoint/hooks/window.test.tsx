@@ -231,3 +231,92 @@ test('CORE-2899: auto-compact off keeps the model window, and the status says so
   expect(contexts.at(-1)).toEqual([])
   expect(await paneLine($)).toContain('30% of the 1M model window, auto-compact off')
 })
+
+
+test('CORE-2902: an alias with no rule leaves the row unread until a turn states the model', async ($, on) => {
+  // model=opus and a single claude-opus-4 row: the row must not apply to a model
+  // nobody has named yet. Before the first turn the window is the 360k default
+  // and the status says the model is not known yet; 300k is 83% of 360k.
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  const { contexts } = server(on, now, { window: 1_000_000, percent: 30 }, {
+    '/proj/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: { 'claude-opus-4': { autoCompactWindow: '200k' } },
+    }),
+  })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  // The window is named before any context share is known, and the note is there.
+  expect(await paneLine($)).toContain('the 360k auto-compact window, the breakpoint default (model not known yet)')
+
+  // 30% of the 1M model against 360k is 83%, past the ceiling; the note stays.
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(await paneLine($)).toContain('83% of the 360k auto-compact window, the breakpoint default (model not known yet)')
+  const out = await $.command.run({ command: 'breakpoint', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
+  expect(out.text).toBe(
+    'Checkpoint requested. Context 83% of the 360k auto-compact window, the breakpoint default (model not known yet).',
+  )
+
+  // The turn states claude-opus-5-5: the claude-opus-4 row still does not apply,
+  // and the model is known, so the note is gone.
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer', usage: { model: 'claude-opus-5-5' } })
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(await paneLine($)).toContain('83% of the 360k auto-compact window, the breakpoint default')
+  expect(await paneLine($)).not.toContain('model not known yet')
+  // 83% is past the 75% ceiling, so the prompt carries the reminder.
+  expect(contexts.at(-1)?.[0]).toContain('past the 75% ceiling')
+})
+
+test('CORE-2902: the model the host states makes the row exact, and a /model switch is followed', async ($, on) => {
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1' })
+  server(on, now, { window: 1_000_000, percent: 30 }, {
+    '/proj/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: {
+        'claude-opus-5-5': { autoCompactWindow: '1m' },
+        'claude-sonnet-5-5': { autoCompactWindow: '500k' },
+      },
+    }),
+  })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  // No turn yet: unresolved, so the 1M row is not read.
+  expect(await paneLine($)).toContain('the 360k auto-compact window, the breakpoint default (model not known yet)')
+
+  // The host states the running model on the turn (usage.model, live 2.1.346).
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer', usage: { model: 'claude-opus-5-5' } })
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(await paneLine($)).toContain('30% of the 1M auto-compact window, from the settings')
+  expect(await paneLine($)).not.toContain('model not known yet')
+
+  // A /model switch: the next turn states another full id, and the minute-long
+  // cache does not hold the old row.
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer', usage: { model: 'claude-sonnet-5-5' } })
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(await paneLine($)).toContain('60% of the 500k auto-compact window, from the settings')
+})
+
+test('CORE-2902: an explicit environment window says nothing about the model', async ($, on) => {
+  // CLAUDE_CODE_AUTO_COMPACT_WINDOW states the size whatever the model is, so an
+  // unresolved alias is not worth a note there.
+  const now = 10_000 * MIN
+  mock.clock(on, { now })
+  mock.env(on, { HOME: '/home/t', SUBSTRATE_HOLDER: 'bpclaim', SUBSTRATE_ISSUE_REF: 'CORE-1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400k' })
+  server(on, now, { window: 1_000_000, percent: 30 }, {
+    '/proj/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: { 'claude-opus-4': { autoCompactWindow: '200k' } },
+    }),
+  })
+
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
+  expect(await paneLine($)).toContain('75% of the 400k auto-compact window, from the environment')
+  expect(await paneLine($)).not.toContain('model not known yet')
+})

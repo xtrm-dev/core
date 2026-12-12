@@ -4,6 +4,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   DEFAULT_COMPACT_WINDOW,
   MIN_AUTO_COMPACT,
+  isFullModelId,
   learnFrom,
   measure,
   modelId,
@@ -11,6 +12,7 @@ import {
   perModelSize,
   projectRoot,
   resolveLimit,
+  resolveModel,
   settingsPaths,
 } from './autocompact'
 
@@ -218,4 +220,184 @@ test('CORE-2899: context.percent is a share of the model window, and is rescaled
   // Without a model window there is nothing to rescale against.
   expect(measure(null, 30, { limit: 400_000, source: 'env' })).toMatchObject({ window: 400_000, percent: 30 })
   expect(measure(1_000_000, null, { limit: 400_000, source: 'env' }).percent).toBeNull()
+})
+
+test('CORE-2902: an alias with no rule resolves nothing until a turn states the model', async () => {
+  // The operator's file on 2026-12-11: "model": "opus", and /autocompact writes
+  // its size under claude-opus-5-5. Before a turn states the running model there
+  // is nothing to attribute the row to: it is not read.
+  const file = {
+    '/a/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: { 'claude-opus-5-5': { autoCompactWindow: '1m' } },
+    }),
+    '/a/.git/HEAD': 'ref: refs/heads/main\n',
+  }
+  expect(await resolveLimit(engine({ HOME: '/h' }, file), '/a', query)).toEqual({
+    limit: DEFAULT_COMPACT_WINDOW,
+    source: 'default',
+    modelUnresolved: true,
+  })
+  // The turn states the running model: its own row is exact and is read.
+  expect(await resolveLimit(engine({ HOME: '/h' }, file), '/a', { ...query, running: 'claude-opus-5-5' })).toEqual({
+    limit: 1_000_000,
+    source: 'settings',
+  })
+})
+
+test('CORE-2902: a row for claude-opus-4 never decides claude-opus-5-5', async () => {
+  const opus4 = {
+    '/a/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: { 'claude-opus-4': { autoCompactWindow: '200k' } },
+    }),
+    '/a/.git/HEAD': 'x',
+  }
+  // One key in the alias's family is still not the running model's row: before
+  // the first turn the id is unresolved and nothing is read.
+  expect(await resolveLimit(engine({ HOME: '/h' }, opus4), '/a', query)).toEqual({
+    limit: DEFAULT_COMPACT_WINDOW,
+    source: 'default',
+    modelUnresolved: true,
+  })
+  // The host states claude-opus-5-5: the claude-opus-4 row still does not apply.
+  expect(await resolveLimit(engine({ HOME: '/h' }, opus4), '/a', { ...query, running: 'claude-opus-5-5' })).toEqual({
+    limit: DEFAULT_COMPACT_WINDOW,
+    source: 'default',
+  })
+})
+
+test('CORE-2902: an unresolved model still reaches the reported, learned and default sources', async () => {
+  const opus4 = {
+    '/a/.claude/settings.json': JSON.stringify({ model: 'opus' }),
+    '/a/.git/HEAD': 'x',
+  }
+  const engineOf = engine({ HOME: '/h' }, opus4)
+  // The status says the model is not known yet on every one of them.
+  expect(await resolveLimit(engineOf, '/a', { reported: 400_000, learned: null, fallback: DEFAULT_COMPACT_WINDOW })).toEqual({
+    limit: 400_000,
+    source: 'reported',
+    modelUnresolved: true,
+  })
+  expect(await resolveLimit(engineOf, '/a', { reported: null, learned: 377_000, fallback: DEFAULT_COMPACT_WINDOW })).toEqual({
+    limit: 377_000,
+    source: 'learned',
+    modelUnresolved: true,
+  })
+  expect(await resolveLimit(engineOf, '/a', query)).toEqual({
+    limit: DEFAULT_COMPACT_WINDOW,
+    source: 'default',
+    modelUnresolved: true,
+  })
+  // Nothing names a model: no note, and the top-level key stays the fallback.
+  const top = {
+    '/a/.claude/settings.json': JSON.stringify({
+      autoCompactWindow: '200k',
+      modelSettings: { 'claude-opus-4': { autoCompactWindow: '300k' } },
+    }),
+    '/a/.git/HEAD': 'x',
+  }
+  expect(await resolveLimit(engine({ HOME: '/h' }, top), '/a', query)).toEqual({
+    limit: 200_000,
+    source: 'settings',
+  })
+})
+
+test('CORE-2902: ANTHROPIC_DEFAULT_OPUS_MODEL is the rule Claude Code resolves an alias by', async () => {
+  const file = {
+    '/a/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: {
+        'claude-opus-4-7': { autoCompactWindow: '250k' },
+        'claude-opus-5-5': { autoCompactWindow: '1m' },
+      },
+    }),
+    '/a/.git/HEAD': 'x',
+  }
+  // The rule names the id, so the row is exact. Probed live: --model opus with
+  // this variable ran claude-opus-4-7.
+  expect(
+    await resolveLimit(engine({ HOME: '/h', ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-7' }, file), '/a', query),
+  ).toEqual({ limit: 250_000, source: 'settings' })
+  // The [1m] suffix the variable may carry is not part of the model id.
+  expect(
+    await resolveLimit(engine({ HOME: '/h', ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-7[1m]' }, file), '/a', query),
+  ).toEqual({ limit: 250_000, source: 'settings' })
+  // A row keyed under the [1m] spelling is the same model's row.
+  const suffixed = {
+    '/a/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: { 'claude-opus-4-7[1m]': { autoCompactWindow: '1m' } },
+    }),
+    '/a/.git/HEAD': 'x',
+  }
+  expect(
+    await resolveLimit(
+      engine({ HOME: '/h', ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-7[1m]' }, suffixed),
+      '/a',
+      query,
+    ),
+  ).toEqual({ limit: 1_000_000, source: 'settings' })
+})
+
+test('CORE-2902: a full id in the model setting is used as stated, and no key is matched by family', () => {
+  expect(isFullModelId('claude-opus-5-5')).toBe(true)
+  expect(isFullModelId('claude-opus-4-7[1m]')).toBe(true)
+  expect(isFullModelId('us.anthropic.claude-opus-4-7')).toBe(true)
+  expect(isFullModelId('opus')).toBe(false)
+  expect(isFullModelId('sonnet[1m]')).toBe(false)
+
+  // The host's own field wins over everything the person wrote.
+  expect(resolveModel('claude-opus-5-5', 'claude-opus-4-7', {})).toEqual({ id: 'claude-opus-5-5' })
+  // A full id in the setting needs no rule.
+  expect(resolveModel(null, 'claude-opus-4-7', {})).toEqual({ id: 'claude-opus-4-7' })
+  // A bare alias with no rule stays unresolved: nothing is matched by family.
+  expect(resolveModel(null, 'opus', {})).toBeNull()
+  expect(resolveModel(null, 'opusplan', {})).toBeNull()
+  expect(resolveModel(null, undefined, {})).toBeNull()
+  // The rule's own [1m] spelling is kept as the same model's alternate.
+  expect(resolveModel(null, 'opus', { opus: 'claude-opus-4-7[1m]' })).toEqual({
+    id: 'claude-opus-4-7',
+    also: ['claude-opus-4-7[1m]'],
+  })
+  // A model the variable names in another family resolves to nothing here: the
+  // alias is the session's, the id is the one it maps to.
+  expect(resolveModel(null, 'haiku', { opus: 'claude-opus-4-7' })).toBeNull()
+})
+
+test('CORE-2902: the [1m] spelling of the running model is the same model row', async () => {
+  // Probed live: --model 'claude-opus-4-7[1m]' reports usage.model = claude-opus-4-7.
+  const suffixed = {
+    '/a/.claude/settings.json': JSON.stringify({
+      model: 'claude-opus-4-7[1m]',
+      modelSettings: { 'claude-opus-4-7[1m]': { autoCompactWindow: '1m' } },
+    }),
+    '/a/.git/HEAD': 'x',
+  }
+  expect(
+    await resolveLimit(engine({ HOME: '/h' }, suffixed), '/a', { ...query, running: 'claude-opus-4-7' }),
+  ).toEqual({ limit: 1_000_000, source: 'settings' })
+  // A different model's [1m] row is not the running model's.
+  expect(
+    await resolveLimit(engine({ HOME: '/h' }, suffixed), '/a', { ...query, running: 'claude-opus-5-5' }),
+  ).toEqual({ limit: DEFAULT_COMPACT_WINDOW, source: 'default' })
+})
+
+test('CORE-2902: an alias rule with a [1m] spelling is read after a turn states the model', async () => {
+  const file = {
+    '/a/.claude/settings.json': JSON.stringify({
+      model: 'opus',
+      modelSettings: { 'claude-opus-4-7[1m]': { autoCompactWindow: '1m' } },
+    }),
+    '/a/.git/HEAD': 'x',
+  }
+  const env = { HOME: '/h', ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-7[1m]' }
+  // Before a turn the rule names the model and the [1m] spelling is its other key.
+  expect(await resolveLimit(engine(env, file), '/a', query)).toEqual({ limit: 1_000_000, source: 'settings' })
+  // The host states claude-opus-4-7 and strips the suffix; the rule's spelling
+  // still carries the row, so a /autocompact size is not lost after the first turn.
+  expect(await resolveLimit(engine(env, file), '/a', { ...query, running: 'claude-opus-4-7' })).toEqual({
+    limit: 1_000_000,
+    source: 'settings',
+  })
 })
