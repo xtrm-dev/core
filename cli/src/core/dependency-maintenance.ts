@@ -7,7 +7,7 @@ import { getSbDoctorJson, getSbVersion } from './substrate.js';
 export type MaintenanceState = 'current' | 'outdated' | 'missing' | 'unknown' | 'checked' | 'updated' | 'failed' | 'skipped';
 
 export interface ToolMaintenanceStatus {
-  id: 'sb' | 'gitnexus';
+  id: 'sb';
   cli: string;
   packageName: string;
   installedVersion?: string;
@@ -23,15 +23,10 @@ export interface DependencyMaintenanceSummary {
     state: MaintenanceState;
     message?: string;
   };
-  gitnexusIndex: {
-    state: MaintenanceState;
-    message?: string;
-  };
 }
 
 const TOOLS = [
   { id: 'sb' as const, cli: 'sb', packageName: '@jaggerxtrm/substrate', versionArgs: ['--version'] },
-  { id: 'gitnexus' as const, cli: 'gitnexus', packageName: 'gitnexus', versionArgs: ['--version'] },
 ];
 
 function run(command: string, args: string[], cwd: string, timeout = 10000): ReturnType<typeof spawnSync> {
@@ -144,30 +139,12 @@ function runSubstrateDoctor(repoRoot: string): DependencyMaintenanceSummary['sub
   return { state: 'failed', message: doctor.error ?? 'sb doctor --json rejected' };
 }
 
-function runGitNexusStatus(repoRoot: string, apply: boolean): DependencyMaintenanceSummary['gitnexusIndex'] {
-  const status = run('gitnexus', ['status'], repoRoot, 10000);
-  if (status.error) return { state: 'skipped', message: status.error.message };
-
-  const text = `${status.stdout ?? ''}\n${status.stderr ?? ''}`.toLowerCase();
-  const needsAnalyze = status.status !== 0 || text.includes('stale') || text.includes('not indexed') || text.includes('missing') || text.includes('schema');
-  if (!needsAnalyze) return { state: 'current' };
-  if (!apply) return { state: 'outdated', message: 'GitNexus index needs analyze' };
-
-  const analyze = run('gitnexus', ['analyze'], repoRoot, 120000);
-  if (analyze.status === 0) return { state: 'updated' };
-  return {
-    state: 'failed',
-    message: `${analyze.stderr || analyze.stdout || `gitnexus analyze exited ${analyze.status}`}`.trim(),
-  };
-}
-
 export async function runDependencyMaintenance(repoRoot: string, apply: boolean): Promise<DependencyMaintenanceSummary> {
   const checkedTools = TOOLS.map(tool => checkTool(tool, repoRoot));
   const tools = apply ? checkedTools.map(tool => upgradeTool(tool, repoRoot)) : checkedTools;
   return {
     tools,
     substrateDoctor: runSubstrateDoctor(repoRoot),
-    gitnexusIndex: runGitNexusStatus(repoRoot, apply),
   };
 }
 
@@ -182,5 +159,4 @@ export function printDependencyMaintenanceSummary(summary: DependencyMaintenance
   }
 
   console.log(`  ${'sb doctor'.padEnd(8)} ${summary.substrateDoctor.state}${summary.substrateDoctor.message ? kleur.dim(` — ${summary.substrateDoctor.message}`) : ''}`);
-  console.log(`  ${'gitnexus'.padEnd(8)} ${summary.gitnexusIndex.state}${summary.gitnexusIndex.message ? kleur.dim(` — ${summary.gitnexusIndex.message}`) : ''}`);
 }

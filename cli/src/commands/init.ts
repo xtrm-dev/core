@@ -517,7 +517,6 @@ interface InitInventory {
     needsSubstrateInit: boolean;
     /** Read-only link state: null when sb is unavailable. */
     substrateLink: { linked: boolean; projectId: string | null } | null;
-    needsGitNexus: boolean;
     projectTypes: string[];
 }
 
@@ -571,20 +570,13 @@ async function runPreflight(projectRoot: string, opts: InstallOpts): Promise<Ini
         }
     }
 
-    const gitnexusStatus = spawnSync('gitnexus', ['status'], {
-        cwd: projectRoot, encoding: 'utf8', timeout: 5000,
-    });
-    const gnText = `${gitnexusStatus.stdout ?? ''}\n${gitnexusStatus.stderr ?? ''}`.toLowerCase();
-    const needsGitNexus = gitnexusStatus.status !== 0 ||
-        gnText.includes('stale') || gnText.includes('not indexed') || gnText.includes('missing');
-
     const detected = await detectProjectFeatures(projectRoot);
     const projectTypes: string[] = [
         ...(detected.hasTypeScript ? ['TypeScript'] : []),
         ...(detected.hasPython ? ['Python'] : []),
     ];
 
-    return { projectRoot, bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, needsGitNexus, projectTypes };
+    return { projectRoot, bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, projectTypes };
 }
 
 // ── Phase 2: Plan ─────────────────────────────────────────────────────────────
@@ -595,7 +587,7 @@ async function runPreflight(projectRoot: string, opts: InstallOpts): Promise<Ini
 // Each phase section matches the execution order in runProjectInit.
 
 function renderInitPlan(inventory: InitInventory): void {
-    const { bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, needsGitNexus, projectTypes } = inventory;
+    const { bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, projectTypes } = inventory;
 
     console.log(kleur.bold('\n  xtrm init — Installation Plan'));
     console.log(kleur.dim('  ' + '─'.repeat(50)));
@@ -623,7 +615,6 @@ function renderInitPlan(inventory: InitInventory): void {
     console.log(kleur.bold('\n  Project Bootstrap'));
     const projActions = [
         needsSubstrateInit ? 'sb init — initialize Substrate project + repository binding' : null,
-        needsGitNexus ? 'gitnexus analyze — build code index' : null,
         'AGENTS.md + CLAUDE.md — workflow headers',
     ].filter(Boolean) as string[];
     for (const action of projActions) {
@@ -658,8 +649,8 @@ async function confirmInitPlan(yes: boolean): Promise<boolean> {
 }
 
 // ── Phase 7: Project Bootstrap ────────────────────────────────────────────────
-// Initializes project-level tooling: Substrate project/state.db, GitNexus
-// index, CLAUDE.md / AGENTS.md instruction headers and service-skills hook
+// Initializes project-level tooling: Substrate project/state.db,
+// CLAUDE.md / AGENTS.md instruction headers and service-skills hook
 // wiring.
 
 async function runProjectBootstrap(projectRoot: string, isGitRepo: boolean): Promise<{ substrateLinked: boolean }> {
@@ -679,15 +670,11 @@ async function runProjectBootstrap(projectRoot: string, isGitRepo: boolean): Pro
         }
     }
     await injectProjectInstructionHeaders(projectRoot);
-    if (isGitRepo) {
-        await runGitNexusInitForProject(projectRoot);
-    }
     // Foolproof, registry-gated service-skills migration (no-op in non-service repos).
     const serviceSkills = await ensureServiceSkills(projectRoot, { apply: true });
     for (const note of serviceSkills.notes) {
         console.log(`  ${note}`);
     }
-    // Note: ensureAgentsSkillsSymlink runs in Phase 6b (before gitnexus init)
     return { substrateLinked: true };
 }
 
@@ -702,8 +689,8 @@ async function resolveInitProjectRoot(yes: boolean): Promise<{ projectRoot: stri
     try {
         gitRoot = getProjectRoot();
     } catch {
-        console.log(kleur.yellow('\n  ⚠ Not a git repository — git-dependent phases (substrate project link, gitnexus) will be skipped'));
-        console.log(kleur.dim('    Run git init first, then: gitnexus analyze\n'));
+        console.log(kleur.yellow('\n  ⚠ Not a git repository — git-dependent phases (substrate project link) will be skipped'));
+        console.log(kleur.dim('    Run git init first\n'));
         return { projectRoot: cwd, isGitRepo: false, aborted: false };
     }
 
@@ -784,7 +771,7 @@ async function resolveInitProjectRoot(yes: boolean): Promise<{ projectRoot: stri
 //   4. Machine Bootstrap  — install missing system tools (sb, pi, pnpm)
 //   5. Claude Runtime     — .xtrm hook wiring into .claude/settings.json
 //   6. Pi Runtime         — .xtrm registry scaffold + extensions + packages + skills sync
-//   7. Project Bootstrap  — sb project init, gitnexus index, CLAUDE.md/AGENTS.md headers, service hook wiring
+//   7. Project Bootstrap  — sb project init, CLAUDE.md/AGENTS.md headers, service hook wiring
 //   8. Verification       — unified summary of all phase outcomes
 //   9. Next Steps         — guidance based on verification result
 
@@ -1015,7 +1002,7 @@ export async function runProjectInit(opts: InstallOpts = {}): Promise<void> {
 
     // ── Phase 7: Project Bootstrap ───────────────────────────────────────────
     // Initialize the Substrate project, inject CLAUDE.md/AGENTS.md instruction
-    // headers, and ensure the GitNexus code intelligence index is current.
+    // headers, and wire service-skills hooks.
     // An unlinked project fails the run: §40 requires sb-init onboarding.
     const bootstrap = await runProjectBootstrap(projectRoot, isGitRepo);
     if (!bootstrap.substrateLinked) {
@@ -1042,8 +1029,8 @@ export async function runProjectInit(opts: InstallOpts = {}): Promise<void> {
     }
 
     // ── Phase 8: Dependency maintenance ──────────────────────────────────────
-    // Check sb/gitnexus freshness, run the sb doctor gate, and refresh stale
-    // GitNexus indexes as part of the single init summary.
+    // Check sb freshness and run the sb doctor gate as part of the single
+    // init summary.
     const dependencyMaintenance = await runDependencyMaintenance(projectRoot, true);
     printDependencyMaintenanceSummary(dependencyMaintenance);
 
@@ -1205,85 +1192,6 @@ async function runSubstrateInitForProject(projectRoot: string): Promise<{ linked
     // NOTE: Claude plugin / Pi extension enrollment is owned by xtrm-6qu.13.
     // No enrollment display lives here; `xt doctor` reports integration
     // health via setup.ts once the installer pipeline lands.
-}
-
-async function runGitNexusInitForProject(projectRoot: string): Promise<void> {
-    const gitnexusCheck = spawnSync('gitnexus', ['--version'], {
-        cwd: projectRoot,
-        encoding: 'utf8',
-        timeout: 5000,
-    });
-
-    if (gitnexusCheck.status !== 0) {
-        console.log(kleur.yellow('  ⚠ gitnexus not found; skipping index bootstrap'));
-        console.log(kleur.dim('    Install with: npm install -g gitnexus'));
-        return;
-    }
-
-    // Pre-check: git repo with at least one commit required for meaningful indexing
-    const hasCommits = spawnSync('git', ['rev-parse', 'HEAD'], {
-        cwd: projectRoot,
-        encoding: 'utf8',
-        timeout: 5000,
-    });
-    if (hasCommits.status !== 0) {
-        console.log(kleur.yellow('  ⚠ No commits yet — skipping gitnexus analyze'));
-        console.log(kleur.dim('    Run manually after your first commit: gitnexus analyze'));
-        return;
-    }
-
-    console.log(kleur.bold('Checking GitNexus index status...'));
-
-    const status = spawnSync('gitnexus', ['status'], {
-        cwd: projectRoot,
-        encoding: 'utf8',
-        timeout: 10000,
-    });
-
-    const statusText = `${status.stdout || ''}\n${status.stderr || ''}`.toLowerCase();
-    const needsAnalyze = status.status !== 0 ||
-        statusText.includes('stale') ||
-        statusText.includes('not indexed') ||
-        statusText.includes('missing');
-
-    if (!needsAnalyze) {
-        console.log(kleur.dim('  ✓ GitNexus index is ready'));
-        return;
-    }
-
-    console.log(kleur.bold('Running GitNexus indexing (gitnexus analyze)...'));
-    const analyze = spawnSync('gitnexus', ['analyze'], {
-        cwd: projectRoot,
-        encoding: 'utf8',
-        timeout: 120000,
-    });
-
-    if (analyze.status === 0) {
-        // gitnexus analyze unconditionally writes 6 skills into
-        // <project>/.claude/skills/gitnexus/<skill-name>/SKILL.md. Because
-        // xtrm makes .claude/skills a symlink to .xtrm/skills/active/, those
-        // writes land in active/gitnexus/ as a non-symlink directory, which
-        // breaks the flat-active-view invariant and trips activeReady (see
-        // skills-runtime-views.ts hasOnlyValidSymlinkEntries). Remove the
-        // pollution — the same skills are already vendored as flat entries
-        // under .xtrm/skills/default/ and symlinked into active/ correctly
-        // (xtrm-wbfd). projectRoot is derived from git rev-parse or an
-        // internal opts.projectRoot; not user input.
-        // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
-        const gitnexusPollutionPath = path.join(projectRoot, '.claude', 'skills', 'gitnexus');
-        try {
-            fs.removeSync(gitnexusPollutionPath);
-        } catch {
-            // Non-fatal: if the dir wasn't created or we lack permissions,
-            // activeReady will still warn; that's no worse than today.
-        }
-        console.log(kleur.green('  ✓ GitNexus index updated'));
-        return;
-    }
-
-    if (analyze.stdout) process.stdout.write(analyze.stdout);
-    if (analyze.stderr) process.stderr.write(analyze.stderr);
-    console.log(kleur.yellow(`  ⚠ gitnexus analyze exited with code ${analyze.status}`));
 }
 
 function getProjectRoot(): string {

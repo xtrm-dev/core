@@ -72404,17 +72404,6 @@ var MANAGED_DEPS = [
     }
   },
   {
-    id: "gitnexus",
-    cli: "gitnexus",
-    versionFlag: "--version",
-    displayName: "gitnexus",
-    description: "code intelligence \u2014 call graph, impact analysis",
-    required: false,
-    install: {
-      default: [{ cmd: "npm", args: ["install", "-g", "gitnexus"] }]
-    }
-  },
-  {
     id: "deepwiki",
     cli: "deepwiki",
     versionFlag: "--version",
@@ -75675,7 +75664,7 @@ init_kleur();
 var import_path15 = __toESM(require("path"), 1);
 var import_fs_extra35 = __toESM(require_lib(), 1);
 var import_prompts3 = __toESM(require_prompts3(), 1);
-var import_child_process6 = require("child_process");
+var import_child_process5 = require("child_process");
 
 // src/core/plugin-era-cleanup.ts
 init_kleur();
@@ -76426,7 +76415,6 @@ async function ensurePostMergeDriftHook(projectRoot, notes) {
 }
 
 // src/core/init-verification.ts
-var import_child_process5 = require("child_process");
 var import_fs_extra28 = __toESM(require_lib(), 1);
 init_kleur();
 var import_os3 = __toESM(require("os"), 1);
@@ -76620,14 +76608,10 @@ function verifyProjectBootstrap(projectRoot, setupTs, dir) {
   const link = getSbProjectLink(projectRoot);
   const enrollment = runSetupCheck({ cwd: projectRoot, setupTs, dir });
   const substrateReady = getSbVersion().available && import_fs_extra28.default.pathExistsSync(defaultStateDbPath()) && link.ok && enrollment.ok;
-  const gnStatus = (0, import_child_process5.spawnSync)("gitnexus", ["status"], { cwd: projectRoot, encoding: "utf8", timeout: 5e3 });
-  const gnText = `${gnStatus.stdout ?? ""}
-${gnStatus.stderr ?? ""}`.toLowerCase();
-  const gitnexusIndexed = gnStatus.status === 0 && !gnText.includes("stale") && !gnText.includes("not indexed") && !gnText.includes("missing");
   const agentsMd = import_fs_extra28.default.pathExistsSync(import_path10.default.join(projectRoot, "AGENTS.md"));
   const claudeMd = import_fs_extra28.default.pathExistsSync(import_path10.default.join(projectRoot, "CLAUDE.md"));
   const instructionHeaders = agentsMd || claudeMd;
-  return { substrateReady, gitnexusIndexed, instructionHeaders };
+  return { substrateReady, instructionHeaders };
 }
 async function runInitVerification(projectRoot, setupTs, dir) {
   const machinePlan = verifyMachineBootstrap();
@@ -76706,7 +76690,6 @@ function renderVerificationSummary(result) {
   }
   const pbParts = [];
   if (!result.projectBootstrap.substrateReady) pbParts.push("substrate (sb + state.db + linked project + enrollment health)");
-  if (!result.projectBootstrap.gitnexusIndexed) pbParts.push("gitnexus");
   if (!result.projectBootstrap.instructionHeaders) pbParts.push("headers");
   const pbIcon = pbParts.length === 0 ? sym.ok : sym.warn;
   const pbLabel = "Project Bootstrap";
@@ -78377,8 +78360,7 @@ var import_node_fs19 = __toESM(require("fs"), 1);
 var import_node_path43 = __toESM(require("path"), 1);
 init_kleur();
 var TOOLS = [
-  { id: "sb", cli: "sb", packageName: "@jaggerxtrm/substrate", versionArgs: ["--version"] },
-  { id: "gitnexus", cli: "gitnexus", packageName: "gitnexus", versionArgs: ["--version"] }
+  { id: "sb", cli: "sb", packageName: "@jaggerxtrm/substrate", versionArgs: ["--version"] }
 ];
 function run2(command, args, cwd, timeout = 1e4) {
   return (0, import_node_child_process21.spawnSync)(command, args, {
@@ -78467,28 +78449,12 @@ function runSubstrateDoctor(repoRoot) {
   if (doctor.ok) return { state: "checked" };
   return { state: "failed", message: doctor.error ?? "sb doctor --json rejected" };
 }
-function runGitNexusStatus(repoRoot, apply) {
-  const status2 = run2("gitnexus", ["status"], repoRoot, 1e4);
-  if (status2.error) return { state: "skipped", message: status2.error.message };
-  const text = `${status2.stdout ?? ""}
-${status2.stderr ?? ""}`.toLowerCase();
-  const needsAnalyze = status2.status !== 0 || text.includes("stale") || text.includes("not indexed") || text.includes("missing") || text.includes("schema");
-  if (!needsAnalyze) return { state: "current" };
-  if (!apply) return { state: "outdated", message: "GitNexus index needs analyze" };
-  const analyze = run2("gitnexus", ["analyze"], repoRoot, 12e4);
-  if (analyze.status === 0) return { state: "updated" };
-  return {
-    state: "failed",
-    message: `${analyze.stderr || analyze.stdout || `gitnexus analyze exited ${analyze.status}`}`.trim()
-  };
-}
 async function runDependencyMaintenance(repoRoot, apply) {
   const checkedTools = TOOLS.map((tool) => checkTool(tool, repoRoot));
   const tools = apply ? checkedTools.map((tool) => upgradeTool(tool, repoRoot)) : checkedTools;
   return {
     tools,
-    substrateDoctor: runSubstrateDoctor(repoRoot),
-    gitnexusIndex: runGitNexusStatus(repoRoot, apply)
+    substrateDoctor: runSubstrateDoctor(repoRoot)
   };
 }
 function printDependencyMaintenanceSummary(summary2) {
@@ -78500,7 +78466,6 @@ function printDependencyMaintenanceSummary(summary2) {
     console.log(`  ${tool.id.padEnd(8)} ${tool.state.padEnd(8)} ${kleur_default.dim(versions)}${kleur_default.yellow(major2)}`);
   }
   console.log(`  ${"sb doctor".padEnd(8)} ${summary2.substrateDoctor.state}${summary2.substrateDoctor.message ? kleur_default.dim(` \u2014 ${summary2.substrateDoctor.message}`) : ""}`);
-  console.log(`  ${"gitnexus".padEnd(8)} ${summary2.gitnexusIndex.state}${summary2.gitnexusIndex.message ? kleur_default.dim(` \u2014 ${summary2.gitnexusIndex.message}`) : ""}`);
 }
 
 // src/core/substrate-migration.ts
@@ -78717,23 +78682,15 @@ async function runPreflight(projectRoot, opts) {
       substrateLink = { linked: false, projectId: null };
     }
   }
-  const gitnexusStatus = (0, import_child_process6.spawnSync)("gitnexus", ["status"], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    timeout: 5e3
-  });
-  const gnText = `${gitnexusStatus.stdout ?? ""}
-${gitnexusStatus.stderr ?? ""}`.toLowerCase();
-  const needsGitNexus = gitnexusStatus.status !== 0 || gnText.includes("stale") || gnText.includes("not indexed") || gnText.includes("missing");
   const detected = await detectProjectFeatures(projectRoot);
   const projectTypes = [
     ...detected.hasTypeScript ? ["TypeScript"] : [],
     ...detected.hasPython ? ["Python"] : []
   ];
-  return { projectRoot, bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, needsGitNexus, projectTypes };
+  return { projectRoot, bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, projectTypes };
 }
 function renderInitPlan(inventory) {
-  const { bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, needsGitNexus, projectTypes } = inventory;
+  const { bootstrapPlan, skillsChanges, needsSubstrateInit, substrateLink, projectTypes } = inventory;
   console.log(kleur_default.bold("\n  xtrm init \u2014 Installation Plan"));
   console.log(kleur_default.dim("  " + "\u2500".repeat(50)));
   renderBootstrapPlan(bootstrapPlan);
@@ -78750,7 +78707,6 @@ function renderInitPlan(inventory) {
   console.log(kleur_default.bold("\n  Project Bootstrap"));
   const projActions = [
     needsSubstrateInit ? "sb init \u2014 initialize Substrate project + repository binding" : null,
-    needsGitNexus ? "gitnexus analyze \u2014 build code index" : null,
     "AGENTS.md + CLAUDE.md \u2014 workflow headers"
   ].filter(Boolean);
   for (const action2 of projActions) {
@@ -78787,9 +78743,6 @@ async function runProjectBootstrap(projectRoot, isGitRepo2) {
     }
   }
   await injectProjectInstructionHeaders(projectRoot);
-  if (isGitRepo2) {
-    await runGitNexusInitForProject(projectRoot);
-  }
   const serviceSkills = await ensureServiceSkills(projectRoot, { apply: true });
   for (const note of serviceSkills.notes) {
     console.log(`  ${note}`);
@@ -78805,8 +78758,8 @@ async function resolveInitProjectRoot(yes) {
   try {
     gitRoot2 = getProjectRoot();
   } catch {
-    console.log(kleur_default.yellow("\n  \u26A0 Not a git repository \u2014 git-dependent phases (substrate project link, gitnexus) will be skipped"));
-    console.log(kleur_default.dim("    Run git init first, then: gitnexus analyze\n"));
+    console.log(kleur_default.yellow("\n  \u26A0 Not a git repository \u2014 git-dependent phases (substrate project link) will be skipped"));
+    console.log(kleur_default.dim("    Run git init first\n"));
     return { projectRoot: cwd, isGitRepo: false, aborted: false };
   }
   const resolvedGitRoot = import_path15.default.resolve(gitRoot2);
@@ -78837,7 +78790,7 @@ async function resolveInitProjectRoot(yes) {
     initial: 0
   });
   if (action2 === "git-init") {
-    const initResult = (0, import_child_process6.spawnSync)("git", ["init"], {
+    const initResult = (0, import_child_process5.spawnSync)("git", ["init"], {
       cwd,
       encoding: "utf8",
       timeout: 1e4
@@ -79155,61 +79108,8 @@ async function runSubstrateInitForProject(projectRoot) {
   }
   return fail2("checkout is not linked to a Substrate project (link state changed since Phase 3.5); re-run xtrm init");
 }
-async function runGitNexusInitForProject(projectRoot) {
-  const gitnexusCheck = (0, import_child_process6.spawnSync)("gitnexus", ["--version"], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    timeout: 5e3
-  });
-  if (gitnexusCheck.status !== 0) {
-    console.log(kleur_default.yellow("  \u26A0 gitnexus not found; skipping index bootstrap"));
-    console.log(kleur_default.dim("    Install with: npm install -g gitnexus"));
-    return;
-  }
-  const hasCommits = (0, import_child_process6.spawnSync)("git", ["rev-parse", "HEAD"], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    timeout: 5e3
-  });
-  if (hasCommits.status !== 0) {
-    console.log(kleur_default.yellow("  \u26A0 No commits yet \u2014 skipping gitnexus analyze"));
-    console.log(kleur_default.dim("    Run manually after your first commit: gitnexus analyze"));
-    return;
-  }
-  console.log(kleur_default.bold("Checking GitNexus index status..."));
-  const status2 = (0, import_child_process6.spawnSync)("gitnexus", ["status"], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    timeout: 1e4
-  });
-  const statusText = `${status2.stdout || ""}
-${status2.stderr || ""}`.toLowerCase();
-  const needsAnalyze = status2.status !== 0 || statusText.includes("stale") || statusText.includes("not indexed") || statusText.includes("missing");
-  if (!needsAnalyze) {
-    console.log(kleur_default.dim("  \u2713 GitNexus index is ready"));
-    return;
-  }
-  console.log(kleur_default.bold("Running GitNexus indexing (gitnexus analyze)..."));
-  const analyze = (0, import_child_process6.spawnSync)("gitnexus", ["analyze"], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    timeout: 12e4
-  });
-  if (analyze.status === 0) {
-    const gitnexusPollutionPath = import_path15.default.join(projectRoot, ".claude", "skills", "gitnexus");
-    try {
-      import_fs_extra35.default.removeSync(gitnexusPollutionPath);
-    } catch {
-    }
-    console.log(kleur_default.green("  \u2713 GitNexus index updated"));
-    return;
-  }
-  if (analyze.stdout) process.stdout.write(analyze.stdout);
-  if (analyze.stderr) process.stderr.write(analyze.stderr);
-  console.log(kleur_default.yellow(`  \u26A0 gitnexus analyze exited with code ${analyze.status}`));
-}
 function getProjectRoot() {
-  const result = (0, import_child_process6.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
+  const result = (0, import_child_process5.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
     encoding: "utf8",
     timeout: 5e3
   });
@@ -79607,7 +79507,7 @@ var ConfigAdapter = class {
 };
 
 // src/utils/sync-mcp-cli.ts
-var import_child_process7 = require("child_process");
+var import_child_process6 = require("child_process");
 var import_util9 = require("util");
 init_kleur();
 
@@ -79616,7 +79516,7 @@ init_kleur();
 var import_dotenv = __toESM(require_main(), 1);
 
 // src/utils/sync-mcp-cli.ts
-var execAsync = (0, import_util9.promisify)(import_child_process7.exec);
+var execAsync = (0, import_util9.promisify)(import_child_process6.exec);
 
 // src/core/rollback.ts
 var import_fs_extra37 = __toESM(require_lib(), 1);
@@ -80129,7 +80029,7 @@ function createHelpCommand() {
       "      4. Machine       \u2014 install system tools (sb, pi, pnpm)",
       "      5. Claude        \u2014 .xtrm/hooks wiring into .claude/settings.json",
       "      6. Pi            \u2014 extensions + packages sync",
-      "      7. Project       \u2014 sb init, GitNexus index, AGENTS.md/CLAUDE.md",
+      "      7. Project       \u2014 sb init, AGENTS.md/CLAUDE.md",
       "      8. Verify        \u2014 unified outcome summary",
       "    Options: --dry-run, --yes/-y, --global, --prune, --substrate-dir <path>",
       "",
@@ -85342,9 +85242,9 @@ function markerGuidance(ref) {
   ];
 }
 function defaultRunSb() {
-  const { spawnSync: spawnSync54 } = require("child_process");
+  const { spawnSync: spawnSync53 } = require("child_process");
   return (cmd, args, opts) => {
-    const result = spawnSync54(cmd, args, {
+    const result = spawnSync53(cmd, args, {
       encoding: "utf8",
       input: opts.input ?? void 0,
       cwd: opts.cwd,
@@ -91050,7 +90950,7 @@ async function updateRepo(repoRoot, opts) {
     const drift = await checkDrift(registryPath, userXtrmDir, opts.apply ? getGlobalSkillsOverrideRoots(repoRoot) : void 0);
     const migrationPlan = earlyMigrationPlan;
     const maintenancePlan = await runDependencyMaintenance(repoRoot, false);
-    const maintenanceNeedsApply = maintenancePlan.substrateDoctor.state === "failed" || maintenancePlan.gitnexusIndex.state === "outdated" || maintenancePlan.tools.some((tool) => tool.state === "outdated" || tool.state === "missing");
+    const maintenanceNeedsApply = maintenancePlan.substrateDoctor.state === "failed" || maintenancePlan.tools.some((tool) => tool.state === "outdated" || tool.state === "missing");
     const registryChanges = drift.missing.length > 0 || drift.drifted.length > 0;
     const migrationPending = migrationPlan.needed && !opts.apply;
     const migrationSummary = { needed: migrationPlan.needed, status: "planned", reason: migrationPlan.reason };
@@ -92816,7 +92716,7 @@ var import_fs_extra64 = __toESM(require_lib(), 1);
 var import_node_path81 = __toESM(require("path"), 1);
 var import_node_crypto20 = __toESM(require("crypto"), 1);
 var import_node_os40 = __toESM(require("os"), 1);
-var import_child_process8 = require("child_process");
+var import_child_process7 = require("child_process");
 init_skills_layout();
 init_git_staging();
 function detectRestoreComponent(backupPath) {
@@ -92917,7 +92817,7 @@ async function createTarballBackup(sourceDir, backupName) {
   const backupPath = import_node_path81.default.join(backupRoot, `${backupName}-${timestamp}.tgz`);
   const sourceBasename = import_node_path81.default.basename(sourceDir);
   const parentDir = import_node_path81.default.dirname(sourceDir);
-  const result = (0, import_child_process8.spawnSync)("tar", [
+  const result = (0, import_child_process7.spawnSync)("tar", [
     "-czf",
     backupPath,
     "-C",

@@ -221,7 +221,6 @@ async function updateRepo(repoRoot: string, opts: UpdateOpts): Promise<RepoUpdat
         const migrationPlan: MigrationPlan = earlyMigrationPlan;
         const maintenancePlan = await runDependencyMaintenance(repoRoot, false);
         const maintenanceNeedsApply = maintenancePlan.substrateDoctor.state === 'failed'
-            || maintenancePlan.gitnexusIndex.state === 'outdated'
             || maintenancePlan.tools.some(tool => tool.state === 'outdated' || tool.state === 'missing');
         const registryChanges = drift.missing.length > 0 || drift.drifted.length > 0;
         // migrationPending is always false here in apply mode: the ADR 43

@@ -41,7 +41,7 @@ export function createHelpCommand(): Command {
                 '      4. Machine       — install system tools (sb, pi, pnpm)',
                 '      5. Claude        — .xtrm/hooks wiring into .claude/settings.json',
                 '      6. Pi            — extensions + packages sync',
-                '      7. Project       — sb init, GitNexus index, AGENTS.md/CLAUDE.md',
+                '      7. Project       — sb init, AGENTS.md/CLAUDE.md',
                 '      8. Verify        — unified outcome summary',
                 '    Options: --dry-run, --yes/-y, --global, --prune, --substrate-dir <path>',
                 '',

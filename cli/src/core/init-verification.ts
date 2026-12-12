@@ -5,10 +5,9 @@
  * - Machine bootstrap (third-party CLIs)
  * - Claude runtime (.xtrm hooks wired into settings.json)
  * - Pi runtime (extensions + packages)
- * - Project bootstrap (beads, GitNexus, instruction headers)
+ * - Project bootstrap (substrate, instruction headers)
  */
 
-import { spawnSync } from 'child_process';
 import fs from 'fs-extra';
 import kleur from 'kleur';
 import os from 'os';
@@ -58,7 +57,6 @@ export interface VerificationResult {
     };
     projectBootstrap: {
         substrateReady: boolean;
-        gitnexusIndexed: boolean;
         instructionHeaders: boolean;
     };
     allPassed: boolean;
@@ -187,7 +185,7 @@ async function verifyPiRuntime(projectRoot: string): Promise<PiRuntimePlan> {
     return await inventoryPiRuntime(sourceDir, sourceDir);
 }
 
-function verifyProjectBootstrap(projectRoot: string, setupTs?: string, dir?: string): { substrateReady: boolean; gitnexusIndexed: boolean; instructionHeaders: boolean } {
+function verifyProjectBootstrap(projectRoot: string, setupTs?: string, dir?: string): { substrateReady: boolean; instructionHeaders: boolean } {
     // Substrate-first gate (replaces the old `.beads`-directory gate): sb
     // answers `--version`, the ADR-grounded state.db exists, the checkout is
     // linked to a project, AND setup enrollment health is green (contract
@@ -203,18 +201,11 @@ function verifyProjectBootstrap(projectRoot: string, setupTs?: string, dir?: str
         && link.ok
         && enrollment.ok;
 
-    const gnStatus = spawnSync('gitnexus', ['status'], { cwd: projectRoot, encoding: 'utf8', timeout: 5000 });
-    const gnText = `${gnStatus.stdout ?? ''}\n${gnStatus.stderr ?? ''}`.toLowerCase();
-    const gitnexusIndexed = gnStatus.status === 0 &&
-        !gnText.includes('stale') &&
-        !gnText.includes('not indexed') &&
-        !gnText.includes('missing');
-
     const agentsMd = fs.pathExistsSync(path.join(projectRoot, 'AGENTS.md'));
     const claudeMd = fs.pathExistsSync(path.join(projectRoot, 'CLAUDE.md'));
     const instructionHeaders = agentsMd || claudeMd;
 
-    return { substrateReady, gitnexusIndexed, instructionHeaders };
+    return { substrateReady, instructionHeaders };
 }
 
 // ── Full verification ─────────────────────────────────────────────────────────
@@ -322,7 +313,6 @@ export function renderVerificationSummary(result: VerificationResult): void {
     // Project bootstrap
     const pbParts: string[] = [];
     if (!result.projectBootstrap.substrateReady) pbParts.push('substrate (sb + state.db + linked project + enrollment health)');
-    if (!result.projectBootstrap.gitnexusIndexed) pbParts.push('gitnexus');
     if (!result.projectBootstrap.instructionHeaders) pbParts.push('headers');
     const pbIcon = pbParts.length === 0 ? sym.ok : sym.warn;
     const pbLabel = 'Project Bootstrap';
