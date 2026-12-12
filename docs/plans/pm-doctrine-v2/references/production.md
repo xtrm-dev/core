@@ -145,6 +145,17 @@ and by the keeper each hourly cycle. Never a republish and never a daily page; t
 - A faster or better way toward the project goal changes the schedule (SKILL D6, v1 rule 40): never hand over a stale board; apply every
   ruling to the Jira windows and Substrate issues before the handoff entry.
 
+### 8.4 Jira hygiene and background rules (v1 manager §12)
+
+Operator, 2026-10-23. Every cycle: each item touched today has start date, due date and, for windows, the two window fields; one GO/DRY
+comment per window. The `xt pi` board helper runs the board's saved filters "Open without dates", "Overdue, not done" and "Next 48 hours" (ids
+in config `filters`), checks status drift against Substrate, watches new Jira comments and reports every cycle (skill `board-audit`,
+"Continuous helper cycle").
+
+Background (as used 2026-10-23): Monitor for streams, re-armed at each 30-minute expiry; `Bash` `run_in_background` with an `until` loop for
+one-shot waits, never `pgrep -f`; session crons in LOCAL time, recreated after a restart; the status board (§7.1) updated through its store,
+never republished; a host-load Monitor reporting high/ok transitions only.
+
 ## Edits made during the move
 
 Cross-references fixed:
@@ -162,9 +173,9 @@ that I1 does not, so no part is a pure duplicate.
 
 Not production, or not moved:
 
-- The two-line bullet printed under v1 rule 21 in v1 SKILL.md ("The contract is the main lever on builder quality ...") is about builder
-  contracts, not hotfixes; it appears to be a stray sub-bullet of another rule and is not moved here.
-- §10, §13 and most of §14 (zsh, `gh`, `sb plan apply`, MCP and peer-routing traps) are housekeeping and general tool traps, not production.
+- The two-line bullet "The contract is the main lever on builder quality ..." sits at the end of v1 rule 40 (v1 SKILL.md lines 212-229), not
+  under rule 21. It is about builder contracts, not production; it moves to `references/lead.md` "Checks by risk" instead.
+- §12 is added as 8.4 (the review found it unmapped). §10, §13 and most of §14 (zsh, `gh`, `sb plan apply`, MCP and peer-routing traps) are housekeeping and general tool traps, not production.
   They are here because the v2 `references/manager.md` "Moved out" table places them under "Housekeeping".
-- Pointers: `rule-map.md` and `references/manager.md` now agree. Rules 19, 20 (detail), 21, 41, 43, 45 are in section 1 of this file; rules 14
-  and 15 stay in `references/manager.md` (this file's "Views" holds only the status-board mechanics, §9).
+- Pointers: `rule-map.md` and `references/manager.md` now agree. Rules 19, 20 (detail), 21, 41, 43, 45 are in section 1 of this file; rule 14
+  is in 7.1 of this file (the status-board mechanics, §9); rule 15 stays in `references/manager.md` "The operator" and SKILL D8.

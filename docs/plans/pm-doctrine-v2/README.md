@@ -25,8 +25,8 @@ production only through make targets, the memory gate, one Jira writer.
 
 ## Shape of v2
 
-- **Invariants** (I1-I7): the lines not crossed, each with its reason and its enforcement.
-- **Defaults** (D1-D9): what to do without a better reason; departing from one costs one `decision` entry.
+- **Invariants** (I1-I7): the lines not crossed, each with its reason and its enforcer or its follow-up issue (where none exists, the line is held as prose and reviewed in the doctrine sweep).
+- **Defaults** (D1-D10): what to do without a better reason; departing from one costs one `decision` entry.
 - **References**: mechanics and procedures, read when needed, not loaded at start.
 - **A rule lifecycle**: owner, scope, reason, sunset; adding a line removes one; SKILL.md stays under 3k tokens.
 
@@ -42,6 +42,19 @@ production only through make targets, the memory gate, one Jira writer.
 | `rule-map.md` | where each of the 39 v1 rule ids goes (42 rows: rule 2 has sub-rules 2.2, 2.3, 2.4), and the follow-ups F1-F11 |
 | `tooling.md` | new: the mechanical work that moves into code (T1-T7), with current state and checks |
 | `visual/index.html` | the review page, published as the Claude artifact "Project management: oggi vs v2" (https://claude.ai/artifact/RdHFnUfjZuRNUu5dhbGfpv) |
+
+## What v2 keeps and drops from the v1 index
+
+SKILL.md v2 indexes ten v1 references plus `references/production.md`. The v1 entries below are not in the v2 index. The files stay in the pack
+and the install leaves them in place; a session opens them by path when a project or audit needs them.
+
+| Dropped from the index | Reason |
+|---|---|
+| `references/agentrun.md` | Board-scale audit only; the skill `board-audit` and the board helper name it. |
+| `references/project-start.md`, `references/worked-example.md` | Read once per project; opened by path when a project starts. |
+| `references/eval.md` | No eval runs (operator decision 2026-12-12). |
+| `scripts/*` entries (`jira.py`, `post-guard.py`, `route_target.py`, `pm_park.py`, `pm_session.py`) | The scripts carry `--help`; `pm_session.py show` prints the kit. SKILL names `post-guard.py` and `pm_session.py` in I3 and Goal. |
+| `../journal-search/SKILL.md` | A separate skill with its own trigger. |
 
 ## Operator decisions (2026-12-12)
 

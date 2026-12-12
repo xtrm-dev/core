@@ -32,7 +32,7 @@ the contract and the facts disagree, or the contract and the goal disagree, tell
 - The invariants in SKILL.md apply to you (production, merges, Jira, host, shared machine). In practice: no `sudo` (record UNKNOWN and continue);
   stop only processes you started, by PID; never work around an Edit/Write hook refusal; never change a shared environment (use a venv under
   `$PM_STATE_DIR/<ref>/`); no full local test suite while others run (hosted CI is the full gate).
-- You never review your own PR. Jira text for the operator goes to your lead; the board helper posts it.
+- Your PR is reviewed by a reader with no stake in it (SKILL I2), not by you. Jira text for the operator goes to your lead; the board helper posts it.
 - Scratch goes under `$PM_STATE_DIR/<ref>/`; its content reaches Substrate in the same step. List scratch files in your result; do not delete them.
 - Paste SHAs from `git` or `gh`; stamp times from `date -u`.
 - Stage with explicit paths; no bare TODO/FIXME in production code (a follow-up candidate instead).

@@ -37,6 +37,8 @@ The manager ratifies or overrules your journaled decisions; production GOs and m
 | Quant or research claim | `verification/` folder | an independent verifier at the PR head (SKILL D8) |
 | After a deploy or window | | `production-monitor` or `deploy-watcher` to +60 min |
 
+A pi builder gets a tight SCOPE and VALIDATION, a check of its first journal entry and first diff, and a review at the exact head: the contract is the main lever on builder quality (v1 rule 40).
+
 `specialist_list` shows the roster and each role's method. Choose what the work needs; a role nobody needed this week is not a finding.
 
 ## Talking to others
@@ -62,5 +64,5 @@ you compact or hand over, list your live agents in the `handoff` entry.
 | §3 "the board helper runs the audit, not the lead" | Reversed: the lead audits; the board helper supplies Jira data |
 | §7 caps per lead (3 agents, 2 subagents), preflight per launch, rule-1 letter per launch | Host budget only (SKILL I4); shape by judgement (SKILL D1) |
 | Rule 52 "no letter, not attested" | Deleted; "Checks by risk" is guidance |
-| §8 Launching a lead | `references/launching.md` "Launch a lead" |
+| §8 Launching a lead | The manager launches it from the main checkout: `xt claude <epic>-<area>-lead --role lead --issue <workstream ref>`, then `pm_session.py show --dir <worktree>`; syntax in `references/launching.md` "Session kit" and "Dispatch surface"; successor launch in `references/handover.md` |
 | "Ask the advisor before you wake the manager" | Deleted; advisor use is SKILL D5 |

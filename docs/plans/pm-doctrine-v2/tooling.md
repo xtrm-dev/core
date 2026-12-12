@@ -31,9 +31,9 @@ scope; each is its own Substrate issue, filed 2026-12-12 and discovered from COR
 
 ## T3 Review by risk class, with fan-out on risky PRs (CORE-2908)
 
-- **Now.** Every PR head gets the same pipeline: a pr-reviewer prompt of about 5k tokens plus eight mandatory rule sets, a mandatory OCR
-  ledger, CI log reproduction, codegraph impact, then one formal review. The scrutiny floor table sits in the prompt as prose. A bug-hunter
-  probe is allowed only at CRITICAL, only one, and "counts toward the owning lead's cap". Each new head is a new full or delta review.
+- **Now.** Every PR head gets the same pipeline: a pr-reviewer prompt of about 5k tokens plus eight rule sets in the spec (runtime may inject more), a mandatory OCR
+  ledger, CI log reproduction, codegraph impact, then one formal review. The scrutiny floor table sits in the prompt as prose. One bug-hunter
+  probe on a suspect path is allowed at any tier and at least one is required at CRITICAL; it "counts toward the owning lead's cap". Each new head is a new full or delta review.
 - **What the source says** (claude.dev, "Our PRs doubled every 45 days"): approval is decided by deterministic policy and a simple risk
   classifier, not by the reviewer; low-risk changes land on green signals; high-risk ones get more review; follow-up pushes that stay within the
   review's comments land without a new round; outcome data (reverts, fix-forwards, incidents) tunes the classifier.

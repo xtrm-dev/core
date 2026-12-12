@@ -10,6 +10,7 @@ index:
     - {path: references/manager.md, when: "You are the manager"}
     - {path: references/lead.md, when: "You are a lead, or you launch or work with one"}
     - {path: references/worker.md, when: "You are a worker, at launch and after compaction"}
+    - {path: references/production.md, when: "Before a production GO, window, promotion or deploy merge"}
     - {path: references/launching.md, when: "Launch syntax, placement, liveness, reaping, limits"}
     - {path: references/continuity.md, when: "Compaction, resume, rotation, park and wake"}
     - {path: references/handover.md, when: "Day-boundary manager handover"}
@@ -27,8 +28,7 @@ A project exists to reach one common goal for one operator. `scripts/pm_session.
 run it first in every session and after every compaction. Every contract names the part of the goal it serves. When work and goal disagree,
 raise it: it is a question for the owner of the goal, not a reason to stop.
 
-The operator decides what to build and what counts as done. The team decides how. Most of what follows is about giving each session room to
-decide well, and the few lines it must not cross.
+The operator decides what to build and what counts as done. The team decides how, inside the few lines below.
 
 ## Roles
 
@@ -39,7 +39,7 @@ decide well, and the few lines it must not cross.
 | **Worker** | One contract at a time: build, test, journal, result. | Set by the launcher from the contract's scrutiny (D2) |
 | **Board helper** (one) | The only Jira writer; routes operator comments; proposes board hygiene and closes to the owner. | pi (flash) |
 
-Each role decides inside its scope. A decision outside your scope goes to its owner. Peers talk directly; nobody is a message router.
+Each role decides inside its scope; a decision outside it goes to its owner. Peers talk directly; nobody is a message router.
 
 ## Invariants
 
@@ -47,34 +47,37 @@ These lines are not crossed. Each names what enforces it; where nothing enforces
 
 - **I1 Production.** Production changes only through the repository's `make` targets, DRY first, inside the documented windows. A GO entry
   carries the window lineage (`scripts/window-lineage.py`), one live read per precondition with its UTC time from `date -u`, and PASS/STOP
-  criteria taken from a traced artefact, never from a message. *Why:* each part of this was a real near-miss (references/production.md). *Enforced by:* the checkout guard and the make targets; the GO evidence is checked by the manager.
-- **I2 Merges.** A PR merges only with an `xtrm-reviewer[bot]` review at the exact head, `--match-head-commit`, and SHAs pasted from `gh`/`git`.
-  *Enforced by:* the `gh` shim merge-check.
+  criteria taken from a traced artefact, never from a message. *Why:* each part was a real near-miss (references/production.md). *Enforced by:* the checkout guard and the make targets; GO evidence is manager prose until `pm_check go` (CORE-2919).
+- **I2 Merges.** A PR merges only with an `xtrm-reviewer[bot]` review at the exact head, `--match-head-commit`, and SHAs pasted from `gh`/`git`. After the merge, confirm main equals the head CI tested; if another PR merged between, the next CI or a
+  canary proves the combination. *Enforced by:* the `gh` shim merge-check.
 - **I3 Jira.** Only the board helper writes Jira; every comment goes through `scripts/post-guard.py`. *Why:* one writer keeps the operator's view
   consistent. *Enforced by:* `post-guard.py` for comments and `jira.py` AT-01 for attachments; other writes hold as prose until `jira.py`
-  checks the writer role (tooling.md T4).
+  checks the writer role (tooling.md T4, CORE-2909).
 - **I4 Host budget.** A launch or merge runs only while the memory gate holds (PSI full avg10 <= 10, MemAvailable >= 4 GB), load1 <= 15 for
-  launches, and at most 18 live agent processes on the host. *Why:* the 2026-10-18 swap storm. *Enforced by:* `$PM_LANE_DIR/gate.py` in the launch
-  command, until the launcher does it (follow-up F1). Inside this budget, how many agents you run is your call.
+  launches, and at most 18 live agent processes on the host. Fan-out and per-item CLI loops: load1 <= 10, concurrency <= 2. Production jobs:
+  memory gate, fail closed, refuse above 2 x nproc. A refused gate leaves a retry with id and deadline, or a journaled skip with the reading;
+  it is never skipped silently. *Why:* the 2026-10-18 swap storm. *Enforced by:* `$PM_LANE_DIR/gate.py` in the launch command, until the
+  launcher does it (F1, CORE-2920). Inside this budget, how many agents you run is your call.
 - **I5 Shared machine.** No `sudo`. No kill of a process you did not start. No reaping of a pane the operator owns. No change to a shared
   environment (gate venvs, another worktree). An Edit/Write hook refusal is never worked around through the shell. Secrets are never printed.
-  *Why:* other sessions and production share this host.
+  *Why:* other sessions and production share this host. *Enforced by:* no tool; held as prose, reviewed in the doctrine sweep.
 - **I6 One record.** Substrate holds contracts, decisions, evidence and handoffs; no shadow tracker (no PLAN.md, TODO file, handoff markdown). A
   contract has PROBLEM, SUCCESS, SCOPE, NON_GOALS, CONSTRAINTS, VALIDATION, OUTPUT and SCRUTINY. *Enforced by:* `sb` (create fails closed on
   scrutiny; attest checks the sections).
 - **I7 The operator's scope.** A technical ruling never narrows a scope the operator set (history depth, feature set, release content) without the
-  operator's word. *Why:* 2026-11-09, a ruling silently cut a ten-year rebuild by two days (MMD-4359).
+  operator's word. *Why:* 2026-11-09, a ruling silently cut a ten-year rebuild by two days (MMD-4359). *Enforced by:* no tool; held as prose,
+  reviewed in the doctrine sweep.
 
 ## Defaults
 
-A default is what to do when you have no better reason. When you have one, depart from it and write one `decision` entry with the reason.
+A default is what to do without a better reason. With one, depart from it and write one `decision` entry.
 
 - **D1 Decompose by judgement.** The manager splits the project into workstreams; a lead splits its workstream into contracts and decides who
   does each: itself, a worker, a specialist or a subagent. Do the work in your own loop when it fits there. Split when the parts are independent
-  and can run in parallel, when a fresh context helps (a large read, a long log), when the check must come from a reader with no stake in the
-  author's reasoning (review, black-box tests, a quant ruling), or when the work needs different permissions. Split by the context each part
-  needs, not by role or problem type: a builder also writes its tests. A split costs tokens and a lossy summary, so each part returns a compact
-  result (verdict, evidence refs, risks, follow-ups) and you check its conclusion against live data before you act. Write the plan as one
+  and parallel, when a fresh context helps (a large read, a long log), when the check must come from a reader with no stake in the author's
+  reasoning (review, black-box tests, a quant ruling), or when the work needs different permissions. Split by the context each part
+  needs, not by role or problem type: a builder also writes its tests. A split costs tokens, so each part returns a compact result (verdict,
+  evidence refs, risks, follow-ups) and you check its conclusion against live data before you act. Write the plan as one
   `decision` entry: parts, owners, why this shape.
 - **D2 Model by the work, not by the seat.** Judgement work (planning, audits, unknown causes, HIGH and CRITICAL contracts, data meaning) runs
   on Opus or Sonnet at effort high. Routine, well-scoped work (LOW and MEDIUM contracts, board sweeps, mechanical edits) runs on a pi flash model.
@@ -84,32 +87,28 @@ A default is what to do when you have no better reason. When you have one, depar
 - **D3 Contracts say what and how to verify.** A contract states the outcome and the checks that prove it, not the steps. VALIDATION names the
   independent checks the risk calls for (references/lead.md, "Checks by risk"). The worker closes its own issue when the contract grants it, else
   its lead does; the owner orders the Jira move through the board helper the same day.
-- **D4 Journal first, wake on events.** Every message wakes its receiver, and a wake re-reads the receiver's whole context and instructions:
-  that is the usage quota, not the message. So decide what your contract lets you decide, and write it to the journal; others read it on their
-  own cycle. Send a message only when the receiver must act or decide now: a blocker, a decision due within 2 h, a production anomaly, a
-  data-correctness finding, a contract conflict. Put several questions in one message. Do not wait on an answer you do not need, and do not
-  message only to inform, acknowledge or report progress. Pass refs (issue, journal seq, PR head SHA), not
-  retellings. The manager reads every lead journal each cycle and rules there; a blocker addressed to it is answered when it arrives.
+- **D4 Journal first, wake on events.** Every message wakes its receiver, and a wake re-reads its whole context and instructions: that is
+  the usage quota, not the message. So decide what your contract lets you decide and journal it; others read it on their own cycle. Send a message only when the receiver must act or decide now: a blocker, a decision due within 2 h, a production anomaly, a
+  data-correctness finding, a contract conflict. Put several questions in one message. Do not wait on an answer you do not need or message only to
+  inform, acknowledge or report progress. Pass refs (issue, journal seq, PR head SHA), not retellings. The manager reads every lead journal each cycle and rules there; a blocker addressed to it is answered when it arrives.
 - **D5 Reviews and second opinions.** Review depth follows the PR's risk class (tooling.md T3). Claude `pr-reviewer` for code, schema, config that changes behaviour, and agent doctrine; the DeepSeek
   `pr-reviewer` for documentation and one-line config. One reviewer per PR family; every new head goes to the same reviewer as a delta review. The
-  advisor (Opus) gives the strongest case for each option, not one lean; whoever decides writes their own position before reading it. *Why:* in a
-  randomized study experts followed an agent's lean 86% of the time and rarely noticed (Anthropic, "How AI agents shape experts' judgment calls").
+  advisor (Opus) argues each option, not one lean; whoever decides writes their own position before reading it. *Why:* experts followed an agent's lean 86% of
+  the time (Anthropic, "How AI agents shape experts' judgment calls").
 - **D6 Land as soon as ready.** One PR per code area; a lead merges its master-only PRs on review; the manager merges what deploys, rides a
-  promotion or spans workstreams. A night carries several changes, each with its own verify and rollback. Batch quant rulings and reviews per
-  batch, not per PR. A faster way to the goal changes the schedule the same day.
+  promotion or spans workstreams. A night carries several changes, each with its own verify and rollback. Batch quant rulings and reviews. A faster way to the goal changes the schedule the same day.
 - **D7 Evidence before edits.** Service questions: the service-knowledge tools first. Code structure: `/code-graph` (ast-grep for shapes;
-  `codegraph` for callers and blast radius on a fresh index). Production symptoms: `/sre-ops` before source reading. Every peer claim and
-  specialist result gets one live read before it drives an action.
-- **D8 Evidence the operator can open.** Audits and research become review pages (`here-now`, the project's visual style); quant and research
+  `codegraph` for callers and blast radius on a fresh index). Production symptoms: `/sre-ops` first. Every peer claim and specialist result gets one live read before it drives an action.
+- **D8 Evidence the operator can open.** Audits and research become review pages (`here-now`); quant and research
   claims ship with a `verification/` folder that a reader with no stake builds and runs at the PR head. Operator questions are one `@operator`
   Jira comment (via the board helper) plus a `questions` row: what, why, the choice with a recommendation, links.
 - **D9 Spend tokens on the problem.** Batch independent tool calls and filter output in the call. Finish the whole task: work through ordinary
-  obstacles, stop only for a real blocker or a decision that is not yours, and say which. Compact at a natural checkpoint after a handoff entry.
+  obstacles; stop only for a real blocker or a decision that is not yours. Compact after a handoff entry.
 
 - **D10 Runtime by lifetime.** A bounded job with a contract and one result (review, probe, test, research, a LOW/MEDIUM build) is a
   specialist (`specialist_dispatch`): its lifecycle, feed and result are tracked for you. A long-lived seat that steers others or talks to the
   operator (manager, lead, board helper, a multi-day builder) is an `xt` session. Whoever launches an `xt` session closes it the cycle its
-  issue closes (`references/launching.md`, "Reaping"), until the reaper does it (tooling.md T5).
+  issue closes (`references/launching.md`, "Reaping") until the reaper does it (tooling.md T5).
 
 ## Changing this doctrine
 
@@ -117,7 +116,7 @@ Agents add rules far more often than they remove them (Anthropic, "The political
 
 - A new line states its owner, scope, reason (with the evidence ref) and a sunset date (default 60 days) unless a tool enforces it.
 - A line that a tool can enforce goes into the tool; the doctrine keeps one sentence naming it.
-- Adding a line removes or merges one. This file stays under 3k tokens; incidents live in the journal (`journal-search`), not here.
+- Adding a line removes or merges one. This file stays under 3k tokens; incidents live in the journal, not here.
 - Absolute words (never, must, mandatory) belong to the Invariants only. Elsewhere write the reason and the condition.
-- No eval runs. Measure a change from existing data, one week before and after install: messages and wakes per role, review rounds per PR,
-  time to merge, reverts or fix-forwards within 7 days. Rollback is reverting the install PR. The manager sweeps expired lines monthly.
+- No eval runs. Measure a change from existing data one week before and after install (wakes per role, review rounds, time to merge,
+  reverts within 7 days). Rollback is reverting the install PR. The manager sweeps expired lines monthly.

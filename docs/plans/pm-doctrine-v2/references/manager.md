@@ -65,5 +65,7 @@ state when you need it.
 | §10 Cleanup, §13 Wind-down, §14 Shell and tool traps | `references/production.md` "Housekeeping (not production; kept here so manager.md stays short)" |
 | §6, §6a Workers and specialists | SKILL D1, D2; `references/launching.md` |
 | §11 Checklist before handoff | `references/handover.md` |
-| "Launches no builders" | Replaced by "The team" above (open question Q1 in README) |
+| §12 Jira hygiene and background rules | `references/production.md` 8.4 |
+| §2 Journal discipline | `references/substrate.md` (syntax); the service-knowledge drift note is deleted (hook removed 2026-10-24) |
+| "Launches no builders" | Replaced by "The team" above (README, Q1: decided yes) |
 | "Never acknowledge, silence is consent", "at most one message per cycle" | Replaced by "How you work" and SKILL D4 |
