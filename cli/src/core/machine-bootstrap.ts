@@ -92,17 +92,6 @@ const MANAGED_DEPS: ManagedDependency[] = [
         },
     },
     {
-        id: 'gitnexus',
-        cli: 'gitnexus',
-        versionFlag: '--version',
-        displayName: 'gitnexus',
-        description: 'code intelligence — call graph, impact analysis',
-        required: false,
-        install: {
-            default: [{ cmd: 'npm', args: ['install', '-g', 'gitnexus'] }],
-        },
-    },
-    {
         id: 'deepwiki',
         cli: 'deepwiki',
         versionFlag: '--version',
@@ -510,8 +499,4 @@ export function isPiInstalled(): boolean {
 
 export function isPnpmInstalled(): boolean {
     return checkDep(MANAGED_DEPS.find(d => d.id === 'pnpm')!).installed;
-}
-
-export function isGitNexusInstalled(): boolean {
-    return checkDep(MANAGED_DEPS.find(d => d.id === 'gitnexus')!).installed;
 }
