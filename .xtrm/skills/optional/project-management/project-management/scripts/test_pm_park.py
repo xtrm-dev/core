@@ -288,6 +288,12 @@ class Gate(Base):
             self.set_gate(load1, psi, int(mem))
             self.assertFalse(pm_park.gate()[0], (load1, psi, mem))
 
+    def test_default_load_limit_is_20(self):
+        self.set_gate("20", "1", 16 * 1048576)
+        self.assertTrue(pm_park.gate()[0])
+        self.set_gate("20.01", "1", 16 * 1048576)
+        self.assertFalse(pm_park.gate()[0])
+
     def test_limits_are_settings(self):
         self.set_gate("20", "1", 16 * 1048576)
         os.environ["PM_PARK_GATE_LOAD1"] = "25"
@@ -337,7 +343,7 @@ class Wake(Base):
 
     def test_due_decision_survives_a_gate_shut_retry(self):
         later = NOW + dt.timedelta(hours=3)
-        self.set_gate("20", "1", 16 * 1048576)
+        self.set_gate("20.5", "1", 16 * 1048576)
         with mock.patch.object(pm_park, "now", lambda: later):
             pm_park.main(["wake", "lead-a"])
         self.assertTrue(self.rec()["due"])
@@ -350,7 +356,7 @@ class Wake(Base):
     def test_due_check_is_not_rerun_on_a_retry(self):
         self.fake.entries.append(entry(3, "handoff", "lead-b"))
         self.assertEqual(self.park("--check", "c", "--deadline", "2026-11-22T20:00:00Z", name="lead-b"), 0)
-        self.set_gate("20", "1", 16 * 1048576)
+        self.set_gate("20.5", "1", 16 * 1048576)
         with mock.patch("builtins.print") as pr:
             pm_park.main(["wake", "lead-b"])
         self.assertIn("retries in 300s", str(pr.call_args_list))
