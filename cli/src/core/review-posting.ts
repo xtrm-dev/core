@@ -14,14 +14,19 @@
  *   new head, then post the new review.
  * - Reviews carry a body only: no inline comments are ever sent, so no
  *   unresolved thread can block a merge.
- * - The MODEL writes line 1 (`Review by <role> (<model>) at head <sha12>`) and
- *   exactly one `- Verdict:` line; the tool refuses a body without them and adds
- *   line 2, the VISIBLE attribution (`Agent <name> · run <id> · Issue <REF>`),
- *   followed by the hidden marker. Attribution is never typed by the model, and
- *   the head/model/verdict are derived from its text, not flags.
+ * - The TOOL writes line 1 (`Review by <role> (<model>) at head <sha12>`) from
+ *   the session's model and the head the reviewer names (CORE-2907); the model
+ *   writes the verdict body with exactly one `- Verdict:` line. A body that
+ *   still carries its own line 1 is accepted when it agrees with the session and
+ *   is recomposed; a malformed one is refused. The tool then adds line 2, the
+ *   VISIBLE attribution (`Agent <name> · run <id> · Issue <REF>`), followed by the
+ *   hidden marker. Attribution is never typed by the model.
+ * - A PR with no body marker is attributed from the Substrate PR link
+ *   (`pr-issue-link.ts`); it is refused only when no single Issue resolves.
  */
 
 import { cleanAgentName } from './dispatcher-identity.js';
+import type { LinkedIssue } from './pr-issue-link.js';
 import { githubRequest, type GitHubRequestDeps } from './github-apps.js';
 import { resolveReceiptProject, withReceiptProject, type ReceiptProjectDeps } from './sb-receipt.js';
 
@@ -134,13 +139,33 @@ export function buildAttribution(input: AttributionInput, env: NodeJS.ProcessEnv
 export function lintModelBody(body: string): string | null {
     const header = parseHeaderLine(body);
     if (!header) return 'review body line 1 must be "Review by <role> (<model>) at head <sha12>"';
-    const rest = body.split('\n').slice(1).join('\n');
-    if (/<!--/.test(rest)) {
+    return lintReviewContent(body.split('\n').slice(1).join('\n'));
+}
+
+/** GitHub's review body ceiling is 65536; the reviewer contract stays under this. */
+export const REVIEW_BODY_SOFT_LIMIT = 60000;
+
+/**
+ * The lint over the part of a review body the MODEL writes (everything below line
+ * 1), run by the tool (CORE-2907) so the pr-reviewer prompt does not carry it:
+ * no hidden marker, exactly one `- Verdict:` line, no absolute host path, and a
+ * size under the contract limit. Returns the reason, or null when it passes.
+ */
+export function lintReviewContent(content: string): string | null {
+    if (/<!--/.test(content)) {
         return 'the review body must not carry a hidden marker: the tool writes it (agent, run, Issue)';
     }
-    const verdicts = bodyVerdicts(body);
+    const verdicts = bodyVerdicts(content);
     if (verdicts.length === 0) return 'the review body needs exactly one "- Verdict: PASS|PARTIAL|FAIL" line, found none';
     if (verdicts.length > 1) return `the review body needs exactly one "- Verdict:" line, found ${verdicts.length}`;
+    // Written as an alternation so the shipped bundle holds no literal home path:
+    // the build refuses a bundle that names a machine directory.
+    if (/\/(?:home|Users|root)\//.test(content)) {
+        return 'the review body must not carry an absolute host path (a home or root directory); cite repo-relative paths';
+    }
+    if (content.length >= REVIEW_BODY_SOFT_LIMIT) {
+        return `the review body is ${content.length} characters; keep it under ${REVIEW_BODY_SOFT_LIMIT}`;
+    }
     return null;
 }
 
@@ -279,9 +304,11 @@ export interface PostReviewInput {
     repo: string;
     pr: number;
     /**
-     * The MODEL's review body: line 1 is `Review by <role> (<model>) at head
-     * <sha12>`, the findings follow, and exactly one `- Verdict:` line is
-     * present. The tool adds the hidden marker; the model must not.
+     * The MODEL's review body: the findings and exactly one `- Verdict:` line.
+     * The tool writes line 1 (`Review by <role> (<model>) at head <sha12>`) from
+     * `expectedModel` and `expectedHead`, and adds the hidden marker; the model
+     * writes neither. A body that still opens with its own line 1 is accepted
+     * when it agrees with the session (CORE-2907).
      */
     body: string;
     holder: string;
@@ -292,9 +319,14 @@ export interface PostReviewInput {
     role?: string | null;
     issueRef?: string | null;
     activationId?: string | null;
-    /** Optional cross-checks; a disagreement is refused, never resolved silently. */
+    /**
+     * The head the reviewer read (7-40 hex). Required when the body carries no
+     * line 1, because the tool then has no other way to pin the review to the
+     * reviewed head; a cross-check against line 1 when the body carries one.
+     */
     expectedHead?: string | null;
     expectedVerdict?: ReviewVerdict | null;
+    /** The session's model: written into line 1, or checked against the body's own. */
     expectedModel?: string | null;
 }
 
@@ -359,6 +391,12 @@ export class ReviewRefused extends Error {
 export interface ReviewDeps extends GitHubRequestDeps {
     /** App slug, for the bot login (`<slug>[bot]`). */
     slug: string;
+    /**
+     * CORE-2907: the Issue and opener of a PR whose body carries no marker, read
+     * from the Substrate PR link. Absent means no fallback: the PR is refused as
+     * before. `xt identity review-post` supplies the real one.
+     */
+    resolveLinkedIssue?: (input: { repo: string; pr: number }) => LinkedIssue;
 }
 
 type PullResponse = {
@@ -389,6 +427,40 @@ async function resolveHead(repo: string, pr: number, prefix: string, deps: Revie
     return null;
 }
 
+const HEX_HEAD = /^[0-9a-f]{7,40}$/;
+
+/**
+ * Line 1 and the content below it (CORE-2907). A body with its own line 1 keeps
+ * its role and model and the tool recomposes the line from the resolved head. A
+ * body without one gets `pr-reviewer`, the session's model and the head the
+ * reviewer named: the head is required there, because it is the only record of
+ * which head was read. A first line that starts like a header but does not parse
+ * is refused, never posted as findings.
+ */
+function composeHeader(input: PostReviewInput): { header: ParsedHeader; content: string } {
+    const supplied = parseHeaderLine(input.body);
+    if (supplied) {
+        return { header: supplied, content: input.body.split('\n').slice(1).join('\n') };
+    }
+    const first = (input.body.split('\n')[0] ?? '').trim();
+    if (/^Review by\b/i.test(first)) {
+        throw new ReviewRefused(
+            `review body line 1 "${first.slice(0, 80)}" looks like a header but does not read "Review by <role> (<model>) at head <sha12>"; delete it, because the tool writes line 1 itself`,
+        );
+    }
+    const model = (input.expectedModel ?? '').trim();
+    if (!model) {
+        throw new ReviewRefused('the review body has no line 1 and no session model is known, so the tool cannot write it; pass --model or export $XTRM_REVIEW_MODEL');
+    }
+    const head = (input.expectedHead ?? '').trim().toLowerCase();
+    if (!HEX_HEAD.test(head)) {
+        throw new ReviewRefused(
+            'the review body has no line 1, so the tool needs the head you reviewed to pin the review: pass --head <sha> (7 to 40 hex characters) or export $XTRM_REVIEW_HEAD',
+        );
+    }
+    return { header: { role: 'pr-reviewer', model, head12: head.slice(0, 12) }, content: input.body };
+}
+
 /**
  * Post one formal review. Everything the pinning needs is derived from the
  * model's body: line 1 names the reviewed head and the model, the `- Verdict:`
@@ -396,10 +468,11 @@ async function resolveHead(repo: string, pr: number, prefix: string, deps: Revie
  */
 export async function postReview(input: PostReviewInput, deps: ReviewDeps): Promise<PostedReview> {
     const warnings: string[] = [];
-    const lint = lintModelBody(input.body);
+    const composed = composeHeader(input);
+    const lint = lintReviewContent(composed.content);
     if (lint) throw new ReviewRefused(`review body refused by the lint: ${lint}`);
-    const header = parseHeaderLine(input.body)!;
-    const verdict = bodyVerdicts(input.body)[0];
+    const header = composed.header;
+    const verdict = bodyVerdicts(composed.content)[0];
     if (!verdict) throw new ReviewRefused('review body has no "- Verdict:" line');
 
     if (input.expectedModel && input.expectedModel !== header.model) {
@@ -429,13 +502,22 @@ export async function postReview(input: PostReviewInput, deps: ReviewDeps): Prom
         );
     }
 
-    const marker = parseIssueMarker(pull.data.body ?? '');
-    // No marker, no attribution: there is nothing to compare the reviewer's holder
-    // against, and the PR names no Issue (CORE-2528 rev 4 R2).
+    let marker = parseIssueMarker(pull.data.body ?? '');
+    // CORE-2907: no marker in the body is not yet "unattributable". `gh pr create`
+    // writes a receipt-backed Substrate link for the PR, and that link names the
+    // Issue and the opener. Refuse only when it cannot name exactly one Issue.
+    let openers: string[] | null = null;
     if (!marker) {
-        throw new ReviewRefused(
-            `PR #${input.pr} carries no xtrm marker in its body (<!-- xtrm issue=<REF> holder=<holder> run=<id> -->); refusing to post an unattributable review`,
-        );
+        const linked = deps.resolveLinkedIssue ? deps.resolveLinkedIssue({ repo: input.repo, pr: input.pr }) : null;
+        if (!linked || !linked.ok) {
+            throw new ReviewRefused(
+                `PR #${input.pr} carries no xtrm marker in its body (<!-- xtrm issue=<REF> holder=<holder> run=<id> -->)`
+                + `${linked && !linked.ok ? ` and the Substrate link does not resolve it: ${linked.reason}` : ''}; refusing to post an unattributable review`,
+            );
+        }
+        openers = linked.holders;
+        marker = { issue: linked.issueRef, holder: linked.holders[0] };
+        warnings.push(`the PR body has no xtrm marker; the Issue ${linked.issueRef} and the opener come from the Substrate PR link (${linked.source})`);
     }
     // No holder in the marker means the own-PR comparison cannot be made at all:
     // refuse rather than post a review that may be of the reviewer's own PR.
@@ -444,7 +526,7 @@ export async function postReview(input: PostReviewInput, deps: ReviewDeps): Prom
             `PR #${input.pr} has an xtrm marker without holder=, so an own-PR review cannot be excluded; ask the opener to add holder= to the marker`,
         );
     }
-    if (marker.holder === input.holder) {
+    if (marker.holder === input.holder || (openers ?? []).includes(input.holder)) {
         throw new ReviewRefused(`refusing own-PR review: PR #${input.pr} was opened by holder ${input.holder}`);
     }
     // The marker is the only Issue source: a branch name such as `fix/UTF-8-parser`
@@ -482,12 +564,12 @@ export async function postReview(input: PostReviewInput, deps: ReviewDeps): Prom
         );
     }
 
-    const lines = input.body.split('\n');
-    const line1 = (lines[0] ?? '').trim();
-    const rest = lines.slice(1).join('\n').trim();
-    // Line 2 is the visible attribution; the hidden marker follows it (format
-    // unchanged) so existing readers keep working. An empty attribution degrades
-    // to the marker alone rather than to a blank line that looks like a bug.
+    // Line 1 names the RESOLVED head, the one `commit_id` is pinned to. Line 2 is the
+    // visible attribution; the hidden marker follows it (format unchanged) so
+    // existing readers keep working. An empty attribution degrades to the marker
+    // alone rather than to a blank line that looks like a bug.
+    const line1 = `Review by ${header.role} (${header.model}) at head ${sha12(resolved)}`;
+    const rest = composed.content.trim();
     // The ref may come from the PR marker rather than the input, so pass the
     // resolved one: the line must name the Issue the receipt will journal.
     const attribution = buildAttribution({ ...input, issueRef });
@@ -496,12 +578,8 @@ export async function postReview(input: PostReviewInput, deps: ReviewDeps): Prom
         ? `${line1}\n${attribution}\n${hiddenMarker}\n\n${rest}\n`
         : `${line1}\n${hiddenMarker}\n\n${rest}\n`;
 
-    // GitHub rejects a review body over 65536 characters; refuse here with a
-    // useful number instead of letting 422 lose the dismissal ordering.
-    const MAX_BODY = 65536;
-    if (body.length > MAX_BODY) {
-        throw new ReviewRefused(`the review body is ${body.length} characters; GitHub's limit is ${MAX_BODY} — shorten it and re-post`);
-    }
+    // The lint holds the model's text under REVIEW_BODY_SOFT_LIMIT, so the composed
+    // body (line 1, attribution and marker add under 1 KB) stays below GitHub's 65536.
 
     // Post FIRST: a failed post must not leave the earlier block dismissed with a
     // message that claims a replacement exists (CORE-2528 rev 4 F5).

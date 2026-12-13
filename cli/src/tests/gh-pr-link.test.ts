@@ -1384,6 +1384,35 @@ describe('deriveMarkerArgv (CORE-2890)', () => {
         expect(result.derived.source).toBe('branch');
     });
 
+    // CORE-2907: a --body-file create is born with a marker too. The file stays as the
+    // author wrote it; gh is handed the file's text plus the marker as an inline --body.
+    it.each([
+        ['--body-file f', ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body-file', 'body.md', '--base', 'main'],
+            ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body', 'file text\n\nMARK', '--base', 'main']],
+        ['--body-file=f', ['pr', 'create', '--body-file=body.md', '--title', 'fix: the thing (CORE-2900)'],
+            ['pr', 'create', '--body', 'file text\n\nMARK', '--title', 'fix: the thing (CORE-2900)']],
+        ['-F f', ['pr', 'create', '-F', 'body.md'], ['pr', 'create', '--body', 'file text\n\nMARK']],
+        ['a cluster -dF f keeps -d', ['pr', 'create', '-dF', 'body.md'], ['pr', 'create', '-d', '--body', 'file text\n\nMARK']],
+        ['a cluster -dFf keeps -d', ['pr', 'create', '-dFbody.md'], ['pr', 'create', '-d', '--body', 'file text\n\nMARK']],
+    ])('writes a --body-file create as an inline --body with the marker (%s)', (_name, argv, expected) => {
+        const result = deriveMarkerArgv(input(argv as string[], { readFile: () => 'file text' }));
+        if (!('derived' in result)) throw new Error(result.reason);
+        expect(result.derived.argv).toEqual((expected as string[]).map((token) => token.replace('MARK', MARKER)));
+        // The rewritten create is readable by the same parser that reads the real one.
+        const body = readCreateBody(result.derived.argv);
+        expect(body.source).toBe('body');
+        expect(parseIssueMarker(body.text)).toEqual({ issue: 'CORE-2900', holder: HOLDER, run: RUN });
+    });
+
+    it('keeps the marker a body file already carries and skips a body past the inline ceiling', () => {
+        const withMarker = deriveMarkerArgv(input(['pr', 'create', '--body-file', 'b.md'], { readFile: () => `x\n${MARKER}` }));
+        if ('derived' in withMarker) throw new Error('expected a skip');
+        expect(withMarker.reason).toMatch(/already names an Issue/);
+        const huge = deriveMarkerArgv(input(['pr', 'create', '--body-file', 'b.md'], { readFile: () => 'x'.repeat(100_001) }));
+        if ('derived' in huge) throw new Error('expected a skip');
+        expect(huge.reason).toMatch(/--body-file flag has no value the shim can rewrite/);
+    });
+
     it.each([
         ['an existing marker', ['pr', 'create', '--body', '<!-- xtrm issue=CORE-1 holder=a run=b -->'], {}, /already names an Issue/],
         ['no holder', ['pr', 'create', '--body', 'b'], { holder: '' }, /SUBSTRATE_HOLDER/],
@@ -1391,7 +1420,8 @@ describe('deriveMarkerArgv (CORE-2890)', () => {
         ['a tmux session id as the run', ['pr', 'create', '--body', 'b'], { run: '$7' }, /tmux session id/],
         ['a title and branch that disagree', ['pr', 'create', '--body', 'b'], { branch: 'core-2901-x' }, /different Issues/],
         ['no ref at all', ['pr', 'create', '--body', 'b'], { branch: 'feature/x', title: 'wire it' }, /names a known project ref/],
-        ['a --body-file body', ['pr', 'create', '--body-file', 'body.md'], { readFile: () => 'body text' }, /--body-file/],
+        ['a --body-file the shim cannot read', ['pr', 'create', '--body-file', 'body.md'], { readFile: () => { throw new Error('ENOENT'); } }, /cannot read/],
+        ['a --body-file read from stdin', ['pr', 'create', '--body-file', '-'], {}, /stdin/],
         ['no body flag', ['pr', 'create', '--title', 'fix: the thing (CORE-2900)'], {}, /no inline --body/],
     ])('appends nothing for %s', (_name, argv, extra, reason) => {
         const result = deriveMarkerArgv(input(argv as string[], extra as Record<string, unknown>));

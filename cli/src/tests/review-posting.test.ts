@@ -490,11 +490,11 @@ describe('postReview', () => {
         expect(receipt.dismissed).toEqual([999]);
     });
 
-    it('refuses a body over GitHub\'s 65536-character limit', async () => {
+    it('refuses a body at or over the contract size before any network call', async () => {
         const github = fakeGitHub(headRoutes());
-        const body = modelBody().replace('## Findings', `## Findings\n${'x'.repeat(65600)}`);
-        await expect(postReview(input({ body }), github.deps)).rejects.toThrow(/65536/);
-        expect(github.calls.some((call) => call.method === 'POST')).toBe(false);
+        const body = modelBody().replace('## Findings', `## Findings\n${'x'.repeat(60000)}`);
+        await expect(postReview(input({ body }), github.deps)).rejects.toThrow(/keep it under 60000/);
+        expect(github.calls).toHaveLength(0);
     });
 
     it('refuses a marker without holder= so an own-PR review cannot be excluded', async () => {
@@ -864,5 +864,152 @@ describe('CORE-2753: a review is only posted on an open pull request', () => {
         const receipt = await postReview(input(), github.deps);
         expect(receipt.id).toBe(56);
         expect(github.calls.some((call) => call.method === 'POST')).toBe(true);
+    });
+});
+
+// CORE-2907: the tool writes line 1 and attributes a PR with no body marker from the
+// Substrate PR link, so neither text format costs a review round.
+describe('the tool writes line 1 (CORE-2907)', () => {
+    const POST = {
+        'POST /repos/xtrm-dev/core/pulls/42/reviews': { status: 201, data: { id: 70, state: 'COMMENTED', html_url: 'u' } },
+    };
+
+    /** The verdict body alone: what the agent writes now. */
+    function verdictBody(extra = ''): string {
+        return ['## PR Review Verdict', '- Verdict: PARTIAL', '', '## Findings', `- HIGH cli/src/x.ts:1 the guard ignores the merge queue${extra}`, ''].join('\n');
+    }
+    const posted = (github: ReturnType<typeof fakeGitHub>) =>
+        String((github.calls.find((call) => call.method === 'POST')?.body as { body?: string })?.body ?? '');
+
+    it('composes line 1 from the session model and the head the reviewer named', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        await postReview(input({ body: verdictBody(), expectedModel: 'claude-sonnet-5-5', expectedHead: sha12(HEAD) }), github.deps);
+        const body = posted(github);
+        expect(body.split('\n')[0]).toBe(`Review by pr-reviewer (claude-sonnet-5-5) at head ${sha12(HEAD)}`);
+        // The posted review is pinned to the resolved head and reads back as a review.
+        expect((github.calls.find((call) => call.method === 'POST')?.body as { commit_id?: string }).commit_id).toBe(HEAD);
+        expect(parseHeaderLine(body)).toEqual({ role: 'pr-reviewer', model: 'claude-sonnet-5-5', head12: sha12(HEAD) });
+        expect(body).toContain('<!-- agent=core-worker-a run=run123 issue=CORE-2528 -->');
+    });
+
+    it('accepts a short head and writes the full 12 characters', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        await postReview(input({ body: verdictBody(), expectedModel: 'm', expectedHead: HEAD.slice(0, 8) }), github.deps);
+        expect(posted(github).split('\n')[0]).toBe(`Review by pr-reviewer (m) at head ${sha12(HEAD)}`);
+    });
+
+    it('keeps head pinning: the named head must be the PR head, or the review is refused', async () => {
+        const moved = fakeGitHub({
+            'GET /repos/xtrm-dev/core/pulls/42': { status: 200, data: { state: 'open', head: { sha: OTHER }, body: pullBody(ISSUE) } },
+            'GET /repos/xtrm-dev/core/pulls/42/commits': { status: 200, data: [{ sha: OTHER }, { sha: HEAD }] },
+        });
+        await expect(postReview(input({ body: verdictBody(), expectedModel: 'm', expectedHead: sha12(HEAD) }), moved.deps))
+            .rejects.toThrow(/PR head moved: reviewed abcdef012345, current 0123456789ab/);
+        expect(moved.calls.some((call) => call.method === 'POST')).toBe(false);
+    });
+
+    it('refuses a body with no line 1 when no head is named, saying how to name it', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        await expect(postReview(input({ body: verdictBody(), expectedModel: 'm' }), github.deps)).rejects.toThrow(/pass --head <sha>.*XTRM_REVIEW_HEAD/);
+        await expect(postReview(input({ body: verdictBody(), expectedModel: 'm', expectedHead: 'not-a-sha' }), github.deps)).rejects.toThrow(/pass --head <sha>/);
+        expect(github.calls).toHaveLength(0);
+    });
+
+    it('refuses a body with no line 1 when no session model is known', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        await expect(postReview(input({ body: verdictBody(), expectedHead: sha12(HEAD) }), github.deps)).rejects.toThrow(/no session model is known/);
+        expect(github.calls).toHaveLength(0);
+    });
+
+    it('recomposes a body that still carries its own line 1 when it agrees with the session', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        await postReview(input({ body: modelBody({ head: HEAD }), expectedModel: 'sonnet' }), github.deps);
+        expect(posted(github).split('\n')[0]).toBe(`Review by reviewer (sonnet) at head ${sha12(HEAD)}`);
+    });
+
+    it('refuses a body whose own line 1 disagrees with the session, naming both', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        await expect(postReview(input({ body: modelBody(), expectedModel: 'opus' }), github.deps))
+            .rejects.toThrow(/--model says opus, line 1 says sonnet/);
+        await expect(postReview(input({ body: modelBody(), expectedHead: 'f'.repeat(40) }), github.deps))
+            .rejects.toThrow(/does not match line 1/);
+        expect(github.calls.some((call) => call.method === 'POST')).toBe(false);
+    });
+
+    it('refuses a malformed own line 1 instead of posting it as findings', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        const body = `Review by pr-reviewer at head ${sha12(HEAD)}\n${verdictBody()}`;
+        await expect(postReview(input({ body, expectedModel: 'm', expectedHead: sha12(HEAD) }), github.deps))
+            .rejects.toThrow(/looks like a header but does not read.*the tool writes line 1 itself/);
+        expect(github.calls).toHaveLength(0);
+    });
+
+    it('runs the whole body lint: marker, verdict count, host paths, size', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        const base = { expectedModel: 'm', expectedHead: sha12(HEAD) };
+        await expect(postReview(input({ ...base, body: verdictBody('\n<!-- agent=x -->') }), github.deps)).rejects.toThrow(/hidden marker/);
+        await expect(postReview(input({ ...base, body: `${verdictBody()}- Verdict: PASS\n` }), github.deps)).rejects.toThrow(/found 2/);
+        await expect(postReview(input({ ...base, body: '## PR Review Verdict\n' }), github.deps)).rejects.toThrow(/found none/);
+        for (const path of ['/home/dawid/dev/x.ts', '/Users/me/x.ts', '/root/x.ts']) {
+            await expect(postReview(input({ ...base, body: verdictBody(` see ${path}`) }), github.deps)).rejects.toThrow(/absolute host path/);
+        }
+        await expect(postReview(input({ ...base, body: verdictBody('x'.repeat(60000)) }), github.deps)).rejects.toThrow(/under 60000/);
+        expect(github.calls).toHaveLength(0);
+    });
+});
+
+describe('a PR with no body marker is attributed from the Substrate link (CORE-2907)', () => {
+    const POST = {
+        'POST /repos/xtrm-dev/core/pulls/42/reviews': { status: 201, data: { id: 71, state: 'COMMENTED', html_url: 'u' } },
+    };
+    const unmarkedRoutes = () => headRoutes({
+        ...POST,
+        'GET /repos/xtrm-dev/core/pulls/42': { status: 200, data: { state: 'open', head: { sha: HEAD, ref: 'xt/some-branch' }, body: 'created with --body-file, no marker' } },
+    });
+    const linked = (holders: string[], issueRef = ISSUE) => ({ ok: true as const, issueRef, holders, source: 'link actor' });
+    const posted = (github: ReturnType<typeof fakeGitHub>) =>
+        String((github.calls.find((call) => call.method === 'POST')?.body as { body?: string })?.body ?? '');
+
+    it('posts the review with the Issue from the link, and says so in a warning', async () => {
+        const github = fakeGitHub(unmarkedRoutes());
+        const asked: Array<{ repo: string; pr: number }> = [];
+        const receipt = await postReview(input(), {
+            ...github.deps,
+            resolveLinkedIssue: (target) => { asked.push(target); return linked(['core-2528-worker']); },
+        });
+        expect(asked).toEqual([{ repo: 'xtrm-dev/core', pr: 42 }]);
+        expect(receipt.issueRef).toBe(ISSUE);
+        expect(receipt.warnings.join(' ')).toMatch(/come from the Substrate PR link \(link actor\)/);
+        expect(posted(github)).toContain(`issue=${ISSUE}`);
+    });
+
+    it('keeps the own-PR exclusion: the reviewer is refused when ANY name the link gives is its own', async () => {
+        for (const holders of [['core-worker-a'], ['someone-else', 'core-worker-a']]) {
+            const github = fakeGitHub(unmarkedRoutes());
+            await expect(postReview(input(), { ...github.deps, resolveLinkedIssue: () => linked(holders) }))
+                .rejects.toThrow(/refusing own-PR review/);
+            expect(github.calls.some((call) => call.method === 'POST')).toBe(false);
+        }
+    });
+
+    it('refuses with the link\'s reason when it cannot name exactly one Issue', async () => {
+        const github = fakeGitHub(unmarkedRoutes());
+        await expect(postReview(input(), {
+            ...github.deps,
+            resolveLinkedIssue: () => ({ ok: false, reason: 'no Substrate Issue is linked to xtrm-dev/core#42' }),
+        })).rejects.toThrow(/carries no xtrm marker.*the Substrate link does not resolve it: no Substrate Issue is linked/);
+        expect(github.calls.some((call) => call.method === 'POST')).toBe(false);
+    });
+
+    it('refuses as before when no resolver is supplied', async () => {
+        const github = fakeGitHub(unmarkedRoutes());
+        await expect(postReview(input(), github.deps)).rejects.toThrow(/carries no xtrm marker/);
+    });
+
+    it('never reads the link when the body has a marker, which wins', async () => {
+        const github = fakeGitHub(headRoutes(POST));
+        let asked = 0;
+        await postReview(input(), { ...github.deps, resolveLinkedIssue: () => { asked += 1; return linked(['x']); } });
+        expect(asked).toBe(0);
     });
 });

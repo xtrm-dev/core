@@ -278,8 +278,10 @@ function markerRefusal(args) {
 /**
  * The create's argv with a derived marker appended, or null when derivation is
  * not possible (CORE-2890). Fail-open like every other check here: no holder, no
- * runtime session id, no single ref, an existing marker, a --body-file body, or a
- * slow/absent xt all leave the create exactly as the author wrote it.
+ * runtime session id, no single ref, an existing marker, a body read from stdin
+ * or an unreadable --body-file, or a slow/absent xt all leave the create exactly
+ * as the author wrote it. A readable --body-file is sent as an inline --body with
+ * the marker appended; the file itself is never edited.
  */
 function deriveMarker(args) {
   const answer = xtJson(
@@ -288,7 +290,8 @@ function deriveMarker(args) {
   );
   if (answer.status !== 0 || !answer.data || answer.data.derived !== true) return null;
   const next = answer.data.argv;
-  if (!Array.isArray(next) || next.length !== args.length) return null;
+  // The length may differ: a --body-file create is rewritten to an inline --body (CORE-2907).
+  if (!Array.isArray(next) || next.length === 0) return null;
   if (next.some((item) => typeof item !== 'string')) return null;
   return next;
 }
