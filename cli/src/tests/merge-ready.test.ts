@@ -383,8 +383,13 @@ describe('merge-ready: refusals that never merge', () => {
     it('reports a merged PR whose Journal receipt failed, without hiding the merge', async () => {
         const { outcome, mergeCalls } = await sweep({ receiptFails: true });
         expect(outcome.code).toBe('merged');
-        expect(outcome.receiptError).toMatch(/journal locked|sb/);
+        expect(outcome.receiptError).toMatch(/journal locked/);
         expect(mergeCalls).toHaveLength(1);
+    });
+
+    it('the pre-merge re-read does not list the files again', async () => {
+        const { ghCalls } = await sweep();
+        expect(ghCalls.filter((a) => a[0] === 'api' && a[2]?.includes('/files'))).toHaveLength(1);
     });
 
     it('says so when more open PRs exist than one sweep lists', async () => {

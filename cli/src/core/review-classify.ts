@@ -62,7 +62,7 @@ export const HIGH_PATH_RULES: readonly PathRule[] = [
     { reason: 'migrations or schema', test: /(migrat|schema|\.sql$|(^|\/)db\/)/i },
     { reason: 'specialist configuration', test: /(^|\/)\.specialists\/|\.specialist\.|(^|\/)specialists?\//i },
     { reason: 'managed configuration', test: /(^|\/)\.xtrm\/(config|registry)|(^|\/)config\/|(^|\/)policies\//i },
-    { reason: 'merge-permission path (the auto-merge sweep, its classifier, the review and Issue-link modules the guard trusts)', test: /(merge-ready|review-classify|review-posting|review-command|pr-issue-link|sb-receipt|gh-pr-link|gh-argv|reviewer-routing|(^|\/)commands\/(review|identity)\.)/i },
+    { reason: 'merge-permission path (the auto-merge sweep, its classifier, the review and Issue-link modules the guard trusts, and the review-prepare CI predicate it imports)', test: /(merge-ready|review-classify|review-posting|review-command|pr-issue-link|sb-receipt|gh-pr-link|gh-argv|reviewer-routing|review-prepare|(^|\/)commands\/(review|identity)\.)/i },
     { reason: 'release or install path', test: /(^|\/)cliff\.toml$|(^|[/._-])(release|releases|publish|install|installer|bootstrap|updater?)([/._-]|$)|(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i },
 ];
 

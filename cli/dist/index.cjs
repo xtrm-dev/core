@@ -89352,7 +89352,7 @@ var HIGH_PATH_RULES = [
   { reason: "migrations or schema", test: /(migrat|schema|\.sql$|(^|\/)db\/)/i },
   { reason: "specialist configuration", test: /(^|\/)\.specialists\/|\.specialist\.|(^|\/)specialists?\//i },
   { reason: "managed configuration", test: /(^|\/)\.xtrm\/(config|registry)|(^|\/)config\/|(^|\/)policies\//i },
-  { reason: "merge-permission path (the auto-merge sweep, its classifier, the review and Issue-link modules the guard trusts)", test: /(merge-ready|review-classify|review-posting|review-command|pr-issue-link|sb-receipt|gh-pr-link|gh-argv|reviewer-routing|(^|\/)commands\/(review|identity)\.)/i },
+  { reason: "merge-permission path (the auto-merge sweep, its classifier, the review and Issue-link modules the guard trusts, and the review-prepare CI predicate it imports)", test: /(merge-ready|review-classify|review-posting|review-command|pr-issue-link|sb-receipt|gh-pr-link|gh-argv|reviewer-routing|review-prepare|(^|\/)commands\/(review|identity)\.)/i },
   { reason: "release or install path", test: /(^|\/)cliff\.toml$|(^|[/._-])(release|releases|publish|install|installer|bootstrap|updater?)([/._-]|$)|(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i }
 ];
 var DOC_EXTENSIONS = /\.(md|mdx|rst|adoc|png|jpg|jpeg|gif|svg)$/i;
@@ -89463,7 +89463,7 @@ function readFiles(deps, repo, pr) {
   }
   return files;
 }
-function viewPull(deps, repo, pr) {
+function viewPull(deps, repo, pr, withFiles = true) {
   const fields = "number,state,isDraft,baseRefName,headRefOid,labels,body,statusCheckRollup,reviewDecision,latestReviews";
   const r = deps.run("gh", ["pr", "view", String(pr), "--repo", repo, "--json", fields], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
   if (r.status !== 0) return failureReason(r, `gh pr view ${pr}`);
@@ -89476,7 +89476,7 @@ function viewPull(deps, repo, pr) {
   const head = typeof data.headRefOid === "string" ? data.headRefOid : "";
   if (!/^[0-9a-f]{40}$/i.test(head)) return `gh pr view ${pr}: no head commit id in the response`;
   const labels = Array.isArray(data.labels) ? data.labels.map((l) => l && typeof l === "object" ? String(l.name ?? "") : String(l)) : [];
-  const files = readFiles(deps, repo, pr);
+  const files = withFiles ? readFiles(deps, repo, pr) : [];
   if (typeof files === "string") return files;
   const changesRequestedBy = [];
   if (data.reviewDecision === "CHANGES_REQUESTED") changesRequestedBy.push("(PR review decision)");
@@ -89561,7 +89561,7 @@ async function mergeReadyOne(pr, opts, deps, base) {
   if (classification.class === "high" || !opts.classes.includes(classification.class)) {
     return out(pr, "skipped", "class_not_allowed", `class ${classification.class}: ${classification.reasons.join("; ")}`, { ...at, issueRef, ...classInfo });
   }
-  const again = viewPull(deps, opts.repo, pr);
+  const again = viewPull(deps, opts.repo, pr, false);
   if (typeof again === "string") return out(pr, "error", "view_failed", again, { ...at, issueRef, ...classInfo });
   if (again.headRefOid !== head || again.state !== "OPEN") {
     return out(pr, "refused", "head_moved", `the head moved from ${head.slice(0, 12)} to ${again.headRefOid.slice(0, 12)} after the approval was read`, { ...at, issueRef, ...classInfo });

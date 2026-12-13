@@ -203,7 +203,8 @@ function readFiles(deps: MergeReadyDeps, repo: string, pr: number): ChangedFile[
     return files;
 }
 
-function viewPull(deps: MergeReadyDeps, repo: string, pr: number): PullView | string {
+/** `withFiles: false` skips the paginated file list; the pre-merge re-read needs only head and state. */
+function viewPull(deps: MergeReadyDeps, repo: string, pr: number, withFiles = true): PullView | string {
     const fields = 'number,state,isDraft,baseRefName,headRefOid,labels,body,statusCheckRollup,reviewDecision,latestReviews';
     const r = deps.run('gh', ['pr', 'view', String(pr), '--repo', repo, '--json', fields], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
     if (r.status !== 0) return failureReason(r, `gh pr view ${pr}`);
@@ -218,7 +219,7 @@ function viewPull(deps: MergeReadyDeps, repo: string, pr: number): PullView | st
     const labels = Array.isArray(data.labels)
         ? data.labels.map((l) => (l && typeof l === 'object' ? String((l as { name?: unknown }).name ?? '') : String(l)))
         : [];
-    const files = readFiles(deps, repo, pr);
+    const files = withFiles ? readFiles(deps, repo, pr) : [];
     if (typeof files === 'string') return files;
     const changesRequestedBy: string[] = [];
     if (data.reviewDecision === 'CHANGES_REQUESTED') changesRequestedBy.push('(PR review decision)');
@@ -322,7 +323,7 @@ export async function mergeReadyOne(pr: number, opts: MergeReadyOptions, deps: M
 
     // One more read of the head right before the merge. The pin below is the real
     // guarantee; this makes the refusal explain itself instead of showing a gh error.
-    const again = viewPull(deps, opts.repo, pr);
+    const again = viewPull(deps, opts.repo, pr, false);
     if (typeof again === 'string') return out(pr, 'error', 'view_failed', again, { ...at, issueRef, ...classInfo });
     if (again.headRefOid !== head || again.state !== 'OPEN') {
         return out(pr, 'refused', 'head_moved', `the head moved from ${head.slice(0, 12)} to ${again.headRefOid.slice(0, 12)} after the approval was read`, { ...at, issueRef, ...classInfo });
