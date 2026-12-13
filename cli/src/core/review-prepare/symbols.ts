@@ -247,10 +247,17 @@ function importsModule(root: string, refFile: string, defFile: string, cache: Ma
         cache.set(refFile, text);
     }
     const lines = text.split('\n').filter(l => /\b(import|from|require|use|mod|export)\b/.test(l));
-    return moduleNames(defFile).some(m => {
-        const re = new RegExp(`(^|[^\\w])${m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w])`);
-        return lines.some(l => re.test(l));
-    });
+    return moduleNames(defFile).some(m => lines.some(l => containsWord(l, m)));
+}
+
+const isWordChar = (c: string | undefined) => c !== undefined && /\w/.test(c);
+
+/** `needle` in `line` with no word character on either side (a module name may contain a hyphen). */
+function containsWord(line: string, needle: string): boolean {
+    for (let at = line.indexOf(needle); at !== -1; at = line.indexOf(needle, at + 1)) {
+        if (!isWordChar(line[at - 1]) && !isWordChar(line[at + needle.length])) return true;
+    }
+    return false;
 }
 
 /**

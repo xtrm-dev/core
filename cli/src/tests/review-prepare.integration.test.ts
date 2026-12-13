@@ -109,7 +109,7 @@ afterAll(() => {
 type AjvValidate = ((data: unknown) => boolean) & { errors?: unknown };
 type AjvCtor = new (opts?: Record<string, unknown>) => { compile: (schema: unknown) => AjvValidate };
 const Ajv = AjvImport as unknown as AjvCtor;
-const ajv = new Ajv({ allErrors: true, strict: false });
+const ajv = new Ajv({ strict: false });
 const validate = ajv.compile(BUNDLE_JSON_SCHEMA);
 
 function expectValid(bundle: unknown): void {
