@@ -91,7 +91,7 @@ timer, which outlives every session (a cron held by a session dies with it).
   `$PM_STATE_DIR/parked/<name>.json`, creates one timer, journals `park` on `<ref>` and prints the pane to close. Verify the record
   (`pm_park.py list`), then close the pane. Post one Jira comment for the whole park batch through the board helper.
 - **Wake:** `--at` wakes at the time. `--check` runs `<cmd>` on every timer fire: exit 0 wakes, exit 1 means not yet, any other exit, a
-  timeout or the `--deadline` wakes anyway and the `wake` entry says why. A shut launch gate (load1 15, memory PSI full avg10 10,
+  timeout or the `--deadline` wakes anyway and the `wake` entry says why. A shut launch gate (load1 20, memory PSI full avg10 10,
   MemAvailable 4 GB) retries later and never skips. The wake writes `parked/<name>.digest.md` (`sb issue resume`, journal entries since
   the park, answers-inbox rows naming the session, merged PRs), opens a tmux window in the same worktree, starts a FRESH session of the
   same runtime, name and role (not `--continue`), pastes the respawn nudge, then journals `wake`. After 3 failed attempts it journals a

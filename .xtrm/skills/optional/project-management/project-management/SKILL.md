@@ -53,7 +53,7 @@ These lines are not crossed. Each names what enforces it; where no enforcer or f
 - **I3 Jira.** Only the board helper writes Jira; every comment goes through `scripts/post-guard.py`; Substrate drives Jira status (no Automation rule or smart commit). *Why:* one writer keeps the operator's view
   consistent. *Enforced by:* `post-guard.py` for comments and `jira.py` AT-01 for attachments; other writes hold as prose until `jira.py`
   checks the writer role (CORE-2909).
-- **I4 Host budget.** A launch or merge runs only while the memory gate holds (PSI full avg10 <= 10, MemAvailable >= 4 GB), load1 <= 15 for
+- **I4 Host budget.** A launch or merge runs only while the memory gate holds (PSI full avg10 <= 10, MemAvailable >= 4 GB), load1 <= 20 (operator, 2026-12-03) for
   launches, and at most 18 live agent processes on the host. Fan-out and per-item CLI loops: load1 <= 10, concurrency <= 2. Production jobs:
   memory gate, fail closed, refuse above 2 x nproc. A refused gate leaves a retry with id and deadline, or a journaled skip with the reading;
   it is never skipped silently. *Why:* the 2026-10-18 swap storm. *Enforced by:* `$PM_LANE_DIR/gate.py` in the launch command; CORE-2920 moves only the launch-time refusal into the launcher, the rest stays here. Inside this budget, how many agents you run is your call.

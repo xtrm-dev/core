@@ -21,7 +21,7 @@ journaled verbatim: it must not contain credentials. All times are UTC.
 The agent never starts from the timer directly: always inside a tmux window. Settings (pm_config, PM_ prefix):
 park_launch (EXTRA runtime arguments, passed after `--`; default none: xt supplies every other argument), park_xt
 (the xt binary, default `xt`), park_max_attempts (3), park_retry_s (300), park_nudge_delay_s (20), park_check_timeout_s (120), and the gate limits
-park_gate_load1 (15), park_gate_psi_full (10), park_gate_mem_gb (4).
+park_gate_load1 (20), park_gate_psi_full (10), park_gate_mem_gb (4).
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ import pm_session  # noqa: E402
 
 UNIT_PREFIX = "pm-park-"
 LIVE_STATES = ("parked", "waking")
-GATE_LOAD1, GATE_PSI_FULL, GATE_MEM_KB = 15.0, 10.0, 4 * 1024 * 1024
+GATE_LOAD1, GATE_PSI_FULL, GATE_MEM_KB = 20.0, 10.0, 4 * 1024 * 1024
 PROC = "/proc"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 PASS_ENV = ("PATH", "PM_CONFIG", "PM_PROJECT", "PM_STATE_DIR", "TMUX_TMPDIR")
@@ -336,7 +336,7 @@ def park(a: argparse.Namespace) -> int:
 # --- wake -----------------------------------------------------------------------------------------------------------
 
 def gate() -> tuple[bool, str]:
-    """The launch preflight gate: load1 <= 15, PSI memory full avg10 <= 10, MemAvailable >= 4 GB."""
+    """The launch preflight gate: load1 <= 20, PSI memory full avg10 <= 10, MemAvailable >= 4 GB."""
     try:
         load1 = float(pathlib.Path(PROC, "loadavg").read_text().split()[0])
         full = re.search(r"^full avg10=([0-9.]+)", pathlib.Path(PROC, "pressure", "memory").read_text(), re.M)
