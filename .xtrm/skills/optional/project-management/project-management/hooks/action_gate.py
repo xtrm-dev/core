@@ -339,9 +339,11 @@ def pending_guard(sid: str, role: str, cwd: str, out, now: float) -> bool:
 
 
 # ---------------------------------------------------------------- events
-def event_post(payload: dict, sid: str, cwd: str) -> None:
+def event_post(payload: dict, sid: str, role: str, cwd: str) -> None:
     spath = state_paths(sid)[0]
     state = read_state(spath)
+    if state is not None and state["role"] != role:  # promoted mid-session: the reads that follow count for the new
+        state = arm(sid, role, announce=False, out=None)  # role's list instead of being discarded by the next pre
     if not state or not state["pending"]:
         return
     tool_input = payload.get("tool_input") or {}
@@ -413,7 +415,7 @@ def run(argv: list[str], out=None) -> None:
     elif event == "pre":
         event_pre(payload, sid, role, cwd, out)
     else:
-        event_post(payload, sid, cwd)
+        event_post(payload, sid, role, cwd)
 
 
 def main(argv=None) -> int:

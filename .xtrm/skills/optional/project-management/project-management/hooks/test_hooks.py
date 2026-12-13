@@ -351,6 +351,14 @@ def test_role_promotion_rearms_the_promoted_role_list(env):
     assert pre(env) == ""
 
 
+def test_reads_after_a_promotion_count_toward_the_new_role_list(env):
+    env.role_file("worker")
+    gate(env, "start")                          # arms the worker list
+    env.role_file("manager")                    # promoted before the manager reads arrive
+    read_all(env)                               # reads made under the new role are not discarded
+    assert pre(env) == ""
+
+
 def test_role_outside_the_gate_never_arms(env):
     env.role_file("board_helper")
     assert pre(env) == ""

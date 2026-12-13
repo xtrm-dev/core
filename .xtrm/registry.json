@@ -1005,7 +1005,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/action_gate.py": {
-          "hash": "f950a43b3c74401552c312b08fee4286a67e1dd26976667cf215c522cab152c0",
+          "hash": "cc742fcf4ad763c3b48101cf36f5d08f2caa92bcbfa6172924d7c6b59498fae6",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/operator-questions.py": {
