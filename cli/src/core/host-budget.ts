@@ -414,7 +414,9 @@ export function evaluateHostBudget(
         });
     }
 
-    if (skipped('agents')) { /* not applicable by config */ } else if (readings.agentProcesses === null) failures.push(unavailable('agent process count', '/proc'));
+    // With no cap the count is informational: an unreadable count refuses nothing (only /proc itself failing
+    // makes it unreadable, and the other readings then fail closed on their own).
+    if (skipped('agents') || thresholds.agentCap === null) { /* not applicable by config, or no cap to enforce */ } else if (readings.agentProcesses === null) failures.push(unavailable('agent process count', '/proc'));
     else if (thresholds.agentCap !== null && readings.agentProcesses >= thresholds.agentCap) {
         const detail = Object.entries(readings.agentBreakdown).map(([comm, n]) => `${comm}=${n}`).join(' ');
         failures.push({

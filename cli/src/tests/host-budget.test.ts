@@ -189,6 +189,12 @@ describe('host budget gate (CORE-2920)', () => {
             expect(text).toContain('agents=40');
         });
 
+        it('an unreadable agent count refuses only when the cap is on', () => {
+            const unreadable: HostReadings = { psiFullAvg10: 0, memAvailableGb: 100, load1: 0, agentProcesses: null, inProcessActivations: 0, agentBreakdown: {}, notApplicable: [] };
+            expect(evaluateHostBudget(unreadable, DEFAULT_HOST_BUDGET)).toEqual([]);
+            expect(evaluateHostBudget(unreadable, { ...DEFAULT_HOST_BUDGET, agentCap: 18 }).map((f) => f.reason)).toEqual(['reading_unavailable']);
+        });
+
         it('memory and load gates stay on with no agent cap', () => {
             const verdict = check({ psi: 'full avg10=30 avg60=0\n', memAvailableKb: GIB_KB, load: '40 1 1 1/1 1', comms: Array(40).fill('pi') });
             expect(verdict.failures.map((f) => f.reason).sort()).toEqual(['load', 'memory_available', 'memory_pressure']);
