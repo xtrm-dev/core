@@ -333,13 +333,52 @@ def test_gated_tools_and_commands_from_config(env):
 
 
 def test_lazy_arming_without_session_start(env):
-    env.role_file("board_helper")
-    assert pre(env) == ""                       # a role outside REFREAD_ROLES never arms
-    env.role_file("manager")                    # role file written after SessionStart
+    env.role_file("worker")                     # a worker arms lazily too: no SessionStart ran for this session
     reason = denied(pre(env))
-    assert reason and env.refs[0] in reason
+    assert reason and "SKILL.md" in reason and "worker.md" in reason
+    read_all(env, common.refread_files("worker"))
+    assert pre(env) == ""
+
+
+def test_role_promotion_rearms_the_promoted_role_list(env):
+    env.role_file("worker")
+    gate(env, "start")                          # arms the worker list
+    env.role_file("manager")                    # pm_session.py init --role manager, after SessionStart
+    reason = denied(pre(env))
+    assert reason and all(f in reason for f in env.refs)
+    assert "worker.md" not in reason
     read_all(env)
     assert pre(env) == ""
+
+
+def test_role_outside_the_gate_never_arms(env):
+    env.role_file("board_helper")
+    assert pre(env) == ""
+
+
+def test_specialist_worktree_is_not_gated(env):
+    sp = env.tmp / "repo-sp-pr-reviewer-EP-1"   # pm_role.is_specialist: a delegated executor, not a PM role
+    sp.mkdir()
+    (sp / ".pm-role").write_text("worker\n")
+    env.set(repo_dir=str(env.tmp))
+    out = io.StringIO()
+    for event in ("start", "pre"):
+        feed(env.mp, {"cwd": str(sp), "session_id": "s2", "tool_name": "Bash",
+                      "tool_input": {"command": "gh pr merge 1"}})
+        out = io.StringIO()
+        action_gate.run(["--event", event], out)
+        pm_config._RAW = pm_config._CACHE = None
+        assert out.getvalue() == ""
+
+
+def test_list_form_refread_files_gates_every_role(env):
+    shared = env.tmp / "shared.md"
+    shared.write_text("one\ntwo\n")
+    env.set(refread_files=[str(shared)])        # one list for every role, a worker included
+    env.role_file("worker")
+    gate(env, "start")
+    reason = denied(pre(env))
+    assert reason and str(shared) in reason
 
 
 def test_override_file_opens_the_reference_gate(env):

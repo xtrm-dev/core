@@ -520,10 +520,19 @@ def goal_file(cwd: str = "") -> str:
     return os.path.expanduser(line) if line else ""
 
 
+def is_specialist_session(cwd: str) -> bool:
+    """True when cwd lies in a specialist worktree (`<repo>-sp-<name>-...`): a specialist acts on its Issue contract, not
+    on the project-management doctrine, so the reference gate leaves it alone."""
+    try:
+        return bool(pm_role.is_specialist(cwd))
+    except (OSError, ValueError):
+        return False
+
+
 def refread_files(for_role: str) -> list[str]:
     """Reference files a role must Read in full: setting refread_files ({role: [paths]} or one list for every role).
-    Relative paths resolve against the skills root (pm_config.PACK_ROOT). Without an entry for the role: SKILL.md and
-    that role's own reference file (DEFAULT_REFREAD); a role named by neither reads nothing."""
+    Relative paths resolve against the pack root (pm_config.PACK_ROOT). Without an entry for the role: SKILL.md and that
+    role's own reference file (DEFAULT_REFREAD); a role named by neither reads nothing."""
     conf = setting_data("PM_REFREAD_FILES", None)
     if isinstance(conf, dict):
         paths = conf.get(for_role)
