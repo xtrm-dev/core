@@ -3485,10 +3485,6 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         process.exit(1);
     }
 
-    // CORE-2920: the host budget (I4). A launch the host cannot carry is refused here, before any
-    // worktree, branch or pane exists; the readings and limits are in the refusal.
-    gateLaunchOnHostBudget({ runtime, structured: structuredOutput, overrideReason: opts.overrideHostBudget, issue, name });
-
     // Expand --subordinate before anything else so the rest of the launcher
     // only ever sees ordinary newSession/attach/parent flags.
     let { attach = true } = opts;
@@ -3685,6 +3681,11 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         console.error(kleur.dim('    3) run xt worktree doctor to inspect stale/nested entries\n'));
         process.exit(1);
     }
+
+    // CORE-2920: the host budget (I4). Placed after every cheap argument, placement and repository
+    // check, so an override is recorded only for a launch that goes on to create something, and
+    // before the first resource (role resolution, worktree, branch, pane) exists.
+    gateLaunchOnHostBudget({ runtime, structured: structuredOutput, overrideReason: opts.overrideHostBudget, issue, name });
 
     // Resolve role up-front so we fail fast on an unknown role name before
     // creating a worktree (which would otherwise leak on a bad --role typo).

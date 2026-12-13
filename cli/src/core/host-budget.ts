@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -16,6 +16,14 @@ import { emitLaunchRefusal, type LaunchRuntime } from './launch-outcome.js';
  * `xt claude|pi|codex` and the specialists dispatch now run this one gate themselves
  * and refuse with the readings.
  *
+ * What the agent cap counts (`HostReadings.agentProcesses`): live `claude|pi|codex` processes of
+ * this user, which covers every tmux pane an `xt` launch made and every child `claude` of a
+ * specialist's Claude-bridge route, minus executables under `agentExcludeExePrefixes` (the ChatGPT
+ * desktop app's `codex` servers); PLUS the Pi-runtime activations that run in-process inside a
+ * specialists host and have no process of their own, which each live host reports through
+ * {@link readLiveAgentReports}. Nothing is counted twice: a bridged activation is reported by its
+ * child process only.
+ *
  * The thresholds live in {@link DEFAULT_HOST_BUDGET} and in the optional file
  * `~/.xtrm/config/host-budget.json` (or the path in `XTRM_HOST_BUDGET_CONFIG`).
  * Nothing else restates them.
@@ -32,7 +40,21 @@ export interface HostBudgetThresholds {
     agentCap: number;
     /** Process names (`/proc/<pid>/comm`) that count as a live agent process. */
     agentComms: string[];
+    /**
+     * Executable path prefixes (`/proc/<pid>/exe`) of processes that carry an agent name but are
+     * not fleet agents, so they are not counted. Default: the ChatGPT desktop app's `codex` servers.
+     */
+    agentExcludeExePrefixes: string[];
+    /**
+     * Readings the operator marks not applicable on this host (a kernel without PSI, a container
+     * with no /proc/loadavg). A listed reading is not read, not evaluated and not a failure; the
+     * verdict and the refusal text name it so the gap stays visible.
+     */
+    notApplicable: HostReadingName[];
 }
+
+export const HOST_READING_NAMES = ['psi', 'memAvailable', 'load1', 'agents'] as const;
+export type HostReadingName = (typeof HOST_READING_NAMES)[number];
 
 export const DEFAULT_HOST_BUDGET: HostBudgetThresholds = Object.freeze({
     psiFullAvg10Max: 10,
@@ -40,6 +62,8 @@ export const DEFAULT_HOST_BUDGET: HostBudgetThresholds = Object.freeze({
     load1Max: 15,
     agentCap: 18,
     agentComms: Object.freeze(['claude', 'pi', 'codex']) as unknown as string[],
+    agentExcludeExePrefixes: Object.freeze(['/usr/lib/chatgpt/']) as unknown as string[],
+    notApplicable: Object.freeze([]) as unknown as HostReadingName[],
 }) as HostBudgetThresholds;
 
 export interface HostReadings {
@@ -47,9 +71,18 @@ export interface HostReadings {
     psiFullAvg10: number | null;
     memAvailableGb: number | null;
     load1: number | null;
+    /**
+     * What the agent cap measures: live agent processes of this user (comm in `agentComms`,
+     * minus `agentExcludeExePrefixes`) PLUS the in-process activations that live specialists
+     * hosts report (`inProcessActivations`). `null` when it could not be measured.
+     */
     agentProcesses: number | null;
-    /** Per process name, for the refusal text. */
+    /** The in-process part of `agentProcesses`: Pi-runtime activations inside a specialists host. */
+    inProcessActivations: number;
+    /** Per process name (plus `activations`), for the refusal text. */
     agentBreakdown: Record<string, number>;
+    /** Readings skipped because the config marks them not applicable. */
+    notApplicable: HostReadingName[];
 }
 
 export type HostBudgetReason = 'memory_pressure' | 'memory_available' | 'load' | 'agent_cap' | 'reading_unavailable';
@@ -90,7 +123,12 @@ export function loadHostBudgetThresholds(
     env: NodeJS.ProcessEnv = process.env,
     home: string = os.homedir(),
 ): { thresholds: HostBudgetThresholds; warnings: string[] } {
-    const thresholds: HostBudgetThresholds = { ...DEFAULT_HOST_BUDGET, agentComms: [...DEFAULT_HOST_BUDGET.agentComms] };
+    const thresholds: HostBudgetThresholds = {
+        ...DEFAULT_HOST_BUDGET,
+        agentComms: [...DEFAULT_HOST_BUDGET.agentComms],
+        agentExcludeExePrefixes: [...DEFAULT_HOST_BUDGET.agentExcludeExePrefixes],
+        notApplicable: [...DEFAULT_HOST_BUDGET.notApplicable],
+    };
     const warnings: string[] = [];
     const file = hostBudgetConfigPath(env, home);
     let raw: string;
@@ -126,6 +164,23 @@ export function loadHostBudgetThresholds(
             warnings.push(`${file}: agentComms must be a non-empty array of strings; default in force`);
         }
     }
+    if ('agentExcludeExePrefixes' in entries) {
+        const prefixes = entries.agentExcludeExePrefixes;
+        if (Array.isArray(prefixes) && prefixes.every((p) => typeof p === 'string' && p.startsWith('/'))) {
+            thresholds.agentExcludeExePrefixes = [...(prefixes as string[])];
+        } else {
+            warnings.push(`${file}: agentExcludeExePrefixes must be an array of absolute path prefixes; default in force`);
+        }
+    }
+    if ('notApplicable' in entries) {
+        const listed = entries.notApplicable;
+        const known = (v: unknown): v is HostReadingName => typeof v === 'string' && (HOST_READING_NAMES as readonly string[]).includes(v);
+        if (Array.isArray(listed) && listed.every(known)) {
+            thresholds.notApplicable = [...new Set(listed)];
+        } else {
+            warnings.push(`${file}: notApplicable must list only ${HOST_READING_NAMES.join(', ')}; none are skipped`);
+        }
+    }
     return { thresholds, warnings };
 }
 
@@ -159,14 +214,16 @@ export function parseLoad1(text: string | null): number | null {
 }
 
 /**
- * Live agent processes owned by this user: a `/proc/<pid>/comm` equal to one of
- * `comms`, the same rule as the doctrine's `ps -u $USER -o comm= | grep -cxE 'claude|pi'`.
- * Returns `null` when `/proc` cannot be listed.
+ * Live agent processes owned by this user: a `/proc/<pid>/comm` equal to one of `comms`, the
+ * doctrine's own rule (`ps -u $USER -o comm= | grep -cxE 'claude|pi|codex'`), minus any process
+ * whose executable lies under `excludeExePrefixes` (the ChatGPT desktop app's `codex` servers
+ * carry the name and are not agents). Returns `null` when `/proc` cannot be listed.
  */
 export function countAgentProcesses(
     procRoot: string,
     comms: readonly string[],
     uid: number | null,
+    excludeExePrefixes: readonly string[] = [],
 ): { total: number; breakdown: Record<string, number> } | null {
     let entries: string[];
     try {
@@ -187,24 +244,111 @@ export function countAgentProcesses(
                 continue;
             }
         }
+        if (excludeExePrefixes.length > 0) {
+            let exe: string | null = null;
+            try {
+                exe = readlinkSync(path.join(procRoot, entry, 'exe'));
+            } catch {
+                // An unreadable exe link (another user's, a zombie) stays counted: the gate errs towards refusing.
+            }
+            if (exe !== null && excludeExePrefixes.some((prefix) => exe!.startsWith(prefix))) continue;
+        }
         breakdown[comm] = (breakdown[comm] ?? 0) + 1;
         total += 1;
     }
     return { total, breakdown };
 }
 
-export function readHostReadings(
-    comms: readonly string[],
-    procRoot: string = '/proc',
-    uid: number | null = typeof process.getuid === 'function' ? process.getuid() : null,
-): HostReadings {
-    const agents = countAgentProcesses(procRoot, comms, uid);
+/** The contract between a specialists host and this gate: one file per host process. */
+export const LIVE_AGENTS_SCHEMA = 'xtrm.live-agents.v1';
+const MAX_REPORTED_ACTIVATIONS = 1000;
+
+export function liveAgentsDir(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string {
+    const override = env.XTRM_LIVE_AGENTS_DIR?.trim();
+    return override ? override : path.join(home, '.xtrm', 'state', 'live-agents');
+}
+
+/**
+ * In-process activations that live specialists hosts report. A Pi-runtime activation runs inside
+ * the host (a `bun` MCP server or the Pi process itself) and has no process of its own, so the
+ * process count cannot see it; each host writes `<dir>/<pid>.json` = `{schema, pid,
+ * inProcessActivations}` and removes it on exit. A file whose pid is no longer a live process of
+ * this user is stale and ignored. An activation routed through the Claude bridge has a child
+ * `claude` process the process count already sees, so a host must not report it.
+ */
+export function readLiveAgentReports(
+    dir: string,
+    procRoot: string,
+    uid: number | null,
+): { activations: number; hosts: number; stale: number } {
+    let names: string[];
+    try {
+        names = readdirSync(dir);
+    } catch {
+        return { activations: 0, hosts: 0, stale: 0 };
+    }
+    let activations = 0;
+    let hosts = 0;
+    let stale = 0;
+    for (const name of names) {
+        if (!name.endsWith('.json')) continue;
+        let report: { schema?: unknown; pid?: unknown; inProcessActivations?: unknown };
+        try {
+            report = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
+        } catch {
+            continue;
+        }
+        const pid = report.pid;
+        const count = report.inProcessActivations;
+        if (report.schema !== LIVE_AGENTS_SCHEMA || typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) continue;
+        if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) continue;
+        let alive = false;
+        try {
+            alive = statSync(path.join(procRoot, String(pid))).isDirectory()
+                && (uid === null || statSync(path.join(procRoot, String(pid))).uid === uid);
+        } catch {
+            alive = false;
+        }
+        if (!alive) {
+            stale += 1;
+            continue;
+        }
+        hosts += 1;
+        activations += Math.min(count, MAX_REPORTED_ACTIVATIONS);
+    }
+    return { activations, hosts, stale };
+}
+
+export interface ReadHostReadingsOptions {
+    procRoot?: string;
+    uid?: number | null;
+    liveAgentsDir?: string;
+}
+
+export function readHostReadings(thresholds: HostBudgetThresholds, options: ReadHostReadingsOptions = {}): HostReadings {
+    const procRoot = options.procRoot ?? '/proc';
+    const uid = options.uid === undefined ? (typeof process.getuid === 'function' ? process.getuid() : null) : options.uid;
+    const skip = new Set<HostReadingName>(thresholds.notApplicable);
+    let agentProcesses: number | null = null;
+    let inProcessActivations = 0;
+    let agentBreakdown: Record<string, number> = {};
+    if (!skip.has('agents')) {
+        const processes = countAgentProcesses(procRoot, thresholds.agentComms, uid, thresholds.agentExcludeExePrefixes);
+        if (processes) {
+            const reported = readLiveAgentReports(options.liveAgentsDir ?? liveAgentsDir(), procRoot, uid);
+            inProcessActivations = reported.activations;
+            agentProcesses = processes.total + reported.activations;
+            agentBreakdown = { ...processes.breakdown, ...(reported.activations > 0 ? { activations: reported.activations } : {}) };
+        }
+    }
     return {
-        psiFullAvg10: parsePsiFullAvg10(readText(path.join(procRoot, 'pressure', 'memory'))),
-        memAvailableGb: parseMemAvailableGb(readText(path.join(procRoot, 'meminfo'))),
-        load1: parseLoad1(readText(path.join(procRoot, 'loadavg'))),
-        agentProcesses: agents ? agents.total : null,
-        agentBreakdown: agents ? agents.breakdown : {},
+        psiFullAvg10: skip.has('psi') ? null : parsePsiFullAvg10(readText(path.join(procRoot, 'pressure', 'memory'))),
+        memAvailableGb: skip.has('memAvailable') ? null : parseMemAvailableGb(readText(path.join(procRoot, 'meminfo'))),
+        load1: skip.has('load1') ? null : parseLoad1(readText(path.join(procRoot, 'loadavg'))),
+        agentProcesses,
+        inProcessActivations,
+        agentBreakdown,
+        notApplicable: [...skip],
     };
 }
 
@@ -223,8 +367,15 @@ export function evaluateHostBudget(
         message: `${name} could not be read from ${source}; the gate fails closed`,
     });
 
-    if (readings.psiFullAvg10 === null) failures.push(unavailable('PSI full avg10', '/proc/pressure/memory'));
-    else if (readings.psiFullAvg10 > thresholds.psiFullAvg10Max) {
+    const skipped = (name: HostReadingName): boolean => readings.notApplicable.includes(name) || thresholds.notApplicable.includes(name);
+
+    if (skipped('psi')) {
+        // Marked not applicable by the operator's config: not read, not a failure, named in the readings line.
+    } else if (readings.psiFullAvg10 === null) {
+        const failure = unavailable('PSI full avg10', '/proc/pressure/memory');
+        failure.message += '. A kernel without PSI has no such file: set "notApplicable": ["psi"] in the host budget config to run without it';
+        failures.push(failure);
+    } else if (readings.psiFullAvg10 > thresholds.psiFullAvg10Max) {
         failures.push({
             reason: 'memory_pressure',
             reading: `${fmt(readings.psiFullAvg10)}`,
@@ -233,7 +384,7 @@ export function evaluateHostBudget(
         });
     }
 
-    if (readings.memAvailableGb === null) failures.push(unavailable('MemAvailable', '/proc/meminfo'));
+    if (skipped('memAvailable')) { /* not applicable by config */ } else if (readings.memAvailableGb === null) failures.push(unavailable('MemAvailable', '/proc/meminfo'));
     else if (readings.memAvailableGb < thresholds.memAvailableMinGb) {
         failures.push({
             reason: 'memory_available',
@@ -243,7 +394,7 @@ export function evaluateHostBudget(
         });
     }
 
-    if (readings.load1 === null) failures.push(unavailable('load1', '/proc/loadavg'));
+    if (skipped('load1')) { /* not applicable by config */ } else if (readings.load1 === null) failures.push(unavailable('load1', '/proc/loadavg'));
     else if (readings.load1 > thresholds.load1Max) {
         failures.push({
             reason: 'load',
@@ -253,14 +404,14 @@ export function evaluateHostBudget(
         });
     }
 
-    if (readings.agentProcesses === null) failures.push(unavailable('agent process count', '/proc'));
+    if (skipped('agents')) { /* not applicable by config */ } else if (readings.agentProcesses === null) failures.push(unavailable('agent process count', '/proc'));
     else if (readings.agentProcesses >= thresholds.agentCap) {
         const detail = Object.entries(readings.agentBreakdown).map(([comm, n]) => `${comm}=${n}`).join(' ');
         failures.push({
             reason: 'agent_cap',
             reading: `${readings.agentProcesses} live${detail ? ` (${detail})` : ''}`,
             threshold: `< ${fmt(thresholds.agentCap)} before a launch`,
-            message: 'agent cap: live agent processes; one more would pass the cap',
+            message: 'agent cap: live agent processes plus in-process activations; one more would pass the cap',
         });
     }
     return failures;
@@ -272,29 +423,36 @@ export interface CheckHostBudgetOptions {
     procRoot?: string;
     uid?: number | null;
     platform?: NodeJS.Platform;
+    /** Where specialists hosts report in-process activations; default `liveAgentsDir(env, home)`. */
+    liveAgentsDir?: string;
 }
 
 export function checkHostBudget(options: CheckHostBudgetOptions = {}): HostBudgetVerdict {
     const env = options.env ?? process.env;
     const { thresholds, warnings } = loadHostBudgetThresholds(env, options.home);
-    const emptyReadings: HostReadings = { psiFullAvg10: null, memAvailableGb: null, load1: null, agentProcesses: null, agentBreakdown: {} };
+    const emptyReadings: HostReadings = { psiFullAvg10: null, memAvailableGb: null, load1: null, agentProcesses: null, inProcessActivations: 0, agentBreakdown: {}, notApplicable: [] };
     // PSI and /proc exist on Linux only; another platform has no gate to run, not a failed one.
     if ((options.platform ?? process.platform) !== 'linux') {
         return { ok: true, failures: [], readings: emptyReadings, thresholds, warnings, skipped: 'host budget is read from /proc and applies on Linux only' };
     }
-    const readings = readHostReadings(thresholds.agentComms, options.procRoot, options.uid);
+    const readings = readHostReadings(thresholds, {
+        procRoot: options.procRoot,
+        uid: options.uid,
+        liveAgentsDir: options.liveAgentsDir ?? liveAgentsDir(env, options.home),
+    });
     const failures = evaluateHostBudget(readings, thresholds);
     return { ok: failures.length === 0, failures, readings, thresholds, warnings };
 }
 
 /** One line of readings for a journal or log: stable field order, fixed names. */
 export function formatReadings(readings: HostReadings): string {
-    const part = (name: string, value: number | null): string => `${name}=${value === null ? 'n/a' : fmt(value)}`;
+    const part = (name: string, value: number | null, key: HostReadingName): string =>
+        `${name}=${readings.notApplicable.includes(key) ? 'n/a(config)' : value === null ? 'n/a' : fmt(value)}`;
     return [
-        part('psi_full_avg10', readings.psiFullAvg10),
-        part('mem_available_gb', readings.memAvailableGb),
-        part('load1', readings.load1),
-        part('agents', readings.agentProcesses),
+        part('psi_full_avg10', readings.psiFullAvg10, 'psi'),
+        part('mem_available_gb', readings.memAvailableGb, 'memAvailable'),
+        part('load1', readings.load1, 'load1'),
+        part('agents', readings.agentProcesses, 'agents'),
     ].join(' ');
 }
 
@@ -312,6 +470,8 @@ export function formatHostBudgetRefusal(verdict: HostBudgetVerdict, subject: str
         `  limits: psi_full_avg10<=${fmt(verdict.thresholds.psiFullAvg10Max)} mem_available>=${fmt(verdict.thresholds.memAvailableMinGb)}GiB `
             + `load1<=${fmt(verdict.thresholds.load1Max)} agents<${fmt(verdict.thresholds.agentCap)} (config ${hostBudgetConfigPath()})`,
     );
+    lines.push(`  agents = live ${verdict.thresholds.agentComms.join('|')} processes of this user (minus ${verdict.thresholds.agentExcludeExePrefixes.join(', ') || 'no exclusions'}) plus in-process specialist activations`);
+    if (verdict.readings.notApplicable.length > 0) lines.push(`  not applicable (config): ${verdict.readings.notApplicable.join(', ')}`);
     lines.push(`  Retry when the host recovers, or reap an agent. Operator override, recorded in the audit log: ${HOST_BUDGET_OVERRIDE_FLAG} "<reason>" (or ${HOST_BUDGET_OVERRIDE_ENV}).`);
     return lines.join('\n');
 }
@@ -435,6 +595,7 @@ export function gateLaunchOnHostBudget(args: {
     const subject = `xt ${args.runtime} launch${args.name ? ` ${args.name}` : ''}`;
     const decision = enforceHostBudget({ subject, overrideReason: args.overrideReason, issue: args.issue });
     for (const warning of decision.verdict.warnings) console.error(kleur.yellow(`  ! host budget config: ${warning}`));
+    if (decision.verdict.skipped) console.error(kleur.dim(`  host budget not enforced: ${decision.verdict.skipped}`));
     if (decision.action === 'proceed') {
         if (decision.message) console.error(kleur.yellow(`\n${decision.message}\n`));
         return;

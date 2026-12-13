@@ -1,18 +1,23 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     DEFAULT_HOST_BUDGET,
     checkHostBudget,
+    LIVE_AGENTS_SCHEMA,
     countAgentProcesses,
     enforceHostBudget,
     evaluateHostBudget,
     formatHostBudgetRefusal,
+    formatReadings,
     gateLaunchOnHostBudget,
     hostBudgetOverrideLogPath,
     loadHostBudgetThresholds,
+    liveAgentsDir,
+    readLiveAgentReports,
     parseLoad1,
     parseMemAvailableGb,
     parsePsiFullAvg10,
@@ -22,6 +27,7 @@ import { launchWorktreeSession } from '../utils/worktree-session.js';
 import { launchCodexWorktreeSession } from '../utils/codex-worktree-session.js';
 
 const GIB_KB = 1024 * 1024;
+const formatReadingsLine = (verdict: { readings: HostReadings }): string => formatReadings(verdict.readings);
 
 interface FakeProc {
     psi?: string | null;
@@ -158,8 +164,123 @@ describe('host budget gate (CORE-2920)', () => {
         });
 
         it('evaluateHostBudget is pure over readings', () => {
-            const readings: HostReadings = { psiFullAvg10: 0, memAvailableGb: 100, load1: 0, agentProcesses: 0, agentBreakdown: {} };
+            const readings: HostReadings = { psiFullAvg10: 0, memAvailableGb: 100, load1: 0, agentProcesses: 0, inProcessActivations: 0, agentBreakdown: {}, notApplicable: [] };
             expect(evaluateHostBudget(readings, DEFAULT_HOST_BUDGET)).toEqual([]);
+        });
+    });
+
+    describe('what the agent cap measures (review of core#1056)', () => {
+        const withExe = (proc: string, pid: number, exe: string): void => {
+            fs.symlinkSync(exe, path.join(proc, String(pid), 'exe'));
+        };
+        const report = (dir: string, pid: number, count: number, extra: Record<string, unknown> = {}): void => {
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ schema: LIVE_AGENTS_SCHEMA, pid, inProcessActivations: count, ...extra }));
+        };
+        const dir = (): string => path.join(tmp, '.xtrm', 'state', 'live-agents');
+
+        it('does not count a desktop-app process that carries an agent name', () => {
+            const proc = makeProc(tmp, { comms: ['claude', 'codex', 'codex', 'pi'] });
+            withExe(proc, 1001, '/usr/lib/chatgpt/resources/codex');
+            withExe(proc, 1002, '/usr/lib/chatgpt/resources/codex');
+            withExe(proc, 1000, '/home/u/.pi/agent/npm/node_modules/claude');
+            expect(countAgentProcesses(proc, ['claude', 'pi', 'codex'], uid, [])?.total).toBe(4);
+            expect(countAgentProcesses(proc, ['claude', 'pi', 'codex'], uid, ['/usr/lib/chatgpt/'])).toEqual({ total: 2, breakdown: { claude: 1, pi: 1 } });
+        });
+
+        it('the default config excludes the ChatGPT desktop app, and the exclusion list is configurable', () => {
+            expect(DEFAULT_HOST_BUDGET.agentExcludeExePrefixes).toEqual(['/usr/lib/chatgpt/']);
+            const file = path.join(tmp, 'host-budget.json');
+            fs.writeFileSync(file, JSON.stringify({ agentExcludeExePrefixes: ['/opt/app/', 'relative'] }));
+            const { thresholds, warnings } = loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: file }, tmp);
+            expect(thresholds.agentExcludeExePrefixes).toEqual(['/usr/lib/chatgpt/']);
+            expect(warnings[0]).toContain('agentExcludeExePrefixes');
+        });
+
+        it('counts in-process activations that a live specialists host reports', () => {
+            const proc = makeProc(tmp, { comms: ['pi'] });
+            report(dir(), 1000, 5); // pid 1000 is the fake `pi` entry: alive
+            const verdict = checkHostBudget({ env: { XTRM_HOST_BUDGET_CONFIG: path.join(tmp, 'none.json') }, home: tmp, procRoot: proc, uid, platform: 'linux' });
+            expect(verdict.readings.agentProcesses).toBe(6);
+            expect(verdict.readings.inProcessActivations).toBe(5);
+            expect(verdict.readings.agentBreakdown).toEqual({ pi: 1, activations: 5 });
+        });
+
+        it('activation fan-out inside one host reaches the cap', () => {
+            const proc = makeProc(tmp, { comms: ['pi'] });
+            report(dir(), 1000, 17);
+            const verdict = checkHostBudget({ env: { XTRM_HOST_BUDGET_CONFIG: path.join(tmp, 'none.json') }, home: tmp, procRoot: proc, uid, platform: 'linux' });
+            expect(verdict.failures.map((f) => f.reason)).toEqual(['agent_cap']);
+            expect(verdict.failures[0].reading).toContain('activations=17');
+        });
+
+        it('ignores a report from a host that is gone, a foreign uid, a wrong schema and a bad count', () => {
+            const proc = makeProc(tmp, { comms: ['pi'] });
+            report(dir(), 99999, 9); // no such pid
+            report(dir(), 1000, 3, { schema: 'other' });
+            report(dir(), 1000, -1);
+            fs.writeFileSync(path.join(dir(), 'broken.json'), '{nope');
+            expect(readLiveAgentReports(dir(), proc, uid)).toEqual({ activations: 0, hosts: 0, stale: 1 });
+            report(dir(), 1000, 4);
+            expect(readLiveAgentReports(dir(), proc, uid)).toMatchObject({ activations: 4, hosts: 1 });
+            // The same live pid belongs to another user: not this user's host.
+            expect(readLiveAgentReports(dir(), proc, (uid ?? 0) + 1)).toMatchObject({ activations: 0, hosts: 0 });
+        });
+
+        it('reads reports from XTRM_LIVE_AGENTS_DIR when set', () => {
+            expect(liveAgentsDir({ XTRM_LIVE_AGENTS_DIR: '/x/y' }, '/home/u')).toBe('/x/y');
+            expect(liveAgentsDir({}, '/home/u')).toBe('/home/u/.xtrm/state/live-agents');
+        });
+
+        it('only this user\'s processes are counted', () => {
+            const proc = makeProc(tmp, { comms: ['pi', 'pi'] });
+            expect(countAgentProcesses(proc, ['pi'], (uid ?? 0) + 1, [])?.total).toBe(0);
+            expect(countAgentProcesses(proc, ['pi'], uid, [])?.total).toBe(2);
+        });
+
+        it('the refusal text says what the count measures', () => {
+            const text = formatHostBudgetRefusal(check({ comms: Array(19).fill('pi') }), 'xt pi launch');
+            expect(text).toContain('agents = live claude|pi|codex processes of this user (minus /usr/lib/chatgpt/) plus in-process specialist activations');
+        });
+    });
+
+    describe('a reading that does not exist on this host (review of core#1056)', () => {
+        const noPsi: FakeProc = { psi: null };
+        const configWith = (value: Record<string, unknown>): string => {
+            const file = path.join(tmp, 'host-budget.json');
+            fs.writeFileSync(file, JSON.stringify(value));
+            return file;
+        };
+
+        it('a missing PSI file refuses by default and names the config key that resolves it', () => {
+            const verdict = check(noPsi);
+            expect(verdict.failures.map((f) => f.reason)).toEqual(['reading_unavailable']);
+            expect(verdict.failures[0].message).toContain('"notApplicable": ["psi"]');
+        });
+
+        it('notApplicable: ["psi"] runs the rest of the gate and says so', () => {
+            const verdict = check(noPsi, { XTRM_HOST_BUDGET_CONFIG: configWith({ notApplicable: ['psi'] }) });
+            expect(verdict.ok).toBe(true);
+            expect(verdict.readings.notApplicable).toEqual(['psi']);
+            expect(formatReadingsLine(verdict)).toContain('psi_full_avg10=n/a(config)');
+            const refusing = check({ ...noPsi, load: '30 1 1 1/1 1' }, { XTRM_HOST_BUDGET_CONFIG: configWith({ notApplicable: ['psi'] }) });
+            expect(refusing.failures.map((f) => f.reason)).toEqual(['load']);
+            expect(formatHostBudgetRefusal(refusing, 'x')).toContain('not applicable (config): psi');
+        });
+
+        it('every reading can be marked not applicable, and an unknown name is refused with a warning', () => {
+            const file = configWith({ notApplicable: ['psi', 'memAvailable', 'load1', 'agents'] });
+            const verdict = check({ psi: null, memAvailableKb: null, load: null }, { XTRM_HOST_BUDGET_CONFIG: file });
+            expect(verdict.ok).toBe(true);
+            const bad = loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: configWith({ notApplicable: ['swap'] }) }, tmp);
+            expect(bad.thresholds.notApplicable).toEqual([]);
+            expect(bad.warnings[0]).toContain('notApplicable');
+        });
+
+        it('a read error other than "not marked" stays a refusal for the other readings', () => {
+            const verdict = check({ psi: null, memAvailableKb: null }, { XTRM_HOST_BUDGET_CONFIG: configWith({ notApplicable: ['psi'] }) });
+            expect(verdict.failures.map((f) => f.reason)).toEqual(['reading_unavailable']);
+            expect(verdict.failures[0].threshold).toBe('MemAvailable');
         });
     });
 
@@ -261,26 +382,52 @@ describe('host budget gate (CORE-2920)', () => {
         let exit: ReturnType<typeof vi.spyOn>;
         let stderr: ReturnType<typeof vi.spyOn>;
         let stdout: ReturnType<typeof vi.spyOn>;
-        const saved = process.env.XTRM_HOST_BUDGET_CONFIG;
+        const saved = {
+            config: process.env.XTRM_HOST_BUDGET_CONFIG,
+            path: process.env.PATH,
+            home: process.env.HOME,
+            cwd: process.cwd(),
+        };
+        let repo: string;
+
+        const useConfig = (value: Record<string, unknown>): void => {
+            const file = path.join(tmp, 'launcher-budget.json');
+            fs.writeFileSync(file, JSON.stringify({ psiFullAvg10Max: 100, memAvailableMinGb: 0, load1Max: 1e9, agentCap: 1e9, ...value }));
+            process.env.XTRM_HOST_BUDGET_CONFIG = file;
+        };
+        const errText = (): string => stderr.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
 
         beforeEach(() => {
-            const strict = path.join(tmp, 'strict.json');
-            fs.writeFileSync(strict, JSON.stringify({ psiFullAvg10Max: 100, memAvailableMinGb: 0, load1Max: 1e9, agentCap: 0 }));
-            process.env.XTRM_HOST_BUDGET_CONFIG = strict;
+            // The launcher refuses a nested worktree before the gate, so it runs in a main checkout.
+            repo = path.join(tmp, 'repo');
+            fs.mkdirSync(repo);
+            for (const args of [['init', '-q'], ['config', 'user.email', 't@t'], ['config', 'user.name', 't'], ['commit', '-q', '--allow-empty', '-m', 'init']]) {
+                const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+                if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+            }
+            const bin = path.join(tmp, 'bin');
+            fs.mkdirSync(bin);
+            fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+            process.env.PATH = `${bin}${path.delimiter}${saved.path}`;
+            process.env.HOME = tmp;
+            process.chdir(repo);
+            useConfig({ agentCap: 0 });
             exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => { throw new Error(`exit ${code}`); }) as never);
             stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
             stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
         });
         afterEach(() => {
-            process.env.XTRM_HOST_BUDGET_CONFIG = saved;
+            process.chdir(saved.cwd);
+            process.env.PATH = saved.path;
+            process.env.HOME = saved.home;
+            process.env.XTRM_HOST_BUDGET_CONFIG = saved.config;
             vi.restoreAllMocks();
         });
 
         it('gateLaunchOnHostBudget exits 1 with the readings and emits the JSON refusal', () => {
             expect(() => gateLaunchOnHostBudget({ runtime: 'pi', structured: true, name: 'demo' })).toThrow('exit 1');
-            const text = stderr.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
-            expect(text).toMatch(/agent cap: live agent processes; one more would pass the cap \(reading \d+ live/);
-            expect(text).toContain('limits: ');
+            expect(errText()).toMatch(/agent cap: live agent processes plus in-process activations; one more would pass the cap \(reading \d+ live/);
+            expect(errText()).toContain('limits: ');
             const outcome = JSON.parse(String(stdout.mock.calls[0][0]));
             expect(outcome.reason_code).toBe('host_budget_agent_cap');
             expect(outcome.status).toBe('rejected');
@@ -288,13 +435,52 @@ describe('host budget gate (CORE-2920)', () => {
 
         it.each(['pi', 'claude'] as const)('xt %s launch is refused by the gate', async (runtime) => {
             await expect(launchWorktreeSession({ runtime, name: 'demo' })).rejects.toThrow('exit 1');
-            expect(stderr.mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain('Host budget refuses xt ' + runtime + ' launch demo');
+            expect(errText()).toContain('Host budget refuses xt ' + runtime + ' launch demo');
             expect(exit).toHaveBeenCalledWith(1);
         });
 
         it('xt codex launch is refused by the gate', async () => {
             await expect(launchCodexWorktreeSession({ name: 'demo', yolo: true, passthrough: [] })).rejects.toThrow('exit 1');
-            expect(stderr.mock.calls.map((c: unknown[]) => String(c[0])).join('\n')).toContain('Host budget refuses xt codex launch demo');
+            expect(errText()).toContain('Host budget refuses xt codex launch demo');
+        });
+
+        it('an override proceeds past the gate, is logged, and the launch goes on to its next check', async () => {
+            const journal = vi.fn();
+            await expect(launchWorktreeSession({ runtime: 'pi', name: 'demo', role: 'no-such-role-s2920', overrideHostBudget: 'operator: urgent' })).rejects.toThrow('exit 1');
+            expect(errText()).toContain('Host budget overridden for xt pi launch demo: "operator: urgent"');
+            expect(errText()).not.toContain('Host budget refuses');
+            const lines = fs.readFileSync(hostBudgetOverrideLogPath(tmp), 'utf8').trim().split('\n');
+            expect(JSON.parse(lines[0])).toMatchObject({ reason: 'operator: urgent', subject: 'xt pi launch demo' });
+            void journal;
+        });
+
+        it('an argument the launch refuses anyway records no override (the gate runs after cheap validation)', async () => {
+            await expect(launchWorktreeSession({ runtime: 'pi', name: 'demo', layout: 'bad layout!', overrideHostBudget: 'operator: urgent' })).rejects.toThrow('exit 1');
+            expect(errText()).not.toContain('Host budget');
+            expect(fs.existsSync(hostBudgetOverrideLogPath(tmp))).toBe(false);
+            await expect(launchCodexWorktreeSession({ name: 'demo', yolo: true, passthrough: [], layout: 'bad layout!', overrideHostBudget: 'x' })).rejects.toThrow('exit 1');
+            expect(fs.existsSync(hostBudgetOverrideLogPath(tmp))).toBe(false);
+        });
+
+        it('a launch from inside a worktree is refused as nested before the gate', async () => {
+            const wt = path.join(tmp, 'wt');
+            const added = spawnSync('git', ['worktree', 'add', '-q', '-b', 'xt/x', wt], { cwd: repo, encoding: 'utf8' });
+            expect(added.status).toBe(0);
+            process.chdir(wt);
+            await expect(launchWorktreeSession({ runtime: 'pi', name: 'demo', overrideHostBudget: 'r' })).rejects.toThrow('exit 1');
+            expect(errText()).toContain('nested worktree');
+            expect(fs.existsSync(hostBudgetOverrideLogPath(tmp))).toBe(false);
+        });
+
+        it('says so on stderr when the gate does not run off Linux', () => {
+            const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+            Object.defineProperty(process, 'platform', { value: 'darwin' });
+            try {
+                gateLaunchOnHostBudget({ runtime: 'pi', structured: false, name: 'demo' });
+            } finally {
+                Object.defineProperty(process, 'platform', platform);
+            }
+            expect(errText()).toContain('host budget not enforced: host budget is read from /proc and applies on Linux only');
         });
     });
 });

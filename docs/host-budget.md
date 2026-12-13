@@ -11,13 +11,32 @@ specialists dispatch run one gate themselves and refuse with the readings when i
 | Memory pressure | `/proc/pressure/memory`, `full avg10` | above the limit | 10 |
 | Available memory | `/proc/meminfo`, `MemAvailable` | below the limit | 4 GiB |
 | Load | `/proc/loadavg`, first field | above the limit | 15 |
-| Live agent processes | `/proc/<pid>/comm` of this user's `claude`, `pi`, `codex` | at or above the cap | 18 |
+| Live agents | processes plus in-process activations (below) | at or above the cap | 18 |
 
-A reading that cannot be taken fails closed. The gate does not run on a host without `/proc` (not Linux).
+A reading that cannot be taken fails closed. The gate does not run on a host without `/proc` (not Linux); the launcher prints one line saying so.
+
+### What the agent count measures
+
+`agents` = live processes of this user whose `/proc/<pid>/comm` is `claude`, `pi` or `codex`, minus executables under
+`agentExcludeExePrefixes` (default `/usr/lib/chatgpt/`, the ChatGPT desktop app's `codex` servers), plus the in-process
+activations that live specialists hosts report.
+
+- Every `xt` pane is one `pi` or `claude` process. Every Claude-bridge activation is one child `claude` process. Both are counted as processes.
+- A Pi-runtime activation runs inside its specialists host (a `bun` MCP server, or the Pi process itself) and has no process. Each host writes
+  `~/.xtrm/state/live-agents/<pid>.json` = `{"schema":"xtrm.live-agents.v1","pid":<host pid>,"inProcessActivations":<n>}` (directory override
+  `XTRM_LIVE_AGENTS_DIR`) and removes it on exit. The gate sums the files whose pid is a live process of this user and ignores the rest.
+  A host reports only activations without a child process, so nothing is counted twice.
+- Operator sessions (a Claude desktop session, the operator's own `pi`) are counted: they use the same memory.
+
+### A reading the host does not have
+
+A kernel without PSI has no `/proc/pressure/memory`. The gate then refuses with `reading_unavailable` and names the key that resolves it:
+`"notApplicable": ["psi"]` in the config skips that reading (also `memAvailable`, `load1`, `agents`). A skipped reading is not read and not
+evaluated; the readings line shows `n/a(config)` and the launcher prints it.
 
 The limits live in `DEFAULT_HOST_BUDGET` (`cli/src/core/host-budget.ts`). One optional file overrides
 them: `~/.xtrm/config/host-budget.json` (or the path in `XTRM_HOST_BUDGET_CONFIG`) with the keys
-`psiFullAvg10Max`, `memAvailableMinGb`, `load1Max`, `agentCap`, `agentComms`. A bad entry keeps its default and prints a warning.
+`psiFullAvg10Max`, `memAvailableMinGb`, `load1Max`, `agentCap`, `agentComms`, `agentExcludeExePrefixes`, `notApplicable`. A bad entry keeps its default and prints a warning.
 
 ## Commands
 
@@ -31,6 +50,11 @@ them: `~/.xtrm/config/host-budget.json` (or the path in `XTRM_HOST_BUDGET_CONFIG
 Every override appends one line to `~/.xtrm/state/host-budget-overrides.jsonl` (time, reason, subject, holder,
 failing readings). With an Issue (`--issue`, or the launch's `--issue`) it also writes a Journal `decision` entry on that Issue.
 The launch prints whether each write succeeded.
+
+## Placement
+
+The launcher runs the gate after the cheap argument, placement and repository checks and before the first resource (role resolution, worktree,
+branch, pane). A launch refused for an unrelated reason therefore records no override.
 
 ## Scope
 

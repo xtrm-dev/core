@@ -205,7 +205,11 @@ delete process.env.XTRM_HOST_BUDGET_OVERRIDE;
 const suiteBudgetConfig = path.join(sandboxHome, 'host-budget.json');
 fsSync.writeFileSync(
   suiteBudgetConfig,
-  JSON.stringify({ psiFullAvg10Max: 100, memAvailableMinGb: 0, load1Max: 1e9, agentCap: 1e9 }),
+  JSON.stringify({
+    psiFullAvg10Max: 100, memAvailableMinGb: 0, load1Max: 1e9, agentCap: 1e9,
+    // A runner without PSI (a kernel built without it, some containers) has no pressure file: nothing is read.
+    notApplicable: ['psi', 'memAvailable', 'load1', 'agents'],
+  }),
 );
 process.env.XTRM_HOST_BUDGET_CONFIG = suiteBudgetConfig;
 
