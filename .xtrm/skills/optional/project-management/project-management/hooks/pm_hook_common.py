@@ -520,13 +520,10 @@ def goal_file(cwd: str = "") -> str:
     return os.path.expanduser(line) if line else ""
 
 
-def is_specialist_session(cwd: str) -> bool:
-    """True when cwd lies in a specialist worktree (`<repo>-sp-<name>-...`): a specialist acts on its Issue contract, not
-    on the project-management doctrine, so the reference gate leaves it alone."""
-    try:
-        return bool(pm_role.is_specialist(cwd))
-    except (OSError, ValueError):
-        return False
+def role_source() -> tuple[str, str]:
+    """(role, source) for this session, from the directory the role itself resolves (pm_role.current_source:
+    CLAUDE_PROJECT_DIR, else cwd). One call, so the gate and the role never read different directories."""
+    return pm_role.current_source()
 
 
 def refread_files(for_role: str) -> list[str]:

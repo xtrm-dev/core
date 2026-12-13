@@ -361,9 +361,10 @@ Behaviour outside a project: with no project configured for the session (no conf
 
 The reference gate covers the roles `manager`, `lead` and `worker`: each reads `SKILL.md` plus its own reference file,
 or the files in its `refread_files` entry, before a gated action (a bare list in `refread_files` applies to every role).
-A role with neither an entry nor a default (a `board_helper`) is not gated, and a specialist session (a `-sp-` worktree)
-is never gated: a specialist acts on its Issue contract, not on this doctrine. The gate also re-arms when the role
-changes after `SessionStart`, so `pm_session.py init --role <role>` cannot pass on the previous role's list.
+A role with neither an entry nor a default (a `board_helper`) is not gated, and a specialist session is never gated: the
+same role resolution that names the role returns the source `specialist` (a `-sp-` worktree with no role file), so a
+specialist acts on its Issue contract, not on this doctrine. The gate also re-arms when the role changes after
+`SessionStart`, so `pm_session.py init --role <role>` cannot pass on the previous role's list.
 Pi sessions do not run Claude Code hooks.
 
 Wire them with this block (replace `<pack>` with the pack directory; merge it with the hooks you already have):

@@ -16,11 +16,11 @@
 
 GATED: a Bash command matching a regex in gated_commands, or a tool name matching an fnmatch pattern in gated_tools.
 Only role manager, lead or worker (scripts/pm_role.py, common.REFREAD_ROLES), only in a configured project. A
-specialist session (a `-sp-` worktree) is not gated: doctrine v2 keeps the project-management skill out of specialists,
-who act on their Issue contract instead. A role change after SessionStart (`pm_session.py init --role <role>`) re-arms
-the new role's list before the next gated action. A listed reference file that does not exist never gates (warning at
-start, systemMessage at pre). Any internal error fails open (exit 0) and is appended to the hook state dir
-(pm_hook_common.cache_dir).log.
+specialist session (the same role resolution returns the source `specialist`: a `-sp-` worktree with no role file) is not
+gated: doctrine v2 keeps the project-management skill out of specialists, who act on their Issue contract instead. A
+role change after SessionStart (`pm_session.py init --role <role>`) re-arms the new role's list before the next gated
+action. A listed reference file that does not exist never gates (warning at start, systemMessage at pre). Any internal
+error fails open (exit 0) and is appended to the hook state dir (pm_hook_common.cache_dir).log.
 """
 from __future__ import annotations
 
@@ -400,9 +400,9 @@ def run(argv: list[str], out=None) -> None:
     scope, why = common.project_scope(cwd)
     if scope == "none":
         return
-    if common.is_specialist_session(cwd):
+    role, source = common.role_source()
+    if source == "specialist":  # same resolution as the role: a specialist acts on its Issue contract, not this doctrine
         return
-    role = common.role()
     if role not in common.REFREAD_ROLES:
         return
     sid = safe_session_id(payload.get("session_id"))

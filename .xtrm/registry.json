@@ -1005,7 +1005,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/action_gate.py": {
-          "hash": "e71ccb8b0c6fcea9d6018cba0cce1572d50ac86257af3ab4b364348f8647b60d",
+          "hash": "f950a43b3c74401552c312b08fee4286a67e1dd26976667cf215c522cab152c0",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/operator-questions.py": {
@@ -1013,7 +1013,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/pm_hook_common.py": {
-          "hash": "b391bfab9d76486c587b25bcd1188d07d84c8e71604cd39db2dd9ae636698488",
+          "hash": "db4279e16debfa653db21d78e9a18b4f2485f0eb97e291380e87de8d6fb7876a",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/post_compact.py": {
@@ -1065,7 +1065,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/setup.md": {
-          "hash": "a6bde81dff345f6c639630bddfbb1322c234c2b6400b35806ce1c9b9d180b9e4",
+          "hash": "5a6090ff59f7af2e9ea32acf1728210b3b2a13e1b7f962f62fe52ef5e4d7bc9a",
           "version": "0.15.3"
         },
         "project-management/project-management/references/substrate.md": {

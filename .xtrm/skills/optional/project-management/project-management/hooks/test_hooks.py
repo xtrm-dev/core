@@ -356,19 +356,35 @@ def test_role_outside_the_gate_never_arms(env):
     assert pre(env) == ""
 
 
-def test_specialist_worktree_is_not_gated(env):
-    sp = env.tmp / "repo-sp-pr-reviewer-EP-1"   # pm_role.is_specialist: a delegated executor, not a PM role
-    sp.mkdir()
-    (sp / ".pm-role").write_text("worker\n")
+def test_specialist_worktree_is_not_gated(env, monkeypatch):
+    sp = env.tmp / "repo-sp-pr-reviewer-EP-1"   # pm_role source "specialist": a delegated executor, not a PM role
+    (sp / "pkg").mkdir(parents=True)
     env.set(repo_dir=str(env.tmp))
-    out = io.StringIO()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(sp))
     for event in ("start", "pre"):
-        feed(env.mp, {"cwd": str(sp), "session_id": "s2", "tool_name": "Bash",
+        feed(env.mp, {"cwd": str(sp / "pkg"), "session_id": "s2", "tool_name": "Bash",
                       "tool_input": {"command": "gh pr merge 1"}})
         out = io.StringIO()
         action_gate.run(["--event", event], out)
         pm_config._RAW = pm_config._CACHE = None
         assert out.getvalue() == ""
+
+
+def test_specialist_exemption_reads_the_role_directory(env):
+    sp = env.tmp / "repo-sp-pr-reviewer-EP-1"
+    sp.mkdir()
+    env.set(repo_dir=str(env.tmp))
+    env.role_file("manager")                     # role resolution reads CLAUDE_PROJECT_DIR: a manager worktree
+    for event in ("start", "pre"):
+        feed(env.mp, {"cwd": str(sp), "session_id": "s3", "tool_name": "Bash",
+                      "tool_input": {"command": "gh pr merge 1"}})
+        out = io.StringIO()
+        action_gate.run(["--event", event], out)
+        pm_config._RAW = pm_config._CACHE = None
+        if event == "start":
+            assert "REFERENCE GATE" in out.getvalue()   # a `-sp-` payload cwd cannot exempt the session
+        else:
+            assert denied(out.getvalue()) and "manager.md" in denied(out.getvalue())
 
 
 def test_list_form_refread_files_gates_every_role(env):
