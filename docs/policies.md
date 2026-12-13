@@ -58,7 +58,7 @@ Other event groups retain the standard wrapper shape without the `script` field.
 
 | Policy | Runtime | Description |
 |---|---|---|
-| `hook-dispatcher.json` | claude | One `dispatch.mjs` process per Claude Code event. Runs the worktree-boundary guard, the specialists-agent-guard, the quality gates, GitNexus enrichment and the xt debug loggers in-process (CORE-2339), plus the agent host presence reporter on every reported event and the Stop inbox reminder (XTRM-592). |
+| `hook-dispatcher.json` | claude | One `dispatch.mjs` process per Claude Code event. Runs the worktree-boundary guard, the specialists-agent-guard, the quality gates, and the xt debug loggers in-process (CORE-2339), plus the agent host presence reporter on every reported event and the Stop inbox reminder (XTRM-592). |
 
 ## Add / Update Workflow
 

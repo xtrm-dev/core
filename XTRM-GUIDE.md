@@ -91,7 +91,6 @@ xtrm init
 
 This runs:
 - `bd init` — Initializes beads issue tracking
-- `gitnexus status` / `gitnexus analyze` (when needed) — `xt init` still refreshes the **legacy** graph index; CodeGraph is not wired into `xt init` yet (tracked follow-up)
 - Project MCP server sync for the configured servers
 - Project-type detection (TypeScript / Python / Docker)
 - `service-registry.json` scaffold/update when Docker services are detected
@@ -273,7 +272,6 @@ Enable with `xt skills enable <pack-name>`.
 |------|---------|
 | `.beads/` | Beads issue DB and claim-state backing store |
 | `service-registry.json` | Service metadata used by global service-skills routing |
-| Legacy graph index | `xt init` still runs `gitnexus status/analyze`; the CodeGraph migration is pending |
 
 ---
 

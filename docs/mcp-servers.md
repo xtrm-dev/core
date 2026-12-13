@@ -59,7 +59,6 @@ Project `.mcp.json` (synced from `.xtrm/config/claude.mcp.json` + project additi
 | `github-grep` | http | GitHub code search via `https://mcp.grep.app` |
 | `deepwiki` | http | Wiki/docs lookup via `https://mcp.deepwiki.com/mcp` |
 | `exa` | http | Semantic web search/fetch, advanced retrieval and authenticated multi-step research via `https://mcp.exa.ai/mcp` |
-| `gitnexus` | stdio | Code intelligence MCP (requires `gitnexus analyze` first) |
 | `specialists` | stdio | Specialists workflow orchestration (added by `xt init`) |
 
 The managed Exa URL requests the current tool set explicitly: `web_search_exa`,
@@ -77,7 +76,6 @@ Project `.pi/mcp.json` (synced from `.xtrm/config/pi.mcp.json`):
 | `deepwiki` | http | Wiki/docs lookup via `https://mcp.deepwiki.com/mcp` |
 | `github-grep` | http | GitHub code search via `https://mcp.grep.app` |
 | `exa` | http | Semantic web search/fetch, advanced retrieval and authenticated multi-step research via `https://mcp.exa.ai/mcp` |
-| `gitnexus` | gitnexus stdio | Code intelligence MCP |
 | `specialists` | specialists stdio | Specialists workflow orchestration |
 
 All remote Pi MCP entries are lazy and use a short idle timeout. They are native HTTP `url`
