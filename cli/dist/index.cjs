@@ -94593,6 +94593,7 @@ async function classifyPane(pane, options, deps) {
   if (!agent.state || !FINISHED_STATES.has(agent.state)) return keep(`agent state is ${agent.state ?? "unknown"}, not idle, done or exited`);
   if (idleMs === null) return keep("no state-change stamp (@agent_last_transition)");
   if (idleMs < options.idleMs) return keep(`idle ${minutes(idleMs)}, under ${minutes(options.idleMs)}`);
+  const fromRecord = !agent.bead_id;
   const ref = agent.bead_id ?? deps.metaIssue(worktree);
   if (!ref) return keep("no Issue recorded on the pane or in the worktree session record");
   if (!ISSUE_REF_PATTERN2.test(ref)) return keep(`Issue ref ${JSON.stringify(ref)} is not a valid ref`);
@@ -94600,6 +94601,14 @@ async function classifyPane(pane, options, deps) {
   if (!issue2) return keep(`Issue ${ref} could not be read from Substrate`, ref);
   if (!issue2.terminal) return keep(`Issue ${ref} is ${issue2.lifecycle}, not terminal`, ref);
   if (issue2.resultEntries < 1) return keep(`Issue ${ref} is ${issue2.lifecycle} but has no result journal entry`, ref);
+  if (fromRecord) {
+    const launched = deps.metaLaunchedMs(worktree);
+    if (launched === null || issue2.closedAtMs === null || launched > issue2.closedAtMs) {
+      return keep(`session record of ${ref} was not written before the Issue closed; it may describe other work`, ref);
+    }
+  }
+  const blocked = await deps.treeBlockers(worktree);
+  if (blocked) return keep(`worktree is not releasable: ${blocked}`, ref);
   return {
     ...base,
     issue: ref,
@@ -94616,6 +94625,15 @@ function readMetaIssue(worktree) {
     return null;
   }
 }
+function readMetaLaunchedMs(worktree) {
+  try {
+    const raw = JSON.parse((0, import_node_fs40.readFileSync)((0, import_node_path84.join)(worktree, ".xtrm", "session-meta.json"), "utf8"));
+    const ms = typeof raw.launchedAt === "string" ? Date.parse(raw.launchedAt) : Number.NaN;
+    return Number.isFinite(ms) ? ms : null;
+  } catch {
+    return null;
+  }
+}
 function parseIssueFacts(ref, stdout) {
   let envelope;
   try {
@@ -94625,6 +94643,7 @@ function parseIssueFacts(ref, stdout) {
   }
   if (envelope.ok !== true || !envelope.data) return null;
   const data = envelope.data;
+  const closure = data.closure;
   const context = data.operationalContext;
   const results = context?.countsByKind?.result;
   return {
@@ -94632,7 +94651,8 @@ function parseIssueFacts(ref, stdout) {
     lifecycle: typeof data.lifecycleState === "string" ? data.lifecycleState : "unknown",
     // `readinessState: terminal` is Substrate's own word for done, cancelled and archived.
     terminal: data.readinessState === "terminal",
-    resultEntries: typeof results === "number" ? results : 0
+    resultEntries: typeof results === "number" ? results : 0,
+    closedAtMs: typeof closure?.closedAt === "number" ? closure.closedAt : null
   };
 }
 async function buildSessionPlan(deps, options, mode) {
@@ -94697,6 +94717,20 @@ async function applySessionReap(plan, deps, options = {}) {
       outcome.detail = "the agent changed state since the plan; kept";
       continue;
     }
+    if (candidate.issue) {
+      const issue2 = await deps.readIssue(candidate.issue);
+      if (!issue2 || !issue2.terminal || issue2.resultEntries < 1) {
+        outcome.detail = `Issue ${candidate.issue} is no longer terminal with a result entry; kept`;
+        continue;
+      }
+    }
+    if (candidate.worktree) {
+      const blocked = await deps.treeBlockers(candidate.worktree);
+      if (blocked) {
+        outcome.detail = `worktree is not releasable: ${blocked}; kept`;
+        continue;
+      }
+    }
     const killed = await deps.killPane(candidate.pane_id);
     if (!killed.ok) {
       outcome.status = "failed";
@@ -94745,6 +94779,15 @@ function productionDeps(options = {}) {
     // No condition depends on a pull request, so GitHub is never queried.
     collect: () => collectProjection({ includeGithub: false, runner, githubSkipReason: "not needed by xt reap --sessions" }),
     metaIssue: readMetaIssue,
+    metaLaunchedMs: readMetaLaunchedMs,
+    async treeBlockers(worktree) {
+      const repoRoot = mainRootFor(worktree);
+      if (!repoRoot) return `cannot resolve the main checkout for ${worktree}`;
+      const check2 = checkRelease({ worktree, repoRoot, prLookup: options.prLookup });
+      const blockers = check2.blockers.filter((b) => b.kind !== "held-by-process");
+      if (blockers.length === 0) return null;
+      return blockers.map((b) => `${b.kind}: ${b.detail}`).join("; ").slice(0, 300);
+    },
     async readIssue(ref) {
       const result = run5("sb", ["--json", "issue", "show", ref]);
       if (result.error || !result.stdout) return null;

@@ -11,11 +11,17 @@
  *   - the pane works in an xt worktree and its runtime hook reports `idle`, `done` or
  *     `exited` (never `running`, `needs-input` or `off`);
  *   - the hook last changed state at least `idleMs` ago (default 15 minutes);
- *   - the Issue of the pane is TERMINAL and has a `result` journal entry.
+ *   - the Issue of the pane is TERMINAL and has a `result` journal entry;
+ *   - the worktree is clean and pushed: the release predicate (`checkRelease`, minus the
+ *     pane's own process) must have no blocker. This check runs BEFORE the kill. A dirty or
+ *     unpushed tree keeps its pane, so the agent that can still commit and push is not
+ *     stopped on a tree the release would then refuse.
  *
  * `sb issue close` clears `@agent_issue` on the pane, so a closed worker's pane names no
  * Issue in the projection. The Issue is read from the live pane first and from the
- * worktree's `.xtrm/session-meta.json` second; a pane with neither is kept.
+ * worktree's `.xtrm/session-meta.json` second; a pane with neither is kept. A record
+ * written after the Issue closed (a relaunch into the same worktree) may describe other
+ * work, so that pane is kept too.
  *
  * Every decision is made by `classifyPane` from facts read in one run; the side effects sit
  * behind `SessionReapDeps`, so the same code runs against a private tmux server in tests.
@@ -34,7 +40,8 @@ import {
     type CommandRunner,
 } from './topology-projection.js';
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from './tmux-format.js';
-import { releaseWorktree, type ReleaseOutcome } from './worktree-release-pane.js';
+import { checkRelease } from './worktree-release.js';
+import { mainRootFor, releaseWorktree, type ReleaseOutcome } from './worktree-release-pane.js';
 
 /** Idle time before a finished pane is closed. */
 export const DEFAULT_SESSION_IDLE_MS = 15 * 60_000;
@@ -55,6 +62,8 @@ export interface IssueFacts {
     terminal: boolean;
     /** Journal entries of kind `result`. */
     resultEntries: number;
+    /** When Substrate closed the Issue, epoch ms; null for an Issue that is not closed. */
+    closedAtMs: number | null;
 }
 
 export type SessionAction = 'close' | 'keep';
@@ -107,7 +116,7 @@ const minutes = (ms: number): string => `${Math.floor(ms / 60_000)}m`;
 export async function classifyPane(
     pane: TopologyPane,
     options: PlanOptions,
-    deps: Pick<SessionReapDeps, 'metaIssue' | 'readIssue' | 'now'>,
+    deps: Pick<SessionReapDeps, 'metaIssue' | 'metaLaunchedMs' | 'readIssue' | 'treeBlockers' | 'now'>,
 ): Promise<SessionCandidate> {
     const agent = pane.agent;
     const idleMs = agent?.last_transition_ms != null ? Math.max(0, deps.now() - agent.last_transition_ms) : null;
@@ -138,6 +147,7 @@ export async function classifyPane(
     if (idleMs === null) return keep('no state-change stamp (@agent_last_transition)');
     if (idleMs < options.idleMs) return keep(`idle ${minutes(idleMs)}, under ${minutes(options.idleMs)}`);
 
+    const fromRecord = !agent.bead_id;
     const ref = agent.bead_id ?? deps.metaIssue(worktree);
     if (!ref) return keep('no Issue recorded on the pane or in the worktree session record');
     if (!ISSUE_REF_PATTERN.test(ref)) return keep(`Issue ref ${JSON.stringify(ref)} is not a valid ref`);
@@ -146,6 +156,18 @@ export async function classifyPane(
     if (!issue) return keep(`Issue ${ref} could not be read from Substrate`, ref);
     if (!issue.terminal) return keep(`Issue ${ref} is ${issue.lifecycle}, not terminal`, ref);
     if (issue.resultEntries < 1) return keep(`Issue ${ref} is ${issue.lifecycle} but has no result journal entry`, ref);
+    if (fromRecord) {
+        // The pane no longer names the Issue, so the session record is the only link to it.
+        // A record launched after the Issue closed does not prove the pane's work is that Issue.
+        const launched = deps.metaLaunchedMs(worktree);
+        if (launched === null || issue.closedAtMs === null || launched > issue.closedAtMs) {
+            return keep(`session record of ${ref} was not written before the Issue closed; it may describe other work`, ref);
+        }
+    }
+
+    // Clean and pushed, decided before anything is killed.
+    const blocked = await deps.treeBlockers(worktree);
+    if (blocked) return keep(`worktree is not releasable: ${blocked}`, ref);
 
     return {
         ...base,
@@ -168,6 +190,17 @@ export function readMetaIssue(worktree: string): string | null {
     }
 }
 
+/** When a worktree's session record was written, epoch ms; `null` when absent or unreadable. */
+export function readMetaLaunchedMs(worktree: string): number | null {
+    try {
+        const raw = JSON.parse(readFileSync(join(worktree, '.xtrm', 'session-meta.json'), 'utf8')) as { launchedAt?: unknown };
+        const ms = typeof raw.launchedAt === 'string' ? Date.parse(raw.launchedAt) : Number.NaN;
+        return Number.isFinite(ms) ? ms : null;
+    } catch {
+        return null;
+    }
+}
+
 /** One `sb --json issue show` envelope reduced to what the reaper decides on. */
 export function parseIssueFacts(ref: string, stdout: string): IssueFacts | null {
     let envelope: { ok?: unknown; data?: Record<string, unknown> };
@@ -178,6 +211,7 @@ export function parseIssueFacts(ref: string, stdout: string): IssueFacts | null 
     }
     if (envelope.ok !== true || !envelope.data) return null;
     const data = envelope.data;
+    const closure = data.closure as { closedAt?: unknown } | undefined;
     const context = data.operationalContext as { countsByKind?: Record<string, unknown> } | undefined;
     const results = context?.countsByKind?.result;
     return {
@@ -186,6 +220,7 @@ export function parseIssueFacts(ref: string, stdout: string): IssueFacts | null 
         // `readinessState: terminal` is Substrate's own word for done, cancelled and archived.
         terminal: data.readinessState === 'terminal',
         resultEntries: typeof results === 'number' ? results : 0,
+        closedAtMs: typeof closure?.closedAt === 'number' ? closure.closedAt : null,
     };
 }
 
@@ -200,6 +235,12 @@ export interface LivePane {
 export interface SessionReapDeps {
     collect(): Promise<TopologyProjectionV1>;
     metaIssue(worktree: string): string | null;
+    metaLaunchedMs(worktree: string): number | null;
+    /**
+     * Why the worktree would refuse a release, or `null` when it is clean and pushed. The
+     * pane's own process is not a blocker: it is the one about to be stopped.
+     */
+    treeBlockers(worktree: string): Promise<string | null>;
     /** Read an Issue; `null` when Substrate does not answer. */
     readIssue(ref: string): Promise<IssueFacts | null>;
     /** Live pane options right before the kill, or `null` when the pane is gone. */
@@ -295,6 +336,19 @@ export async function applySessionReap(
             continue;
         }
 
+        // Nothing is stopped on a stale plan: the Issue and the tree are read again right before the kill.
+        if (candidate.issue) {
+            const issue = await deps.readIssue(candidate.issue);
+            if (!issue || !issue.terminal || issue.resultEntries < 1) {
+                outcome.detail = `Issue ${candidate.issue} is no longer terminal with a result entry; kept`;
+                continue;
+            }
+        }
+        if (candidate.worktree) {
+            const blocked = await deps.treeBlockers(candidate.worktree);
+            if (blocked) { outcome.detail = `worktree is not releasable: ${blocked}; kept`; continue; }
+        }
+
         const killed = await deps.killPane(candidate.pane_id);
         if (!killed.ok) { outcome.status = 'failed'; outcome.detail = `kill-pane failed: ${killed.detail}`; continue; }
         outcome.status = 'closed';
@@ -345,6 +399,8 @@ export interface ProductionDepsOptions {
     runner?: CommandRunner;
     /** Test seam: a release needs a real git worktree and the liveness predicate. */
     release?: (worktree: string) => Promise<ReleaseOutcome>;
+    /** Test seam for the pull-request lookup of the pushed check; production asks `gh`. */
+    prLookup?: Parameters<typeof checkRelease>[0]['prLookup'];
 }
 
 /** Wrap a runner so `tmux` addresses the named server. Every other binary passes through. */
@@ -365,6 +421,16 @@ export function productionDeps(options: ProductionDepsOptions = {}): SessionReap
         // No condition depends on a pull request, so GitHub is never queried.
         collect: () => collectProjection({ includeGithub: false, runner, githubSkipReason: 'not needed by xt reap --sessions' }),
         metaIssue: readMetaIssue,
+        metaLaunchedMs: readMetaLaunchedMs,
+        async treeBlockers(worktree) {
+            const repoRoot = mainRootFor(worktree);
+            if (!repoRoot) return `cannot resolve the main checkout for ${worktree}`;
+            const check = checkRelease({ worktree, repoRoot, prLookup: options.prLookup });
+            // Whoever holds the tree is this pane's own agent; every other blocker is real work or doubt.
+            const blockers = check.blockers.filter((b) => b.kind !== 'held-by-process');
+            if (blockers.length === 0) return null;
+            return blockers.map((b) => `${b.kind}: ${b.detail}`).join('; ').slice(0, 300);
+        },
         async readIssue(ref) {
             const result = run('sb', ['--json', 'issue', 'show', ref]);
             if (result.error || !result.stdout) return null;

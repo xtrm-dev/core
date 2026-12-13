@@ -234,7 +234,8 @@ When multiple `xt/*` PRs are open at once, drain the queue from a normal checkou
 | the pane works in an xt worktree (`…/.xtrm/worktrees/…`) | `@agent_worktree` |
 | the agent state is `idle`, `done` or `exited` (never `running`, `needs-input`, `off`) | `@agent_state` |
 | the state last changed at least `--idle` ago (default 15 minutes) | `@agent_last_transition` |
-| the Issue is terminal and has a `result` journal entry | `sb --json issue show`; the ref is `@agent_issue`, else `issue` in the worktree's `.xtrm/session-meta.json`, because `sb issue close` clears `@agent_issue` |
+| the Issue is terminal and has a `result` journal entry | `sb --json issue show`; the ref is `@agent_issue`, else `issue` in the worktree's `.xtrm/session-meta.json`, because `sb issue close` clears `@agent_issue`. A record written after the Issue closed (a relaunch into the same worktree) is not trusted: the pane is kept |
+| the worktree is clean and pushed | the release predicate (`checkRelease`) has no blocker other than the pane's own process; checked before the kill, so a dirty, unpushed or unreadable tree keeps its pane and the dry run says why |
 
 ```bash
 # Dry run (default): every agent pane, with the reason it is closed or kept
@@ -250,7 +251,7 @@ xt reap --sessions --operator ops-lead,dawid
 xt reap install-timer
 ```
 
-An applied close re-reads the pane right before the kill (a changed instance, a working state or a newer state change skips it), kills it with `tmux kill-pane -t <pane id>` (never the window), releases the worktree through the predicate behind `xt worktree release --worktree` (a dirty, unpushed or still-held tree stays and is reported), and appends a `note` to the Issue journal naming the pane, the reason and the worktree outcome. An Issue Substrate cannot read, a pane without a launcher record, and the pane the command runs in are always kept. `XTRM_OPERATOR_PARTICIPANTS` (comma-separated) is read like `--operator`. `--socket <path>` acts on another tmux server. Specialist activations are not touched: they end on their own and show in `sp ps`.
+An applied close re-reads the pane, the Issue and the worktree right before the kill (a changed instance, a working state, a newer state change, an Issue that is no longer terminal or a tree that is no longer clean and pushed skips it), kills the pane with `tmux kill-pane -t <pane id>` (never the window), releases the worktree through the predicate behind `xt worktree release --worktree`, and appends a `note` to the Issue journal naming the pane, the reason and the worktree outcome. An Issue Substrate cannot read, a pane without a launcher record, and the pane the command runs in are always kept. `XTRM_OPERATOR_PARTICIPANTS` (comma-separated) is read like `--operator`. `--socket <path>` acts on another tmux server. Specialist activations are not touched: they end on their own and show in `sp ps`.
 
 ## Session Close & Merge Pipeline
 

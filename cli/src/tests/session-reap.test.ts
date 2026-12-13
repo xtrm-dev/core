@@ -5,9 +5,11 @@
 // projection, kill and live re-read against a real, private tmux server (`tmux -S <socket>`
 // under the test's own temp dir, TMUX unset), with Substrate, the worktree release and the
 // journal replaced by recording stubs: a closed-issue idle pane is closed, an open-issue pane
-// and an operator pane are kept, and a dry run closes nothing.
+// and an operator pane are kept, a pane in a dirty or unpushed tree is kept BEFORE anything is
+// killed (CORE-2910 review F1), and a dry run closes nothing. A last block runs the shipped
+// worktree check against a real git repository with a bare origin.
 
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +24,7 @@ import {
     parseIssueFacts,
     productionDeps,
     readMetaIssue,
+    readMetaLaunchedMs,
     withTmuxArgs,
     type IssueFacts,
     type PlanOptions,
@@ -34,8 +37,9 @@ const NOW = Date.parse('2026-12-13T12:00:00Z');
 const HOUR = 3_600_000;
 const WORKTREE = '/repo/.xtrm/worktrees/repo-xt-pi-w1';
 
-const CLOSED: IssueFacts = { ref: 'CORE-1', lifecycle: 'done', terminal: true, resultEntries: 2 };
-const OPEN: IssueFacts = { ref: 'CORE-2', lifecycle: 'open', terminal: false, resultEntries: 3 };
+const CLOSED_AT = NOW - 2 * HOUR;
+const CLOSED: IssueFacts = { ref: 'CORE-1', lifecycle: 'done', terminal: true, resultEntries: 2, closedAtMs: CLOSED_AT };
+const OPEN: IssueFacts = { ref: 'CORE-2', lifecycle: 'open', terminal: false, resultEntries: 3, closedAtMs: null };
 
 function pane(agent: Partial<NonNullable<TopologyPane['agent']>> | null, over: Partial<TopologyPane> = {}): TopologyPane {
     return {
@@ -53,14 +57,22 @@ function pane(agent: Partial<NonNullable<TopologyPane['agent']>> | null, over: P
 
 const options: PlanOptions = { idleMs: DEFAULT_SESSION_IDLE_MS, operatorParticipants: new Set(), ownPaneId: undefined };
 
-function fakeDeps(issues: Record<string, IssueFacts | null>, meta: Record<string, string> = {}) {
+function fakeDeps(
+    issues: Record<string, IssueFacts | null>,
+    meta: Record<string, string> = {},
+    tree: { blockers?: Record<string, string>; launchedMs?: number | null } = {},
+) {
     const reads: string[] = [];
+    const treeChecks: string[] = [];
     const deps = {
         metaIssue: (worktree: string) => meta[worktree] ?? null,
+        // A record written well before the Issue closed, as a worker's launch record is.
+        metaLaunchedMs: () => (tree.launchedMs === undefined ? CLOSED_AT - 3 * HOUR : tree.launchedMs),
+        treeBlockers: async (worktree: string) => { treeChecks.push(worktree); return tree.blockers?.[worktree] ?? null; },
         readIssue: async (ref: string) => { reads.push(ref); return issues[ref] ?? null; },
         now: () => NOW,
     };
-    return { deps, reads };
+    return { deps, reads, treeChecks };
 }
 
 describe('classifyPane: the conditions of a close', () => {
@@ -136,14 +148,64 @@ describe('classifyPane: the conditions of a close', () => {
     });
 });
 
+describe('classifyPane: a tree that is not clean and pushed (CORE-2910 review F1)', () => {
+    it.each([
+        ['dirty', 'dirty: 2 tracked file(s) changed'],
+        ['unpushed', 'unpushed: 3 commit(s) ahead of upstream'],
+        ['untracked', 'untracked: notes.md'],
+        ['unreadable', 'unreadable: git status failed'],
+    ])('keeps a pane whose worktree refuses the release as %s, and says why in the dry-run reason', async (_kind, blocker) => {
+        const { deps } = fakeDeps({ 'CORE-1': CLOSED }, {}, { blockers: { [WORKTREE]: blocker } });
+        const verdict = await classifyPane(pane({ bead_id: 'CORE-1' }), options, deps);
+        expect(verdict).toMatchObject({ action: 'keep', issue: 'CORE-1' });
+        expect(verdict.reason).toBe(`worktree is not releasable: ${blocker}`);
+    });
+
+    it('asks about the tree only for a pane that passed every other condition', async () => {
+        const { deps, treeChecks } = fakeDeps({ 'CORE-1': CLOSED, 'CORE-2': OPEN });
+        await classifyPane(pane({ bead_id: 'CORE-2' }), options, deps);
+        await classifyPane(pane({ bead_id: 'CORE-1', state: 'running' }), options, deps);
+        await classifyPane(pane({ bead_id: 'CORE-1', dispatcher: null }), options, deps);
+        expect(treeChecks).toEqual([]);
+        await classifyPane(pane({ bead_id: 'CORE-1' }), options, deps);
+        expect(treeChecks).toEqual([WORKTREE]);
+    });
+});
+
+describe('classifyPane: the session record can describe other work (CORE-2910 review F4)', () => {
+    const meta = { [WORKTREE]: 'CORE-1' };
+
+    it('keeps a pane whose record was written after the Issue closed', async () => {
+        const { deps } = fakeDeps({ 'CORE-1': CLOSED }, meta, { launchedMs: CLOSED_AT + 60_000 });
+        const verdict = await classifyPane(pane({}), options, deps);
+        expect(verdict).toMatchObject({ action: 'keep', issue: 'CORE-1' });
+        expect(verdict.reason).toContain('may describe other work');
+    });
+
+    it('keeps a pane whose record has no launch time, or whose Issue has no closing time', async () => {
+        const noStamp = fakeDeps({ 'CORE-1': CLOSED }, meta, { launchedMs: null });
+        expect((await classifyPane(pane({}), options, noStamp.deps)).action).toBe('keep');
+        const noClosure = fakeDeps({ 'CORE-1': { ...CLOSED, closedAtMs: null } }, meta);
+        expect((await classifyPane(pane({}), options, noClosure.deps)).action).toBe('keep');
+    });
+
+    it('closes a pane whose record was written before the Issue closed, and does not apply the rule to a live pane Issue', async () => {
+        const before = fakeDeps({ 'CORE-1': CLOSED }, meta);
+        expect((await classifyPane(pane({}), options, before.deps)).action).toBe('close');
+        const live = fakeDeps({ 'CORE-1': CLOSED }, {}, { launchedMs: CLOSED_AT + 60_000 });
+        expect((await classifyPane(pane({ bead_id: 'CORE-1' }), options, live.deps)).action).toBe('close');
+    });
+});
+
 describe('parsers', () => {
     it('reads Issue facts from an `sb --json issue show` envelope', () => {
         const envelope = (data: object, ok = true) => JSON.stringify({ ok, data });
         expect(parseIssueFacts('CORE-1', envelope({
             lifecycleState: 'done', readinessState: 'terminal', operationalContext: { countsByKind: { result: 4, handoff: 1 } },
-        }))).toEqual({ ref: 'CORE-1', lifecycle: 'done', terminal: true, resultEntries: 4 });
+            closure: { closedAt: 1797084668336 },
+        }))).toEqual({ ref: 'CORE-1', lifecycle: 'done', terminal: true, resultEntries: 4, closedAtMs: 1797084668336 });
         expect(parseIssueFacts('CORE-1', envelope({ lifecycleState: 'open', readinessState: 'ready' }))).toEqual({
-            ref: 'CORE-1', lifecycle: 'open', terminal: false, resultEntries: 0,
+            ref: 'CORE-1', lifecycle: 'open', terminal: false, resultEntries: 0, closedAtMs: null,
         });
         expect(parseIssueFacts('CORE-1', envelope({}, false))).toBeNull();
         expect(parseIssueFacts('CORE-1', 'not json')).toBeNull();
@@ -160,6 +222,9 @@ describe('parsers', () => {
             expect(readMetaIssue(dir)).toBe('CORE-9');
             await fs.writeFile(path.join(dir, '.xtrm', 'session-meta.json'), JSON.stringify({ bead: 'XTRM-3' }));
             expect(readMetaIssue(dir)).toBe('XTRM-3');
+            expect(readMetaLaunchedMs(dir)).toBeNull();
+            await fs.writeFile(path.join(dir, '.xtrm', 'session-meta.json'), JSON.stringify({ issue: 'CORE-9', launchedAt: '2026-12-13T03:56:23.030Z' }));
+            expect(readMetaLaunchedMs(dir)).toBe(Date.parse('2026-12-13T03:56:23.030Z'));
         } finally {
             await fs.remove(dir);
         }
@@ -194,6 +259,7 @@ describe.skipIf(!tmuxAvailable)('xt reap --sessions on a real, private tmux serv
     let released: string[] = [];
     let journaled: Array<{ ref: string; text: string }> = [];
     const issues: Record<string, IssueFacts | null> = { 'CORE-1': CLOSED, 'CORE-2': OPEN };
+    const afterPlan = () => { planReads = issueReads; };
 
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     const tmux = (...args: string[]) => {
@@ -220,13 +286,24 @@ describe.skipIf(!tmuxAvailable)('xt reap --sessions on a real, private tmux serv
         '@agent_last_transition': ago(HOUR), '@agent_worktree': worktree, '@agent_parent_session': '$0', ...over,
     });
 
+    /** Worktrees the stubbed tree check refuses, with the blocker it names. */
+    let dirtyTrees: Record<string, string> = {};
+    /** Issue as the re-read right before the kill sees it; defaults to the plan-time answer. */
+    let rereadIssue: ((ref: string) => IssueFacts | null) | null = null;
+    let issueReads = 0;
+
     function depsFor(): SessionReapDeps {
         const tmuxOnly: CommandRunner = (bin, args, opts) => (bin === 'tmux' ? defaultRunner(bin, ['-S', socket, ...args], opts) : Promise.resolve({ kind: 'missing' }));
         const real = productionDeps({ tmuxArgs: ['-S', socket], env });
         return {
             ...real,
             collect: () => collectProjection({ includeGithub: false, runner: tmuxOnly }),
-            readIssue: async (ref) => issues[ref] ?? null,
+            readIssue: async (ref) => {
+                issueReads += 1;
+                return issueReads > planReads && rereadIssue ? rereadIssue(ref) : (issues[ref] ?? null);
+            },
+            metaLaunchedMs: () => Date.parse('2026-12-12T00:00:00Z'),
+            treeBlockers: async (worktree) => dirtyTrees[worktree] ?? null,
             releaseWorktree: async (worktree) => {
                 released.push(worktree);
                 return { action: 'released', paneId: '', worktree, blockers: [], detail: 'removed' } satisfies ReleaseOutcome;
@@ -236,6 +313,8 @@ describe.skipIf(!tmuxAvailable)('xt reap --sessions on a real, private tmux serv
         };
     }
 
+    /** Substrate answers the plan needs; reads after it are the apply-time re-reads. */
+    let planReads = 0;
     let closedPane = '';
     let openPane = '';
     let operatorPane = '';
@@ -250,6 +329,10 @@ describe.skipIf(!tmuxAvailable)('xt reap --sessions on a real, private tmux serv
         env = { PATH: process.env.PATH, HOME: dir, TMUX_TMPDIR: dir };
         released = [];
         journaled = [];
+        dirtyTrees = {};
+        rereadIssue = null;
+        issueReads = 0;
+        planReads = Number.POSITIVE_INFINITY;
 
         closedPane = addPane('first', launched(trees('closed'), { '@agent_issue': 'CORE-1' }));
         openPane = addPane('open', launched(trees('open'), { '@agent_issue': 'CORE-2', '@agent_holder': 'w2' }));
@@ -325,6 +408,69 @@ describe.skipIf(!tmuxAvailable)('xt reap --sessions on a real, private tmux serv
         expect(panes().sort()).toEqual([openPane, operatorPane, metaPane].sort());
     });
 
+    it('keeps the panes of a dirty or unpushed tree at plan time, so the dry run and the apply agree', async () => {
+        dirtyTrees = {
+            [trees('closed')]: 'dirty: 2 tracked file(s) changed',
+            [trees('meta')]: 'unpushed: 1 commit(s) ahead of upstream',
+        };
+        const deps = depsFor();
+        const plan = await buildSessionPlan(deps, { idleMs: DEFAULT_SESSION_IDLE_MS, operatorParticipants: new Set() }, 'apply');
+        expect(plan.summary.close).toBe(0);
+        expect(plan.candidates.find((c) => c.pane_id === closedPane)?.reason).toContain('worktree is not releasable: dirty');
+        expect(plan.candidates.find((c) => c.pane_id === metaPane)?.reason).toContain('unpushed');
+        expect(await applySessionReap(plan, deps)).toEqual([]);
+        expect(panes()).toHaveLength(4);
+        expect(released).toEqual([]);
+    });
+
+    it('kills nothing when the tree turns dirty between the plan and the kill, and releases and journals nothing', async () => {
+        const deps = depsFor();
+        const plan = await buildSessionPlan(deps, { idleMs: DEFAULT_SESSION_IDLE_MS, operatorParticipants: new Set() }, 'apply');
+        expect(plan.summary.close).toBe(2);
+        dirtyTrees = { [trees('closed')]: 'dirty: uncommitted edit' };
+
+        const outcomes = await applySessionReap(plan, deps);
+        const byPane = Object.fromEntries(outcomes.map((o) => [o.pane_id, o]));
+        expect(byPane[closedPane]).toMatchObject({ status: 'skipped' });
+        expect(byPane[closedPane].detail).toContain('worktree is not releasable: dirty');
+        expect(byPane[metaPane].status).toBe('closed');
+        expect(panes().sort()).toEqual([closedPane, openPane, operatorPane].sort());
+        expect(released).toEqual([trees('meta')]);
+        expect(journaled.map((j) => j.ref)).toEqual(['CORE-1']);
+    });
+
+    it('kills nothing when the Issue is no longer terminal at apply time', async () => {
+        const deps = depsFor();
+        const plan = await buildSessionPlan(deps, { idleMs: DEFAULT_SESSION_IDLE_MS, operatorParticipants: new Set() }, 'apply');
+        afterPlan();
+        rereadIssue = () => OPEN;
+
+        const outcomes = await applySessionReap(plan, deps);
+        expect(outcomes.map((o) => o.status)).toEqual(['skipped', 'skipped']);
+        expect(outcomes[0].detail).toContain('no longer terminal');
+        expect(panes()).toHaveLength(4);
+        expect(released).toEqual([]);
+        expect(journaled).toEqual([]);
+    });
+
+    it('closes only the named pane and leaves a sibling pane of the same window alive (kill-pane, not kill-window)', async () => {
+        // The closable pane shares its window with another pane that is not an agent. A kill of the
+        // window, or a name-addressed kill, would take the sibling with it.
+        const sibling = tmux('split-window', '-t', closedPane, '-P', '-F', '#{pane_id}', 'sleep 600');
+        expect(sibling.status, sibling.err).toBe(0);
+        const windowOf = (paneId: string) => tmux('display-message', '-p', '-t', paneId, '#{window_id}').out;
+        const shared = windowOf(sibling.out);
+        expect(windowOf(closedPane)).toBe(shared);
+
+        const deps = depsFor();
+        const plan = await buildSessionPlan(deps, { idleMs: DEFAULT_SESSION_IDLE_MS, operatorParticipants: new Set() }, 'apply');
+        const outcomes = await applySessionReap(plan, deps);
+        expect(outcomes.find((o) => o.pane_id === closedPane)?.status).toBe('closed');
+        expect(panes()).not.toContain(closedPane);
+        expect(panes()).toContain(sibling.out);
+        expect(windowOf(sibling.out)).toBe(shared);
+    });
+
     it('addresses only the named tmux server', () => {
         const calls: string[][] = [];
         const runner: CommandRunner = async (bin, args) => { calls.push([bin, ...args]); return { kind: 'missing' }; };
@@ -332,5 +478,67 @@ describe.skipIf(!tmuxAvailable)('xt reap --sessions on a real, private tmux serv
         void wrapped('tmux', ['list-panes'], { timeoutMs: 1 });
         void wrapped('sb', ['show'], { timeoutMs: 1 });
         expect(calls).toEqual([['tmux', '-S', '/x', 'list-panes'], ['sb', 'show']]);
+    });
+});
+
+describe('the shipped worktree check on a real git repository (CORE-2910 review F1)', () => {
+    let dir = '';
+    let repo = '';
+    let tree = '';
+    const env = (home: string): NodeJS.ProcessEnv => ({
+        PATH: process.env.PATH, HOME: home, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
+        GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
+    });
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: env(dir), encoding: 'utf8', stdio: 'pipe' });
+    // A pull request lookup that never reaches the network: the upstream answers first on these trees.
+    const prLookup = () => ({ pass: false, detail: 'test: no pull request' });
+    const blockers = () => productionDeps({ env: env(dir), prLookup }).treeBlockers(tree);
+
+    beforeEach(async () => {
+        dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'reap-git-')));
+        const origin = path.join(dir, 'origin.git');
+        repo = path.join(dir, 'repo');
+        git(dir, 'init', '-q', '--bare', '-b', 'main', origin);
+        git(dir, 'init', '-q', '-b', 'main', repo);
+        await fs.writeFile(path.join(repo, 'a.txt'), 'a\n');
+        git(repo, 'add', '.');
+        git(repo, 'commit', '-q', '-m', 'base');
+        git(repo, 'remote', 'add', 'origin', origin);
+        git(repo, 'push', '-q', '-u', 'origin', 'main');
+        tree = path.join(repo, '.xtrm', 'worktrees', 'repo-xt-pi-w1');
+        git(repo, 'worktree', 'add', '-q', '-b', 'xt/w1', tree);
+        git(tree, 'push', '-q', '-u', 'origin', 'xt/w1');
+    });
+
+    afterEach(async () => {
+        await fs.remove(dir);
+    });
+
+    it('reports a clean, pushed tree as releasable', async () => {
+        expect(await blockers()).toBeNull();
+    });
+
+    it('refuses a tree with an uncommitted change', async () => {
+        await fs.writeFile(path.join(tree, 'a.txt'), 'changed\n');
+        expect(await blockers()).toContain('dirty');
+    });
+
+    it('refuses a tree with an untracked file', async () => {
+        await fs.writeFile(path.join(tree, 'notes.md'), 'x\n');
+        expect(await blockers()).toContain('untracked');
+    });
+
+    it('refuses a tree with a commit that is not pushed', async () => {
+        await fs.writeFile(path.join(tree, 'b.txt'), 'b\n');
+        git(tree, 'add', '.');
+        git(tree, 'commit', '-q', '-m', 'local only');
+        expect(await blockers()).toContain('unpushed');
+    });
+
+    it('refuses a directory that is not a git worktree of an xt-managed tree', async () => {
+        const stray = path.join(dir, 'stray');
+        await fs.ensureDir(stray);
+        const reason = await productionDeps({ env: env(dir), prLookup }).treeBlockers(stray);
+        expect(reason).not.toBeNull();
     });
 });
