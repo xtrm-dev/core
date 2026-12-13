@@ -63,6 +63,9 @@ function sandboxEnv(bin: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessE
         PATH: bin,
         HOME: sandbox,
         XTRM_SKIP_RUNTIME_COMPAT: '1',
+        // CORE-2920: the launcher runs the host budget gate on live /proc readings. This test is
+        // about the residue of a failed launch, not about how busy the host is, so no reading is read.
+        XTRM_HOST_BUDGET_CONFIG: path.join(sandbox, 'host-budget-open.json'),
         ...extra,
     };
 }
@@ -109,6 +112,10 @@ beforeAll(() => {
     if (!fs.existsSync(CLI_BIN)) throw new Error(`built CLI missing at ${CLI_BIN} — run: npm run build`);
 
     sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'xtrm-k1-'));
+    fs.writeFileSync(
+        path.join(sandbox, 'host-budget-open.json'),
+        JSON.stringify({ notApplicable: ['psi', 'memAvailable', 'load1', 'agents'] }),
+    );
     // XTRM-970: the sandbox HOME is the seat's install; a claude launch now
     // refuses when nothing names a model, so the fixture declares one.
     fs.mkdirSync(path.join(sandbox, '.claude'), { recursive: true });
