@@ -322,7 +322,7 @@ describe('xt init error handling', () => {
     it('xt init handles missing external tools gracefully', () => {
         const repoDir = createTempGitRepo();
 
-        // Run with PATH that excludes external tools (bd, gitnexus, etc.)
+        // Run with PATH that excludes external tools (bd, sb, etc.)
         const minimalPath = '/usr/bin:/bin';
         const r = run(['init', '--dry-run'], {
             cwd: repoDir,
