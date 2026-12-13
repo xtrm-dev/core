@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const worktree = vi.hoisted(() => vi.fn(async () => undefined));
-const codex = vi.hoisted(() => vi.fn(async () => undefined));
+const worktree = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+const codex = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
 vi.mock('../utils/worktree-session.js', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../utils/worktree-session.js')>()),
     launchWorktreeSession: worktree,
@@ -26,19 +26,19 @@ describe('--override-host-budget wiring', () => {
     it.each([
         ['pi', createPiCommand, worktree, 'pi'],
         ['claude', createClaudeCommand, worktree, 'claude'],
-    ] as const)('xt %s passes the reason to launchWorktreeSession', async (name, make, launcher, runtime) => {
-        await make().parseAsync([name === 'pi' ? 'demo' : 'demo', '--override-host-budget', 'operator: urgent'], { from: 'user' });
+    ] as const)('xt %s passes the reason to launchWorktreeSession', async (_name, make, launcher, runtime) => {
+        await make().parseAsync(['demo', '--override-host-budget', 'operator: urgent'], { from: 'user' });
         expect(launcher).toHaveBeenCalledTimes(1);
-        expect(launcher.mock.calls[0][0]).toMatchObject({ runtime, name: 'demo', overrideHostBudget: 'operator: urgent' });
+        expect(launcher.mock.calls[0]?.[0]).toMatchObject({ runtime, name: 'demo', overrideHostBudget: 'operator: urgent' });
     });
 
     it('xt codex passes the reason to launchCodexWorktreeSession', async () => {
         await createCodexCommand().parseAsync(['demo', '--override-host-budget', 'operator: urgent'], { from: 'user' });
-        expect(codex.mock.calls[0][0]).toMatchObject({ name: 'demo', overrideHostBudget: 'operator: urgent' });
+        expect(codex.mock.calls[0]?.[0]).toMatchObject({ name: 'demo', overrideHostBudget: 'operator: urgent' });
     });
 
     it('no flag means no override', async () => {
         await createPiCommand().parseAsync(['demo'], { from: 'user' });
-        expect(worktree.mock.calls[0][0].overrideHostBudget).toBeUndefined();
+        expect((worktree.mock.calls[0]?.[0] as { overrideHostBudget?: string }).overrideHostBudget).toBeUndefined();
     });
 });

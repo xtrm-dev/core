@@ -10,8 +10,8 @@ import { emitLaunchRefusal, type LaunchRuntime } from './launch-outcome.js';
  * CORE-2920: the host budget (invariant I4 of the project-management doctrine).
  *
  * A launch runs only while the host has room: memory pressure (PSI full avg10),
- * available memory, one-minute load and the number of live agent processes are all
- * inside their limits. Before this module every coordinator had to put a `gate.py`
+ * available memory and one-minute load are inside their limits, and, when the
+ * operator set `agentCap`, the number of live agents is under it. Before this module every coordinator had to put a `gate.py`
  * call in its launch command; one forgotten call risked a swap storm (2026-10-18).
  * `xt claude|pi|codex` and the specialists dispatch now run this one gate themselves
  * and refuse with the readings.
@@ -36,8 +36,13 @@ export interface HostBudgetThresholds {
     memAvailableMinGb: number;
     /** Refuse when the one-minute load average is above this value. */
     load1Max: number;
-    /** Refuse when this many agent processes already run (the new launch would pass the cap). */
-    agentCap: number;
+    /**
+     * Refuse when this many agents already run (the new launch would pass the cap). `null` means
+     * no cap: the count is still read and shown, but never refuses. The cap is OPT-IN (operator
+     * decision 2026-12-13): the fleet on a shared host runs well above the doctrine's old 18, so
+     * a default cap would refuse every launch. Set `agentCap` in the config to turn it on.
+     */
+    agentCap: number | null;
     /** Process names (`/proc/<pid>/comm`) that count as a live agent process. */
     agentComms: string[];
     /**
@@ -60,7 +65,7 @@ export const DEFAULT_HOST_BUDGET: HostBudgetThresholds = Object.freeze({
     psiFullAvg10Max: 10,
     memAvailableMinGb: 4,
     load1Max: 15,
-    agentCap: 18,
+    agentCap: null,
     agentComms: Object.freeze(['claude', 'pi', 'codex']) as unknown as string[],
     agentExcludeExePrefixes: Object.freeze(['/usr/lib/chatgpt/']) as unknown as string[],
     notApplicable: Object.freeze([]) as unknown as HostReadingName[],
@@ -150,11 +155,16 @@ export function loadHostBudgetThresholds(
         return { thresholds, warnings };
     }
     const entries = parsed as Record<string, unknown>;
-    for (const key of ['psiFullAvg10Max', 'memAvailableMinGb', 'load1Max', 'agentCap'] as const) {
+    for (const key of ['psiFullAvg10Max', 'memAvailableMinGb', 'load1Max'] as const) {
         if (!(key in entries)) continue;
         const value = positiveNumber(entries[key]);
         if (value === null) warnings.push(`${file}: ${key} must be a number >= 0; default ${thresholds[key]} in force`);
         else thresholds[key] = value;
+    }
+    if ('agentCap' in entries) {
+        const value = entries.agentCap === null ? null : positiveNumber(entries.agentCap);
+        if (entries.agentCap !== null && value === null) warnings.push(`${file}: agentCap must be a number >= 0 or null; no cap in force`);
+        else thresholds.agentCap = value;
     }
     if ('agentComms' in entries) {
         const comms = entries.agentComms;
@@ -405,7 +415,7 @@ export function evaluateHostBudget(
     }
 
     if (skipped('agents')) { /* not applicable by config */ } else if (readings.agentProcesses === null) failures.push(unavailable('agent process count', '/proc'));
-    else if (readings.agentProcesses >= thresholds.agentCap) {
+    else if (thresholds.agentCap !== null && readings.agentProcesses >= thresholds.agentCap) {
         const detail = Object.entries(readings.agentBreakdown).map(([comm, n]) => `${comm}=${n}`).join(' ');
         failures.push({
             reason: 'agent_cap',
@@ -468,7 +478,7 @@ export function formatHostBudgetRefusal(verdict: HostBudgetVerdict, subject: str
     lines.push(`  readings: ${formatReadings(verdict.readings)}`);
     lines.push(
         `  limits: psi_full_avg10<=${fmt(verdict.thresholds.psiFullAvg10Max)} mem_available>=${fmt(verdict.thresholds.memAvailableMinGb)}GiB `
-            + `load1<=${fmt(verdict.thresholds.load1Max)} agents<${fmt(verdict.thresholds.agentCap)} (config ${hostBudgetConfigPath()})`,
+            + `load1<=${fmt(verdict.thresholds.load1Max)} agents${verdict.thresholds.agentCap === null ? ': no cap (opt-in, set agentCap)' : `<${fmt(verdict.thresholds.agentCap)}`} (config ${hostBudgetConfigPath()})`,
     );
     lines.push(`  agents = live ${verdict.thresholds.agentComms.join('|')} processes of this user (minus ${verdict.thresholds.agentExcludeExePrefixes.join(', ') || 'no exclusions'}) plus in-process specialist activations`);
     if (verdict.readings.notApplicable.length > 0) lines.push(`  not applicable (config): ${verdict.readings.notApplicable.join(', ')}`);
@@ -596,6 +606,12 @@ export function gateLaunchOnHostBudget(args: {
     const decision = enforceHostBudget({ subject, overrideReason: args.overrideReason, issue: args.issue });
     for (const warning of decision.verdict.warnings) console.error(kleur.yellow(`  ! host budget config: ${warning}`));
     if (decision.verdict.skipped) console.error(kleur.dim(`  host budget not enforced: ${decision.verdict.skipped}`));
+    // One dim line when the operator's config marks a reading not applicable, so a skipped reading is
+    // never silent. It goes to stderr directly: a launcher test that captures console.error is not
+    // the audience, and the refusal text and `xt budget check` show the same fact.
+    if (decision.verdict.readings.notApplicable.length > 0) {
+        process.stderr.write(kleur.dim(`  host budget: ${decision.verdict.readings.notApplicable.join(', ')} not applicable (config), not checked\n`));
+    }
     if (decision.action === 'proceed') {
         if (decision.message) console.error(kleur.yellow(`\n${decision.message}\n`));
         return;

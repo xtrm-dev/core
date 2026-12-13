@@ -3682,9 +3682,10 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         process.exit(1);
     }
 
-    // CORE-2920: the host budget (I4). Placed after every cheap argument, placement and repository
-    // check, so an override is recorded only for a launch that goes on to create something, and
-    // before the first resource (role resolution, worktree, branch, pane) exists.
+    // CORE-2920: the host budget (I4). Placed after the cheap argument, placement and repository
+    // checks and before the first resource (worktree, branch, pane) exists. Role resolution runs
+    // AFTER it (it calls `sp view`), so an override can still be recorded for a launch that role
+    // resolution then refuses.
     gateLaunchOnHostBudget({ runtime, structured: structuredOutput, overrideReason: opts.overrideHostBudget, issue, name });
 
     // Resolve role up-front so we fail fast on an unknown role name before

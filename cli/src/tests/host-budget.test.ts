@@ -67,6 +67,13 @@ describe('host budget gate (CORE-2920)', () => {
         fs.rmSync(tmp, { recursive: true, force: true });
     });
 
+    /** A config that turns the opt-in agent cap on at 18 (the doctrine's old default). */
+    const cap18 = (): NodeJS.ProcessEnv => {
+        const file = path.join(tmp, 'cap18.json');
+        fs.writeFileSync(file, JSON.stringify({ agentCap: 18 }));
+        return { XTRM_HOST_BUDGET_CONFIG: file };
+    };
+
     const check = (spec: FakeProc, env: NodeJS.ProcessEnv = {}) =>
         checkHostBudget({ env: { XTRM_HOST_BUDGET_CONFIG: path.join(tmp, 'none.json'), ...env }, home: tmp, procRoot: makeProc(tmp, spec), uid, platform: 'linux' });
 
@@ -96,7 +103,7 @@ describe('host budget gate (CORE-2920)', () => {
         });
 
         it('passes exactly at the limits', () => {
-            const verdict = check({ psi: 'full avg10=10.00 avg60=0\n', memAvailableKb: 4 * GIB_KB, load: '15.00 1 1 1/1 1', comms: Array(17).fill('pi') });
+            const verdict = check({ psi: 'full avg10=10.00 avg60=0\n', memAvailableKb: 4 * GIB_KB, load: '15.00 1 1 1/1 1', comms: Array(17).fill('pi') }, cap18());
             expect(verdict.ok).toBe(true);
         });
 
@@ -119,14 +126,14 @@ describe('host budget gate (CORE-2920)', () => {
         });
 
         it('refuses when the launch would pass the agent cap, naming the count by process', () => {
-            const verdict = check({ comms: [...Array(10).fill('pi'), ...Array(8).fill('claude')] });
+            const verdict = check({ comms: [...Array(10).fill('pi'), ...Array(8).fill('claude')] }, cap18());
             expect(verdict.failures.map((f) => f.reason)).toEqual(['agent_cap']);
             expect(verdict.failures[0].reading).toContain('18 live');
             expect(verdict.failures[0].reading).toContain('pi=10');
         });
 
         it('lists every failing reading, not the first', () => {
-            const verdict = check({ psi: 'full avg10=30 avg60=0\n', memAvailableKb: GIB_KB, load: '40 1 1 1/1 1', comms: Array(20).fill('pi') });
+            const verdict = check({ psi: 'full avg10=30 avg60=0\n', memAvailableKb: GIB_KB, load: '40 1 1 1/1 1', comms: Array(20).fill('pi') }, cap18());
             expect(verdict.failures.map((f) => f.reason).sort()).toEqual(['agent_cap', 'load', 'memory_available', 'memory_pressure']);
         });
 
@@ -154,13 +161,31 @@ describe('host budget gate (CORE-2920)', () => {
         });
 
         it('the refusal text carries readings and thresholds, never a bare error', () => {
-            const verdict = check({ load: '22.5 1 1 1/1 1', comms: ['pi'] });
+            const verdict = check({ load: '22.5 1 1 1/1 1', comms: ['pi'] }, cap18());
             const text = formatHostBudgetRefusal(verdict, 'xt pi launch demo');
             expect(text).toContain('xt pi launch demo');
             expect(text).toContain('load (load1) is above the limit (reading 22.50, required <= 15)');
             expect(text).toContain('readings: psi_full_avg10=0.14 mem_available_gb=8 load1=22.50 agents=1');
             expect(text).toContain('limits: psi_full_avg10<=10 mem_available>=4GiB load1<=15 agents<18');
             expect(text).toContain('--override-host-budget');
+        });
+
+        it('the agent cap is OFF by default: 40 agents pass, the count is still shown, no limit is claimed', () => {
+            const verdict = check({ comms: Array(40).fill('pi') });
+            expect(verdict.ok).toBe(true);
+            expect(verdict.readings.agentProcesses).toBe(40);
+            expect(verdict.thresholds.agentCap).toBeNull();
+            expect(DEFAULT_HOST_BUDGET.agentCap).toBeNull();
+            const refusing = check({ load: '30 1 1 1/1 1', comms: Array(40).fill('pi') });
+            expect(refusing.failures.map((f) => f.reason)).toEqual(['load']);
+            const text = formatHostBudgetRefusal(refusing, 'x');
+            expect(text).toContain('agents: no cap (opt-in, set agentCap)');
+            expect(text).toContain('agents=40');
+        });
+
+        it('memory and load gates stay on with no agent cap', () => {
+            const verdict = check({ psi: 'full avg10=30 avg60=0\n', memAvailableKb: GIB_KB, load: '40 1 1 1/1 1', comms: Array(40).fill('pi') });
+            expect(verdict.failures.map((f) => f.reason).sort()).toEqual(['load', 'memory_available', 'memory_pressure']);
         });
 
         it('evaluateHostBudget is pure over readings', () => {
@@ -209,7 +234,7 @@ describe('host budget gate (CORE-2920)', () => {
         it('activation fan-out inside one host reaches the cap', () => {
             const proc = makeProc(tmp, { comms: ['pi'] });
             report(dir(), 1000, 17);
-            const verdict = checkHostBudget({ env: { XTRM_HOST_BUDGET_CONFIG: path.join(tmp, 'none.json') }, home: tmp, procRoot: proc, uid, platform: 'linux' });
+            const verdict = checkHostBudget({ env: cap18(), home: tmp, procRoot: proc, uid, platform: 'linux' });
             expect(verdict.failures.map((f) => f.reason)).toEqual(['agent_cap']);
             expect(verdict.failures[0].reading).toContain('activations=17');
         });
@@ -287,7 +312,7 @@ describe('host budget gate (CORE-2920)', () => {
     describe('thresholds config', () => {
         it('holds the doctrine limits by default', () => {
             const { thresholds, warnings } = loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: path.join(tmp, 'none.json') }, tmp);
-            expect(thresholds).toMatchObject({ psiFullAvg10Max: 10, memAvailableMinGb: 4, load1Max: 15, agentCap: 18 });
+            expect(thresholds).toMatchObject({ psiFullAvg10Max: 10, memAvailableMinGb: 4, load1Max: 15, agentCap: null });
             expect(warnings).toEqual([]);
         });
 
@@ -296,10 +321,22 @@ describe('host budget gate (CORE-2920)', () => {
             fs.writeFileSync(file, JSON.stringify({ load1Max: 20, agentCap: 'many', agentComms: ['pi'] }));
             const { thresholds, warnings } = loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: file }, tmp);
             expect(thresholds.load1Max).toBe(20);
-            expect(thresholds.agentCap).toBe(18);
+            expect(thresholds.agentCap).toBeNull(); // a bad value never turns the cap on
             expect(thresholds.agentComms).toEqual(['pi']);
             expect(warnings).toHaveLength(1);
             expect(warnings[0]).toContain('agentCap');
+        });
+
+        it('agentCap in the config turns the cap on; null turns it off again; a bad value leaves it off', () => {
+            const load = (value: unknown) => {
+                const file = path.join(tmp, 'cap.json');
+                fs.writeFileSync(file, JSON.stringify({ agentCap: value }));
+                return loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: file }, tmp);
+            };
+            expect(load(25).thresholds.agentCap).toBe(25);
+            expect(load(0).thresholds.agentCap).toBe(0);
+            expect(load(null)).toMatchObject({ thresholds: { agentCap: null }, warnings: [] });
+            expect(load(-3).warnings[0]).toContain('agentCap');
         });
 
         it('falls back to the defaults and warns when the file is not JSON', () => {
@@ -445,13 +482,11 @@ describe('host budget gate (CORE-2920)', () => {
         });
 
         it('an override proceeds past the gate, is logged, and the launch goes on to its next check', async () => {
-            const journal = vi.fn();
             await expect(launchWorktreeSession({ runtime: 'pi', name: 'demo', role: 'no-such-role-s2920', overrideHostBudget: 'operator: urgent' })).rejects.toThrow('exit 1');
             expect(errText()).toContain('Host budget overridden for xt pi launch demo: "operator: urgent"');
             expect(errText()).not.toContain('Host budget refuses');
             const lines = fs.readFileSync(hostBudgetOverrideLogPath(tmp), 'utf8').trim().split('\n');
             expect(JSON.parse(lines[0])).toMatchObject({ reason: 'operator: urgent', subject: 'xt pi launch demo' });
-            void journal;
         });
 
         it('an argument the launch refuses anyway records no override (the gate runs after cheap validation)', async () => {
@@ -470,6 +505,19 @@ describe('host budget gate (CORE-2920)', () => {
             await expect(launchWorktreeSession({ runtime: 'pi', name: 'demo', overrideHostBudget: 'r' })).rejects.toThrow('exit 1');
             expect(errText()).toContain('nested worktree');
             expect(fs.existsSync(hostBudgetOverrideLogPath(tmp))).toBe(false);
+        });
+
+        it('prints one dim line when the config marks a reading not applicable, and none otherwise', () => {
+            const written: string[] = [];
+            vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => { written.push(String(chunk)); return true; }) as never);
+            useConfig({ notApplicable: ['psi'] });
+            gateLaunchOnHostBudget({ runtime: 'pi', structured: false, name: 'demo' });
+            expect(written.join('')).toMatch(/host budget: psi not applicable \(config\), not checked\n$/);
+            expect(written.filter((line) => line.includes('not applicable'))).toHaveLength(1);
+            written.length = 0;
+            useConfig({});
+            gateLaunchOnHostBudget({ runtime: 'pi', structured: false, name: 'demo' });
+            expect(written.join('')).not.toContain('not applicable');
         });
 
         it('says so on stderr when the gate does not run off Linux', () => {

@@ -11,7 +11,13 @@ specialists dispatch run one gate themselves and refuse with the readings when i
 | Memory pressure | `/proc/pressure/memory`, `full avg10` | above the limit | 10 |
 | Available memory | `/proc/meminfo`, `MemAvailable` | below the limit | 4 GiB |
 | Load | `/proc/loadavg`, first field | above the limit | 15 |
-| Live agents | processes plus in-process activations (below) | at or above the cap | 18 |
+| Live agents | processes plus in-process activations (below) | at or above `agentCap` | **off** (opt-in) |
+
+### The agent cap is opt-in
+
+Operator decision 2026-12-13: the shared host runs about 29 agents, so a default cap of 18 would refuse every launch. `agentCap` is `null`
+by default: the count is read and shown in the readings line, and never refuses. Set `"agentCap": <n>` in the config to enforce it
+(a launch is refused when `n` or more agents already run; `null` turns it off again). The memory and load gates stay on.
 
 A reading that cannot be taken fails closed. The gate does not run on a host without `/proc` (not Linux); the launcher prints one line saying so.
 
@@ -32,11 +38,11 @@ activations that live specialists hosts report.
 
 A kernel without PSI has no `/proc/pressure/memory`. The gate then refuses with `reading_unavailable` and names the key that resolves it:
 `"notApplicable": ["psi"]` in the config skips that reading (also `memAvailable`, `load1`, `agents`). A skipped reading is not read and not
-evaluated; the readings line shows `n/a(config)` and the launcher prints it.
+evaluated; the readings line shows `n/a(config)`, the refusal lists it, and a passing launch prints one dim line naming it.
 
 The limits live in `DEFAULT_HOST_BUDGET` (`cli/src/core/host-budget.ts`). One optional file overrides
 them: `~/.xtrm/config/host-budget.json` (or the path in `XTRM_HOST_BUDGET_CONFIG`) with the keys
-`psiFullAvg10Max`, `memAvailableMinGb`, `load1Max`, `agentCap`, `agentComms`, `agentExcludeExePrefixes`, `notApplicable`. A bad entry keeps its default and prints a warning.
+`psiFullAvg10Max`, `memAvailableMinGb`, `load1Max`, `agentCap` (number or `null`), `agentComms`, `agentExcludeExePrefixes`, `notApplicable`. A bad entry keeps its default and prints a warning.
 
 ## Commands
 
@@ -53,8 +59,10 @@ The launch prints whether each write succeeded.
 
 ## Placement
 
-The launcher runs the gate after the cheap argument, placement and repository checks and before the first resource (role resolution, worktree,
-branch, pane). A launch refused for an unrelated reason therefore records no override.
+The launcher runs the gate after the cheap argument, placement and repository checks and before the first resource (worktree, branch, pane)
+exists. An argument the launch refuses on its own (an invalid layout, a nested worktree) therefore records no override. Later checks still run
+after the gate: role resolution (`sp view`, unknown role, coordinator checks) and, for codex, runtime and path checks. A launch that one of
+them refuses can have recorded an override first.
 
 ## Scope
 

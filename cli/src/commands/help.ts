@@ -178,8 +178,9 @@ export function createHelpCommand(): Command {
 
             blocks.push(section('HOST BUDGET (CORE-2920)', [
                 '  xt budget check [--json] [--subject <text>] [--issue <ref>] [--override <reason>]',
-                '    The gate every launch runs: PSI full avg10 <= 10, MemAvailable >= 4 GiB, load1 <= 15 and',
-                '    fewer than 18 live agents (claude|pi|codex processes plus in-process specialist activations). Exit 0 open, 1 refused.',
+                '    The gate every launch runs: PSI full avg10 <= 10, MemAvailable >= 4 GiB and load1 <= 15. A cap on live',
+                '    agents (claude|pi|codex processes plus in-process specialist activations) is OFF unless agentCap is set',
+                '    in the config. Exit 0 open, 1 refused (readings and limits printed).',
                 '  xt claude|pi|codex ... --override-host-budget "<reason>"',
                 '    Launch past a refusal; the reason goes to ~/.xtrm/state/host-budget-overrides.jsonl and, with',
                 '    --issue, to that Issue\'s Journal. XTRM_HOST_BUDGET_OVERRIDE=<reason> is the flagless form.',

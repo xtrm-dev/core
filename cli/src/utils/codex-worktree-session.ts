@@ -407,7 +407,7 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
     const mainRoot = mainGitRoot(cwd);
     if (!currentRoot || !mainRoot) fail('not_a_git_repository', 'Not inside a git repository');
     if (currentRoot !== mainRoot && !existing) fail('nested_worktree', 'Refusing to create a nested worktree from an existing worktree');
-    // CORE-2920: the host budget (I4), after the cheap argument and repository checks and before any worktree, branch or pane exists.
+    // CORE-2920: the host budget (I4), after the cheap argument and repository checks and before any worktree, branch or pane exists. Later refusals (runtime, paths) can still follow an override.
     gateLaunchOnHostBudget({ runtime: 'codex', structured, overrideReason: opts.overrideHostBudget, issue: opts.issue, name: opts.name });
 
     const slug = existing?.slug ?? opts.name ?? randomBytes(2).toString('hex');
