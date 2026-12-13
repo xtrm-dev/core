@@ -122,6 +122,7 @@ export function createPiCommand(): Command {
         .option('--no-follow', 'Do not switch the client to the placed pane (default: an interactive targeted launch follows)')
         .option('--session <name>', 'Tmux session used as the placement target')
         .option('--layout <name>', 'Tmux layout for --pane, --workers or --window-name (default: tiled)')
+        .option('--override-host-budget <reason>', 'Operator override of the host budget gate (memory pressure, available memory, load, agent cap). The reason is written to the audit log and, with --issue, to that Issue\'s Journal')
         .option('--dispatcher <participant>', 'Substrate participant to stamp as @agent_dispatcher. Default: this caller\'s SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
         .allowExcessArguments(true)
@@ -191,6 +192,7 @@ Examples:
             layout?: string;
             follow?: boolean;
             dispatcher?: string;
+            overrideHostBudget?: string;
         }) => {
             // Everything after `--` is forwarded verbatim to pi (with guards
             // enforced in the launcher). This is the primary escape hatch for
@@ -222,6 +224,7 @@ Examples:
                 layout: opts.layout,
                 follow: opts.follow === false ? false : undefined,
                 dispatcherParticipant: opts.dispatcher,
+                overrideHostBudget: opts.overrideHostBudget,
                 passthrough,
             });
         });

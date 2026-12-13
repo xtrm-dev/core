@@ -32,6 +32,7 @@ import {
     parseLiveTmuxSessionListing,
     sanitizeRuntimeVersion,
 } from '../core/launch-outcome.js';
+import { gateLaunchOnHostBudget } from '../core/host-budget.js';
 import {
     buildAgentEnv,
     chooseAttachCommand,
@@ -60,6 +61,8 @@ import {
 } from './tmux-placement.js';
 
 export interface CodexWorktreeSessionOptions {
+    /** CORE-2920: operator override of the host budget gate; the reason is journaled. */
+    overrideHostBudget?: string;
     name?: string;
     role?: string;
     issue?: string;
@@ -327,6 +330,8 @@ export async function launchCodexWorktreeSession(opts: CodexWorktreeSessionOptio
         console.error(kleur.red(`\n  ✗ ${message}\n`));
         process.exit(1);
     };
+    // CORE-2920: the host budget (I4), before any worktree, branch or pane exists.
+    gateLaunchOnHostBudget({ runtime: 'codex', structured, overrideReason: opts.overrideHostBudget, issue: opts.issue, name: opts.name });
     const optionCheck = checkStructuredLaunchOptions({
         json: structured,
         attach,

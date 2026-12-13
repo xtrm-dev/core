@@ -43,7 +43,7 @@ roster the operator sees.
 
 ## Dispatch surface (verified 2026-10-24 from `--help` and the MCP schemas)
 
-Check the host budget first (SKILL I4: `$PM_LANE_DIR/gate.py` in the launch command) and record its line in the launch entry.
+`xt claude|pi|codex` and `specialist_dispatch` run the host budget gate themselves (`xt budget check`) and refuse with the readings; add no gate call to a launch command. Record the refusal or the readings line in the launch entry.
 
 | Shape | Exact syntax | Notes |
 |---|---|---|
@@ -129,12 +129,12 @@ consult the advisor.
    (`sb issue edit <ref> --context-refs <file|json>` before attesting, naming `<goal document>#<section>`; SKILL.md "Goal").
 2. **Attest:** `sb issue attest <ref> --outcome ready --policy default --attested-by <you>`; `sb issue show <ref> --json` must show `readinessState`
    `ready`, `dispatchable` `true`.
-3. **Launch** (after the host-budget check, SKILL I4): a `worker` specialist, `specialist_dispatch {specialist: "worker", issue_ref: <ref>}`,
+3. **Launch** (the launcher runs the host budget gate, SKILL I4): a `worker` specialist, `specialist_dispatch {specialist: "worker", issue_ref: <ref>}`,
    or the next issue to a kept-alive one with `specialist_reply`. For a long-lived builder (SKILL D10), from the main checkout:
    `xt claude <name> --role worker --issue <ref> --model sonnet|opus -- --effort high` or `xt pi <name> --role worker --issue <ref>`.
    Effort defaults to medium: pass high for builders (Opus for maths and data meaning). Pi or Sonnet builder: by the contract's scrutiny (SKILL D2); a
-   pi builder needs a tight contract and a first-diff check. Refuse or queue when a cap or
-   gate fails; a new builder launch waits for the operator's word when the operator has ruled so. A start-up line "could not read <ref>" is harmless.
+   pi builder needs a tight contract and a first-diff check. Refuse or queue when the launcher
+   refuses on the budget or a per-lead cap fails; a new builder launch waits for the operator's word when the operator has ruled so. A start-up line "could not read <ref>" is harmless.
 4. **Supervise by exception:** `specialist_status` for a specialist, the pane monitor for an `xt` worker; verify claims against the live tree. A
    different scope means a new issue. When the issue closes: reap an `xt` pane by id, or keep the specialist for its role's next issue.
 
@@ -252,7 +252,7 @@ specialist does not write Jira: it proposes, and the board helper writes on that
     `xt` worker.
   - No full suite or `make ci-light` locally while other workers are live: targeted files, one at a time, under `ulimit -v 4000000` and `timeout 600`;
     hosted CI is the full-suite evidence.
-  - Before each dispatch run the host-budget gate (SKILL I4); do not dispatch when swap use rises or `full avg60` is above 5.
+  - The launcher runs the launch gate; for fan-out loops run the class gate (SKILL I4) yourself. Do not dispatch when swap use rises or `full avg60` is above 5.
   - Hosted CI shares this VPS: stagger pushes, never re-trigger with empty commits or manual dispatches while runs queue, count running CI jobs in the
     memory check.
 - Cap: SKILL I4 (host cap of 18 live agent processes while the memory gate holds; there is no per-lead cap). Quota 429: pause dispatch, tell the operator in one line. Compacting a Pi worker: `references/continuity.md`.

@@ -10,6 +10,7 @@ try { version = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), '
 
 import { createClaudeCommand } from './commands/claude.js';
 import { createPiCommand } from './commands/pi.js';
+import { createBudgetCommand } from './commands/budget.js';
 import { createCodexCommand } from './commands/codex.js';
 import { runProjectInit } from './commands/init.js';
 import { createStatusCommand } from './commands/status.js';
@@ -62,6 +63,7 @@ program.exitOverride((err) => {
 program.addCommand(createClaudeCommand());
 program.addCommand(createPiCommand());
 program.addCommand(createCodexCommand());
+program.addCommand(createBudgetCommand());
 program
     .command('init')
     .description('First-time xtrm bootstrap: machine → Claude → Pi → project')

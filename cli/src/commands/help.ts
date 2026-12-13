@@ -176,6 +176,16 @@ export function createHelpCommand(): Command {
                 '    After a shim change run xt jira setup. See docs/jira-identity.md.',
             ]));
 
+            blocks.push(section('HOST BUDGET (CORE-2920)', [
+                '  xt budget check [--json] [--subject <text>] [--issue <ref>] [--override <reason>]',
+                '    The gate every launch runs: PSI full avg10 <= 10, MemAvailable >= 4 GiB, load1 <= 15 and',
+                '    fewer than 18 live claude|pi|codex processes. Exit 0 open, 1 refused (readings and limits printed).',
+                '  xt claude|pi|codex ... --override-host-budget "<reason>"',
+                '    Launch past a refusal; the reason goes to ~/.xtrm/state/host-budget-overrides.jsonl and, with',
+                '    --issue, to that Issue\'s Journal. XTRM_HOST_BUDGET_OVERRIDE=<reason> is the flagless form.',
+                '    Limits: ~/.xtrm/config/host-budget.json (XTRM_HOST_BUDGET_CONFIG). See docs/host-budget.md.',
+            ]));
+
             blocks.push(section('AGENT IDENTITY (GITHUB APPS)', [
                 '  xt identity env [--json]',
                 '    Print this session\'s git author env and role (CORE-2525/2528).',

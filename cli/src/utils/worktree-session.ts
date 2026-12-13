@@ -28,6 +28,7 @@ import {
     sanitizeRuntimeVersion,
     type LaunchPlacement,
 } from '../core/launch-outcome.js';
+import { gateLaunchOnHostBudget } from '../core/host-budget.js';
 import {
     buildSessionIdentityEnv,
     resolveCurrentTmuxSessionIdentity,
@@ -206,6 +207,8 @@ export async function assignIssueToRuntime(
 
 export interface WorktreeSessionOptions {
     runtime: 'claude' | 'pi';
+    /** CORE-2920: operator override of the host budget gate; the reason is journaled. */
+    overrideHostBudget?: string;
     name?: string;
     role?: string;
     issue?: string;
@@ -3481,6 +3484,10 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         console.error(kleur.dim('\n  Override (at your own risk): XTRM_SKIP_RUNTIME_COMPAT=1\n'));
         process.exit(1);
     }
+
+    // CORE-2920: the host budget (I4). A launch the host cannot carry is refused here, before any
+    // worktree, branch or pane exists; the readings and limits are in the refusal.
+    gateLaunchOnHostBudget({ runtime, structured: structuredOutput, overrideReason: opts.overrideHostBudget, issue, name });
 
     // Expand --subordinate before anything else so the rest of the launcher
     // only ever sees ordinary newSession/attach/parent flags.
