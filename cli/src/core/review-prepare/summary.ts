@@ -9,7 +9,7 @@ function isNotRun<T>(step: StepResult<T>): step is NotRun {
 }
 
 function cell(text: string | number | null): string {
-    return String(text ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+    return String(text ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 10) : '-');

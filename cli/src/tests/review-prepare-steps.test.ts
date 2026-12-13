@@ -405,3 +405,24 @@ describe('redaction', () => {
         expect(redactDeep({ a: ['/work/repo/x', 3, null] }, roots)).toEqual({ a: ['<repo>/x', 3, null] });
     });
 });
+
+describe('summary table cells', () => {
+    it('escapes the backslash before the pipe so a name cannot break out of a table row', async () => {
+        const { renderSummary } = await import('../core/review-prepare/summary.js');
+        const bundle = {
+            schema: 'xt.review.bundle/1', generated_at: 'now', tool: { name: 'xt review prepare', version: null },
+            subject: { mode: 'range', repo: null, pr: null, title: null, url: null, state: null, base: SHA_A, head: SHA_B, merge_base: SHA_A },
+            diff: { status: 'not_run', reason: 'x' },
+            steps: {
+                ci: { status: 'not_run', reason: 'x' }, ocr: { status: 'not_run', reason: 'x' },
+                impact: { status: 'not_run', reason: 'x' }, markers: { status: 'not_run', reason: 'x' },
+                dead_code: {
+                    status: 'ok', tools: [], findings: [{ tool: 'knip', language: 'typescript', kind: 'unused_export', name: 'a\\|b', file: 'f.ts', line: 1, detail: null }],
+                    findings_truncated: 0, orphans: [], orphans_method: null, orphans_not_run: 'x',
+                },
+            },
+        } as unknown as Parameters<typeof renderSummary>[0];
+        // name is: a \ | b  ->  cell is: a \\ \| b (backslash doubled, then the pipe escaped)
+        expect(renderSummary(bundle)).toContain('| knip | unused_export | ' + ['a', '\\\\', '\\|', 'b'].join('') + ' |');
+    });
+});
