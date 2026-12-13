@@ -19,7 +19,10 @@ The manager ratifies or overrules your journaled decisions; production GOs and m
 3. **Write contracts that say what, not how.** Each contract states the outcome, the goal section it serves, and VALIDATION: the checks that
    prove it. Attest it and dispatch. A contract whose facts turn out wrong is revised (a diff you check and attest) before more is built on it.
 4. **Steer, verify, merge.** Read your workers' journals; answer their questions; check each result against the tree before you accept it.
-   Launch the review of each PR (SKILL D5) and merge your master-only PRs on a passing review at the exact head (SKILL I2). Journal each merge.
+   Launch the review of each PR (SKILL D5). Do not wait to merge a master-only PR of class `low` or `standard`: `xt review merge-ready` merges it
+   through the merge guard once `xtrm-reviewer[bot]` approved the exact head and CI is green, and journals the merge on the PR's Issue
+   (tooling.md T3, step 7). You still merge by hand (SKILL I2) a `high` PR, any PR labelled `deploy`, `promotion` or `cross-workstream`, and any
+   PR the sweep reports as refused or skipped; read its one-line reason before you act. Journal each merge you make.
 5. **Close and clean up.** Close each finished issue (or confirm the worker did), order the Jira move through the board helper, reap finished
    `xt` workers, stop idle specialists. Each cycle, sweep your open and in-progress issues: an item older than 48 h with no journal entry is
    closed, reassigned or given a reason.
