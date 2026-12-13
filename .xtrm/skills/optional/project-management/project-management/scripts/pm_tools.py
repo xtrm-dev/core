@@ -28,32 +28,32 @@ COMMON = [
     "sb help <group>: before a sb verb you have not used this session",
 ]
 SPECIALISTS = (
-    "specialists: a tool call, not the default; only for a measured context overload, real parallelism, black-box verification, permission isolation or an own tool set, with its rule-1 letter (SKILL.md rule 1) -> specialist_list, specialist_dispatch "
+    "specialists: roles you call when they add what your own loop cannot (a fresh context, parallel work, an independent check, different permissions; SKILL D1) -> specialist_list, specialist_dispatch "
     "{specialist, issue_ref}; give a kept-alive one its next issue with specialist_reply; stop it with specialist_stop_activation "
     "when its role has no queued work"
 )
 CARDS = {
     "manager": [
-        "lead journals: once per hourly cycle -> sb journal since <ref> <seq>; rule in one batched message per lead, or none; "
-        "never ask for status, never acknowledge (rule 40)",
+        "lead journals: each cycle (about hourly; a blocker addressed to you is answered when it arrives) -> sb journal since <ref> <seq>; "
+        "one batched message per lead carries your rulings (SKILL D4)",
         f"route_target.py: address peers by role -> python3 {PACK}/project-management/scripts/route_target.py --team",
         "pm_question.py: a question for the operator -> pm_question.py add --ref <ref> --q <text> --rec <text>",
         "pm_park.py: memory relief -> stop idle specialists first, then park waiting leads; pm_park.py list shows what is parked "
-        "and its wake (rule 57)",
+        "and its wake (references/continuity.md, \"Park and wake\")",
         SPECIALISTS,
     ],
     "lead": [
         "decide and journal: a decision, merge or status goes to your journal (decision, result); message the manager only "
-        "for what cannot wait an hour (rule 40)",
-        SPECIALISTS + "; keep one pr-reviewer open per PR family: every new head and every PARTIAL fix goes to the same reviewer as a delta review (rule 44)",
-        "merge: your master-only PRs after the rule-44 review, gh pr merge --match-head-commit <sha> with the memory gate (rule 49)",
+        "when it must act or decide soon (SKILL D4)",
+        SPECIALISTS + "; keep one pr-reviewer per PR family: every new head and every PARTIAL fix goes to the same reviewer as a delta review (SKILL D5)",
+        "merge: your master-only PRs after the review at the exact head, gh pr merge --match-head-commit <sha> with the memory gate (SKILL I2, D6)",
         "route_target.py --team: another lead's session name for a cross-workstream question",
         "pm_park.py park: next step over ~2 h away -> tell the manager, hand off, then pm_park.py park <name> --ref <ref> "
-        "--role lead (--at <UTC> | --check '<cmd>' --deadline <UTC>) --self --manager-told (rule 57)",
+        "--role lead (--at <UTC> | --check '<cmd>' --deadline <UTC>) --self --manager-told (references/continuity.md, \"Park and wake\")",
     ],
     "worker": [
-        "your contract: sb issue show <ref>; journal each milestone; close with a result (rule 54)",
-        "probes named in your VALIDATION: dispatch them and put the activation ids in your result; work in your own loop otherwise (rules 1, 52)",
+        "your contract: sb issue show <ref>; journal each milestone; close with a result (SKILL D3)",
+        "checks named in your VALIDATION: run them and put any activation ids in your result; work in your own loop otherwise (SKILL D1, D3)",
     ],
     "board_helper": [
         "post-guard.py: every Jira comment -> post-guard.py <KEY> <file> --run <WORD> [--mention-first]",

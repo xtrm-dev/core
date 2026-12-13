@@ -1,7 +1,7 @@
 # Launching: agents as windows in the project's session
 
-Mechanics only: launch syntax, liveness, reaping, specialists, limits. Who launches what and when: SKILL.md "Who does what", `references/manager.md`
-§0, `references/lead.md` §7.
+Mechanics only: launch syntax, liveness, reaping, specialists, limits. Who launches what and when: SKILL.md "Roles" and the defaults D1, D2 and D10, `references/manager.md`,
+`references/lead.md`.
 
 ## Tmux placement
 
@@ -43,12 +43,12 @@ roster the operator sees.
 
 ## Dispatch surface (verified 2026-10-24 from `--help` and the MCP schemas)
 
-Run the budget preflight first (SKILL.md rule 2) and record its line in the launch entry.
+Check the host budget first (SKILL I4: `$PM_LANE_DIR/gate.py` in the launch command) and record its line in the launch entry.
 
 | Shape | Exact syntax | Notes |
 |---|---|---|
-| **Worker** | `specialist_dispatch {specialist: "worker", issue_ref}`; next issue of its role: `specialist_reply` / `specialist_resume` | A build that needs its own issue and context (SKILL.md rule 1); kept alive and reused; no pane. Stop with `specialist_stop_activation` when its role has no queued work. |
-| **PR review** | `specialist_dispatch {specialist: "pr-reviewer", issue_ref[, model_override]}`; new head, PARTIAL fix, next PR of the family: `specialist_reply` | Rule 44. Claude through `claude-bridge` (Opus by `model_override`) for substantive code; `model_override` to the `opencode-go` or `commandcode` DeepSeek model for docs, guide text, CI-config one-liners, dependency bumps. One reviewer open per PR family; a delta review always goes to the same reviewer. |
+| **Worker** | `specialist_dispatch {specialist: "worker", issue_ref}`; next issue of its role: `specialist_reply` / `specialist_resume` | A build that needs its own issue and context (SKILL D1, D10); kept alive and reused; no pane. Stop with `specialist_stop_activation` when its role has no queued work. |
+| **PR review** | `specialist_dispatch {specialist: "pr-reviewer", issue_ref[, model_override]}`; new head, PARTIAL fix, next PR of the family: `specialist_reply` | SKILL D5. Claude through `claude-bridge` (Opus by `model_override`) for substantive code; `model_override` to the `opencode-go` or `commandcode` DeepSeek model for docs, guide text, CI-config one-liners, dependency bumps. One reviewer open per PR family; a delta review always goes to the same reviewer. |
 | `xt claude` worker | `xt claude <name> --model sonnet\|opus --prompt '/<skill> ... /goal ...' -- --effort low\|medium\|high\|xhigh\|max` | Effort goes after `--`. `--thinking` is dropped with a warning. |
 | worker role (`xt`) | `xt claude\|pi <name> --role worker --issue <ref> [--model sonnet\|opus] [-- --effort high]` | `~/.specialists/user/worker.specialist.json` (MMD-3200). Loads this skill and using-specialists at turn 1; Claude default `sonnet`, pi default DeepSeek V4.1 Flash. `--issue` is the prompt. |
 | `xt pi` worker | `xt pi <name> --model <provider/id> --thinking off\|minimal\|low\|medium\|high\|xhigh --prompt '/skill:<name> ... /goal ...'` | Default `deepseek/deepseek-v4.1-flash` (provider `commandcode`), thinking high; never Muse Spark (it stops mid-task, operator 2026-10-30). `--skill <name>` repeats. |
@@ -61,7 +61,7 @@ Run the budget preflight first (SKILL.md rule 2) and record its line in the laun
 
 **Roles on Claude: pin the model (fri30-coord, 2026-10-31, MMD-3200).** `xt claude --role <role>` takes system prompt and model from
 `sp view <role> --raw --surface claude`; the first user message comes from `sp render-task`.
-- `~/.config/specialists/user.json` sets most roles to `commandcode/deepseek/...` (rule 30) and cannot set `surface_models`; the `xt` foreign-model
+- `~/.config/specialists/user.json` sets most roles to `commandcode/deepseek/...` and cannot set `surface_models`; the `xt` foreign-model
   guard lacks `commandcode`, so Claude refuses the model at turn 1.
 - Neither `xt` nor `sp` has an inline system-prompt flag (`xt` rejects `--system-prompt` and `--append-system-prompt` after `--`); write one with
   `sp edit <role> --set specialist.prompt.system _ --file <f>`.
@@ -99,7 +99,7 @@ The values are advisory: they never authorize a claim, a merge, a release or a p
 
 ## Launch
 
-- **Code mode (TRIAL, operator 2026-12-02; SKILL.md rule 39):** start Claude sessions with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the
+- **Code mode (TRIAL, operator 2026-12-02; SKILL D9):** start Claude sessions with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the
   pane's environment: `xt` forwards only four names (`LAUNCH_FORWARDED_ENV`), so a prefix on `xt claude` does not arrive. Set it in the `env` block of
   the Claude settings the pane reads, or `export` it in the pane before `claude`, and check `echo $CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`; the session loads `/codemode`. Pi has its own code-mode cell; batching
   discipline is the same on both.
@@ -114,32 +114,31 @@ The values are advisory: they never authorize a claim, a merge, a release or a p
   `xt claude <name> --prompt '<skills> Resume CORE-2401 and follow its contract. Report with SendMessage and journal on your issue. /goal ...'`
 - Verify after launch: `tmux list-windows -t "$S" -F '#{window_name} #{pane_id}'`, then the worker's first journal entry shows
   `participantId = <name>` (`sb journal latest <ref> --json`).
-- Address a peer by role or session name (`scripts/route_target.py`, SKILL.md "Who does what"), never by socket path. Address a forked session by
+- Address a peer by role or session name (`scripts/route_target.py`, SKILL.md "Roles"), never by socket path. Address a forked session by
   its full marked name (including `⑂`) and keep the Substrate journal as backup: a bare name can reach the offline original.
 
 ### Dispatch a builder (worker role)
 
-One issue per task, one contract per scope (SKILL.md rules 3, 37); the worker reads `references/worker.md` first and may coordinate specialists and
+One issue per task, one contract per scope (SKILL D3); the worker reads `references/worker.md` first and may coordinate specialists and
 consult the advisor.
 1. **Contract** (the issue is the prompt; a restart resumes from `sb issue resume <ref>`; no `briefs/` folder):
    `sb issue create --project <id> --title <t> --kind task --parent <ref> --scrutiny LOW|MEDIUM|HIGH|CRITICAL --contract <file>`; `validation` is
    `{check}` objects, `output` `{artifact}` objects. The contract is the prompt, so it names files, the branch base (`origin/master`), the tests to
-   run and the stop conditions. OUTPUT follows SKILL.md "The rule: two systems, bound files": rulings and reviews go into the journal (`--semantic`)
+   run and the stop conditions. OUTPUT follows `references/substrate.md` "Two systems, bound files": rulings and reviews go into the journal (`--semantic`)
    and a Jira comment text; a durable document is committed and bound. CONTEXT names the part of the common goal the issue serves
-   (`sb issue edit <ref> --context-refs <file|json>` before attesting, naming `<goal document>#<section>`; SKILL.md rule 56).
+   (`sb issue edit <ref> --context-refs <file|json>` before attesting, naming `<goal document>#<section>`; SKILL.md "Goal").
 2. **Attest:** `sb issue attest <ref> --outcome ready --policy default --attested-by <you>`; `sb issue show <ref> --json` must show `readinessState`
    `ready`, `dispatchable` `true`.
-3. **Launch** (after the rule 2.2 preflight, with the rule-1 letter): a `worker` specialist, `specialist_dispatch {specialist: "worker", issue_ref: <ref>}`,
-   or the next issue to a kept-alive one with `specialist_reply`. Only for what SKILL.md rule 1 lists, from the main checkout:
+3. **Launch** (after the host-budget check, SKILL I4): a `worker` specialist, `specialist_dispatch {specialist: "worker", issue_ref: <ref>}`,
+   or the next issue to a kept-alive one with `specialist_reply`. For a long-lived builder (SKILL D10), from the main checkout:
    `xt claude <name> --role worker --issue <ref> --model sonnet|opus -- --effort high` or `xt pi <name> --role worker --issue <ref>`.
-   Effort defaults to medium: pass high for builders (Opus for maths and data meaning). Pi or Sonnet builder: choose per task (SKILL.md rule 40); a
+   Effort defaults to medium: pass high for builders (Opus for maths and data meaning). Pi or Sonnet builder: by the contract's scrutiny (SKILL D2); a
    pi builder needs a tight contract and a first-diff check. Refuse or queue when a cap or
    gate fails; a new builder launch waits for the operator's word when the operator has ruled so. A start-up line "could not read <ref>" is harmless.
 4. **Supervise by exception:** `specialist_status` for a specialist, the pane monitor for an `xt` worker; verify claims against the live tree. A
    different scope means a new issue. When the issue closes: reap an `xt` pane by id, or keep the specialist for its role's next issue.
 
-Another role (`--role executor`) is not a worker: on Claude it MUST pass `--model sonnet|opus` or the session dies at turn 1, and its prompt carries
-the rule-37 line. A PR review follows SKILL.md rule 44.
+Another role (`--role executor`) is not a worker: on Claude it must pass `--model sonnet|opus` or the session dies at turn 1. A PR review follows SKILL D5.
 
 ### When the launch cannot find your tmux session
 
@@ -198,7 +197,8 @@ tmux capture-pane -p -t <pane-id> | tail -15
 PROMPT='Allow execution\?|y/enter: allow|Do you want to proceed|\(y/n\)|\[y/N\]|Allow project MCP'
 ```
 
-- Who answers a prompt: `references/lead.md` §7 (the operator answers destructive, privileged or unfamiliar ones).
+- Who answers a prompt: the operator answers destructive, privileged or unfamiliar ones. A lead answers a routine prompt only when the operator
+  said that class is allowed; it never approves `sudo` and never relays an approval between sessions (SKILL I5).
 
 **Monitors.** A background monitor every 30-60 s over the launcher's windows prints one line per change: `WAITING <window> | <prompt>`,
 `DONE <window>`, `DEAD <window>`, `SILENT <window> <seconds>`, keyed on pane id, state in the loop. Match a bare prompt line only (a looser pattern
@@ -216,7 +216,7 @@ Forgotten windows keep runtimes alive: ten once pushed server load to about 700.
 
 ## Specialists and AgentRun
 
-A specialist is a tool call for the cases of SKILL.md rule 1 (operator 2026-12-02; it replaced the 2026-11-17 "default for most work" ruling): one question in, the compact result schema out.
+A specialist is a role you call when it adds what your own loop cannot (SKILL D1, D10): one question in, the compact result schema out.
 
 **Specialists**
 - Dispatch through the plugin MCP, not the `sp` CLI; `specialist_status` is authoritative. Create the issue under its theme and attest it first: an
@@ -224,7 +224,7 @@ A specialist is a tool call for the cases of SKILL.md rule 1 (operator 2026-12-0
 - **Keep-alive:** a specialist that finished its issue waits; give it the next issue of its role with `specialist_reply` (it re-reads the new
   contract) or `specialist_resume`. A warm reviewer or builder skips the cold start, which for an Opus reviewer is the largest single cost, and
   a delta review needs the context of the first review. Stop it
-  with `specialist_stop_activation` when its role has no queued work; a `pr-reviewer` when its PR family is merged (rule 44).
+  with `specialist_stop_activation` when its role has no queued work; a `pr-reviewer` when its PR family is merged (SKILL D5).
 - Default specialists have no network, `gh`, tmux, ListAgents or host writes: that work goes to an `xt` worker. Exception `board-helper` (LOW +
   `execution.lease_waiver`, v1.7.0): per-Issue worktree with `gh pr view/list`, `git merge-base --is-ancestor`, `python3 scripts/jira.py` and `sb`
 reads; Jira writes only through the board helper, journal writes only on the order of the manager or the owning lead. A `board-helper`
@@ -235,7 +235,7 @@ specialist does not write Jira: it proposes, and the board helper writes on that
   on a problem; read the output file with `read`, never tail it in the turn. Delegated-agent and fusion workflows are retired (CORE-2443 M1,
   host-memory pressure).
 - After editing a definition restart the host or rename it: the loader caches.
-- A specialist counts toward the lead's agent cap (rule 2.3). Before a restart settle or stop each activation; release a stopped one's claim with
+- A specialist counts toward the host cap of live agent processes (SKILL I4). Before a restart settle or stop each activation; release a stopped one's claim with
   `sb issue release <ref> --holder specialist::<name> --activation <id>`.
 
 **AgentRun**
@@ -248,16 +248,15 @@ specialist does not write Jira: it proposes, and the board helper writes on that
 - **Host memory, not worker count, is the hard limit.** On 2026-10-18 three coordinators fanned out subagents running full test suites beside 8 pi
   workers, the databases and feeds: the VPS swap-stormed for 4 hours (load 150, 9 GB swap, memory stall 52%) until the operator killed every Claude
   process.
-  - At most 2 in-process subagents per manager or lead, 1 running tests. Subagents die with their parent: long builds belong in a specialist or an
+  - In-process subagents count toward the host budget (SKILL I4); at most one runs tests at a time. Subagents die with their parent: long builds belong in a specialist or an
     `xt` worker.
   - No full suite or `make ci-light` locally while other workers are live: targeted files, one at a time, under `ulimit -v 4000000` and `timeout 600`;
     hosted CI is the full-suite evidence.
-  - Before each dispatch run the preflight and the class gate (rule 2.2); do not dispatch when swap use rises or `full avg60` is above 5.
+  - Before each dispatch run the host-budget gate (SKILL I4); do not dispatch when swap use rises or `full avg60` is above 5.
   - Hosted CI shares this VPS: stagger pushes, never re-trigger with empty commits or manual dispatches while runs queue, count running CI jobs in the
     memory check.
-- Caps: SKILL.md rule 2.3 (per lead 3 live agents; host cap 18 while the memory gate holds; once 10 processes were live while one session
-  counted 3 workers). Quota 429: pause dispatch, tell the operator in one line (rule 30). Compacting a Pi worker: `references/continuity.md`.
-- Reviewer, investigator, release or monitor roles are specialists (or `xt` workers by rule 1) with their own issue.
+- Cap: SKILL I4 (host cap of 18 live agent processes while the memory gate holds; there is no per-lead cap). Quota 429: pause dispatch, tell the operator in one line. Compacting a Pi worker: `references/continuity.md`.
+- Reviewer, investigator, release or monitor roles are specialists (or `xt` workers, SKILL D10) with their own issue.
 - Naming: a worker is `<story-key>-<slug>` (`PROJ-260-pi-runtime`): branch `xt/<name>`, window `claude-<name>` lower case, so the Jira key reaches
   branches, PRs and commits. Several projects in one config: every launch, timer and lead sets `PM_PROJECT=<name>` (`references/setup.md`, "Several
   projects"); the scripts stop rather than guess. A claim is a lease (about 15 minutes): claim with `--ttl-ms` covering the checkpoint interval, renew

@@ -11,7 +11,7 @@ description: >
 
 # Status board keeper
 
-The manager dispatches you once per hourly cycle (`project-management/references/manager.md`)
+The manager dispatches you once per hourly cycle (`project-management/references/production.md`, "Status board")
 as a Haiku subagent. Your prompt carries: the status board URL, the manager's session name and
 project epic, the checkout to run `sb` from, and this cycle's VERIFIED facts (windows done with
 their schedule event ids, live specialists with activation ids, new follow-up refs). You copy

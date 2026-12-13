@@ -1,0 +1,122 @@
+{
+ "window_utc": [
+  "2026-12-06T03:48Z",
+  "2026-12-13T03:48Z"
+ ],
+ "journal_total": 3290,
+ "journal_by_role": {
+  "other": {
+   "total": 980,
+   "participants": 193,
+   "per_participant": 5.1,
+   "kinds": {
+    "result": 327,
+    "finding": 180,
+    "note": 142,
+    "handoff": 108,
+    "decision": 104,
+    "milestone": 99,
+    "blocker": 14,
+    "checkpoint": 3,
+    "compaction": 3
+   }
+  },
+  "lead": {
+   "total": 976,
+   "participants": 12,
+   "per_participant": 81.3,
+   "kinds": {
+    "decision": 406,
+    "result": 140,
+    "finding": 125,
+    "handoff": 85,
+    "compaction": 73,
+    "note": 71,
+    "milestone": 55,
+    "checkpoint": 11,
+    "blocker": 10
+   }
+  },
+  "pr-reviewer": {
+   "total": 410,
+   "participants": 106,
+   "per_participant": 3.9,
+   "kinds": {
+    "result": 304,
+    "note": 91,
+    "finding": 15
+   }
+  },
+  "manager": {
+   "total": 300,
+   "participants": 4,
+   "per_participant": 75.0,
+   "kinds": {
+    "decision": 134,
+    "result": 53,
+    "note": 39,
+    "handoff": 22,
+    "finding": 21,
+    "compaction": 18,
+    "blocker": 5,
+    "checkpoint": 4,
+    "milestone": 4
+   }
+  },
+  "worker": {
+   "total": 232,
+   "participants": 40,
+   "per_participant": 5.8,
+   "kinds": {
+    "result": 127,
+    "finding": 41,
+    "milestone": 19,
+    "decision": 17,
+    "note": 14,
+    "checkpoint": 9,
+    "blocker": 5
+   }
+  },
+  "board-helper": {
+   "total": 220,
+   "participants": 7,
+   "per_participant": 31.4,
+   "kinds": {
+    "note": 134,
+    "result": 53,
+    "finding": 24,
+    "blocker": 3,
+    "handoff": 3,
+    "decision": 2,
+    "milestone": 1
+   }
+  },
+  "(none)": {
+   "total": 156,
+   "participants": 1,
+   "per_participant": 156.0,
+   "kinds": {
+    "finding": 54,
+    "note": 32,
+    "handoff": 30,
+    "decision": 19,
+    "result": 13,
+    "milestone": 8
+   }
+  },
+  "reviewer": {
+   "total": 16,
+   "participants": 13,
+   "per_participant": 1.2,
+   "kinds": {
+    "result": 16
+   }
+  }
+ },
+ "activations": {
+  "pr-reviewer:settled": 3,
+  "worker:settled": 1,
+  "worker:failed": 1,
+  "pr-reviewer:failed": 13
+ }
+}

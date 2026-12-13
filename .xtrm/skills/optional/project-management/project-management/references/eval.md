@@ -1,6 +1,8 @@
 # Eval: ten reference coordination tasks, each run twice
 
-Read before and after any change to `SKILL.md`, a role reference or a role prompt (SKILL.md rule 18, "Evals"). Source: operator 2026-12-02 and the
+**Retired 2026-12-12** (operator decision: no eval runs; too costly). A doctrine change is now measured from existing data one week before and
+after install (`SKILL.md`, "Changing this doctrine"). This file stays as history; the rule numbers in it are v1 ids (`references/instructions.md`,
+"v1 rule numbers"). It was read before and after any change to `SKILL.md`, a role reference or a role prompt (v1 rule 18, "Evals"). Source: operator 2026-12-02 and the
 article "Building agents: when to fold subagents into your main agent loop" (claude.com, 2026-10-22): a small end-to-end eval comes first; each task
 runs more than once, because a regression showed in 1 of 2 runs; change one thing at a time and keep what holds.
 

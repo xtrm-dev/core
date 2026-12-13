@@ -2,7 +2,8 @@
 
 Standard handover between two managers of one project. It is autonomous: the outgoing manager launches its successor itself, the successor reaps
 the outgoing, and no operator word is needed. The outgoing feeds its lessons back into this skill before it leaves. Leads rotate the same way with
-the launch role `lead` (`references/lead.md` §8); the board helper's successor launches as `board-helper`; workers rotate by SKILL.md rule 35.
+the launch role `lead` (`references/continuity.md`, "Lead rotation"); the board helper's successor launches as `board-helper`; workers rotate at 24 h
+when their scope outlasts it (`references/worker.md`, "Lifecycle").
 
 ## 0. When, and settle (outgoing)
 
@@ -14,7 +15,7 @@ context percentage (operator, 2026-10-31, MMD-2331 seq 1913; `continuity.md`).
 
 ## 1. Collect reports before any restart (from the journals; ask only for what is missing)
 
-Read each lead's and helper's journal for state and open items; ask one batched question only for what the journal lacks (rule 40). Expected
+Read each lead's and helper's journal for state and open items; ask one batched question only for what the journal lacks (SKILL D4). Expected
 there, as `finding` or `handoff` entries on their own issues, never a file:
 - Each lead: workstream state, open PRs and merge-ready records, open questions, its live agents (panes and specialist activations).
 - Board helper: stale-date and zero-comment windows, open PRs without a window, hygiene JQL rows, operator comments still unanswered.
@@ -29,7 +30,7 @@ Record each lesson as a `finding` or `decision` on the epic; draft as scratch un
 
 ## 3. Write the handoff (outgoing)
 
-- Never hand over a stale board: apply every ruling to the Jira windows and Substrate issues before the `handoff` entry (SKILL.md rule 40).
+- Never hand over a stale board: apply every ruling to the Jira windows and Substrate issues before the `handoff` entry (SKILL D6).
 - The `handoff` entry on the epic is the handover: verified state, decisions, run sheet, cron prompts verbatim (summaries lose preconditions),
   monitors, open windows with pane ids and issue refs, a team table (pane id, session name, role, runtime and model, issue, task, reap condition).
   Name every new pane in it the moment it launches.

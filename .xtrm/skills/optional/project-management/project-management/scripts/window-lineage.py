@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-window lineage check (project-management rule 41).
+"""Pre-window lineage check (project-management SKILL I1; references/production.md 1.4).
 
 Usage: window-lineage.py [--repo DIR] (--service KEY | --paths P [P ...]) [--vehicle SHA] [--term WORD ...] [--project ID]
 

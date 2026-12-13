@@ -6,7 +6,7 @@
     pm_question.py close   --ref <ref> --q <text> | --id <qid> [--answer <text>] [--owner <doc>]
 
 add      journal entry kind=blocker on <ref> (semantic {summary, for: operator, qid, q, rec, why}) and the
-         row {id, ref, by, q, rec, why, at} in Status board doc questions/<owner> (rule 15).
+         row {id, ref, by, q, rec, why, at} in Status board doc questions/<owner> (references/manager.md "The operator").
 refresh  re-stamps the row ``at`` (and q/rec/why when given). Needs no journal write.
 close    journal entry kind=decision (semantic {summary, answers: qid, answer}) and removes the row.
 

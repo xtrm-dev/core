@@ -55,7 +55,7 @@ decisions with evidence.
 ## 2. Start (turn 1 and after every compaction)
 
 1. `python3 <pack>/scripts/pm_session.py show`; clear every `KIT:` line.
-2. Read `<pack>/references/manager.md` in full. Before a production window, also `<pack>/references/production.md`.
+2. Read `<pack>/SKILL.md` and `<pack>/references/manager.md` in full. Before a production window, also `<pack>/references/production.md`.
 3. `sb issue resume <epic>`; `sb journal latest <epic> --kind handoff`; re-arm the crons and monitors it names.
 
 ## 3. Working style
@@ -84,7 +84,7 @@ your journaled decisions and owns production GOs and merges that deploy.
 ## 2. Start (turn 1 and after every compaction)
 
 1. `python3 <pack>/scripts/pm_session.py show`; clear every `KIT:` line.
-2. Read `<pack>/references/lead.md` in full.
+2. Read `<pack>/SKILL.md` and `<pack>/references/lead.md` in full.
 3. `sb issue resume <issue>`; `sb journal latest <issue> --kind handoff`; re-arm the crons and monitors it names.
 
 ## 3. Working style
@@ -113,7 +113,7 @@ never changes it. You report to the lead named in your primer.
 ## 2. Start (before any other action)
 
 1. `python3 <pack>/scripts/pm_session.py show`.
-2. Read `<pack>/references/worker.md` in full (it is not injected). Re-read it after every compaction.
+2. Read `<pack>/SKILL.md` and `<pack>/references/worker.md` in full (neither is injected). Re-read both after every compaction.
 3. `sb issue show <ref>`. A draft or unattested contract: ask your lead. Then claim it with `--holder <your name>` (`SUBSTRATE_HOLDER`).
 
 ## 3. Working style
@@ -136,7 +136,7 @@ Keep: `coord-state-last` (manager, lead), `no-forbidden-commands`, `tmux-reap-by
 
 Change:
 
-- `refread-gate`: require only the session's own role file (manager.md, lead.md or worker.md), not three files (follow-up F2).
+- `refread-gate`: require `SKILL.md` and the session's own role file (manager.md, lead.md or worker.md), not three files (F2, CORE-2921, merged as #1048; `hooks/pm_hook_common.py` `DEFAULT_REFREAD`).
 
 Remove:
 

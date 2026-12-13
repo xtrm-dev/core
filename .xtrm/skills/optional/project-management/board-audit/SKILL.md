@@ -177,10 +177,10 @@ Every cycle (default every 30 min; the manager sets the interval in the helper's
    board effects are applied only within a class the manager allowed in writing; everything else is a
    proposal. Own PR-link timeline comments advance the cursor and are never self-flagged.
 6. **Cycle report** every 2 h as a `result` journal entry on the helper's issue, which the manager reads at its
-   hourly cycle; no message (project-management rule 40). The lane file `$PM_LANE_DIR/CYCLE-<HHMM>Z.md`, stamped from `date -u` in the same
+   hourly cycle; no message (project-management SKILL D4). The lane file `$PM_LANE_DIR/CYCLE-<HHMM>Z.md`, stamped from `date -u` in the same
    command, is state the scripts read, not the record): counts per check, rows needing action, fixes
    applied with old->new, comments needing a decision. A clean cycle is one line.
-   Message the owning lead (or the manager, for an item with no workstream) only by project-management rule 40: a routed operator decision,
+   Message the owning lead (or the manager, for an item with no workstream) only by project-management SKILL D4: a routed operator decision,
    a defect that changes a window within 2 h, a production anomaly or a data-correctness finding. Confirmations of ordered writes,
    self-corrections and instrument changes go to the journal and the next cycle report, not to messages. The
    orderer orders by intent; you word the Jira text in plain language unless the order says "verbatim".
@@ -196,7 +196,7 @@ Every cycle (default every 30 min; the manager sets the interval in the helper's
    write nothing without that word — no Jira transition, no Substrate close, no comment. This sweep is the
    only path by which a closed Substrate issue or a result-bearing open issue reaches a Jira Done row.
 
-Rule 53 (project-management): every Jira ticket order you receive must use the /planning sections in
+SKILL I6 (project-management; v1 rule 53): every Jira ticket order you receive must use the /planning sections in
 plain words (PROBLEM, SUCCESS, SCOPE, NON_GOALS, CONSTRAINTS, VALIDATION, OUTPUT, SCRUTINY). When an order
 lacks one, tell the orderer (lead or manager) before acting; do not infer the missing section.
 

@@ -1,7 +1,14 @@
 # project-management doctrine v2 (draft, CORE-2905)
 
-Status: draft for the operator's review. Nothing here is installed. The live pack is
-`.xtrm/skills/optional/project-management/project-management/` and the live role prompts are `~/.specialists/user/{manager,lead,worker}.specialist.json`.
+Status: installed by CORE-2923 (pack version 2.0.0). This directory keeps the draft, the review page, the baseline and the role specs; the live
+pack is `.xtrm/skills/optional/project-management/project-management/` and the live role prompts are
+`~/.specialists/user/{manager,lead,worker}.specialist.json`, deployed from `specs/` (see `specs/DEPLOY.md`).
+
+The installed pack differs from this draft in three ways, and in nothing else (checked with `diff` at install, CORE-2923): (1) pointer text:
+`SKILL.md`, `references/manager.md` and `references/lead.md` cite issue refs (SPECIALISTS-4542, CORE-2908, CORE-2909, CORE-2910, CORE-2916) and this
+README by repository path instead of `tooling.md` and `README`, which are not part of the pack; (2) `references/production.md` 8.3 and the role prompts
+carry the two-file refread gate that CORE-2921 (#1048) merged, where this draft still says three files; (3) `references/production.md` drops the
+draft's "Edits made during the move" review note. The draft files here are history and are not kept in step with the pack.
 
 ## Why
 

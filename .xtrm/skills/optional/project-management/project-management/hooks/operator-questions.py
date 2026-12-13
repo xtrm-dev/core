@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Operator-question reminder for coordinator sessions, the manager and the leads (project-management rule 15, XTRM-763).
+"""Operator-question reminder for coordinator sessions, the manager and the leads (project-management, XTRM-763; references/manager.md "The operator").
 
-A coordinator asks the operator a question in chat and forgets it: rule 15 says a pending
+A coordinator asks the operator a question in chat and forgets it: a pending
 operator item is a Status board ``questions`` row, refreshed when N turns pass without an answer.
 This hook enforces it:
 
@@ -373,7 +373,7 @@ def jira_hint(q: dict, ref_default: str) -> str:
 
 def build_reminder(items: list[tuple[dict, str]], owner: str, turns: int, ref_default: str, more: int = 0) -> str:
     lines = ["[operator-questions] %d turns without an operator reply. Open question(s) with no current Status board row "
-             "(doc questions/%s, rule 15):" % (turns, owner)]
+             "(doc questions/%s):" % (turns, owner)]
     for n, (q, status) in enumerate(items, 1):
         verb = "refresh the stale row" if status == "stale" else "file the row"
         lines.append("%d. %s  (id %s)\n   %s: %s%s%s" % (n, q["q"], q["qid"], verb, command_for(q, status, ref_default),
@@ -444,7 +444,7 @@ def _due_reminder(st, chat, reminded, n_turns, now, fetch, journal, payload):
     refs = question_refs(role, payload.get("cwd") or "")
     cands = list(cached_blockers(owner, refs, now, journal))
     known = {b["qid"] for b in cands}
-    # a chat question is due N turns after it was asked (rule 15: "5 turns after the ask")
+    # a chat question is due N turns after it was asked ("5 turns after the ask")
     cands += [{"qid": qid, "q": c["q"], "rec": "", "ref": ""} for qid, c in chat.items()
               if qid not in known and turns - int(c.get("turn", 0)) >= n_turns]
     cands = [q for q in cands if turns - int(reminded.get(q["qid"], -10**9)) >= n_turns]

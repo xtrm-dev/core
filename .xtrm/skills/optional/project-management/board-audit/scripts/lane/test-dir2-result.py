@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline proof for check 15 (close sweep direction two) in cycle/cycle.py.
 
-Rule 54 direction two: open Substrate issues whose NEWEST journal entry is a result. The lane reads
+v1 rule 54 (now project-management SKILL D3), direction two: open Substrate issues whose NEWEST journal entry is a result. The lane reads
 them with ONE read-only SQL query against state.db. This test builds fake state.db files in a temp
 directory (the real one is never opened) and proves the query's ordering, its counts, the memory and
 its failure modes.

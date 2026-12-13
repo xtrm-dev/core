@@ -128,7 +128,7 @@ file and a mapped launch role always win over the patterns.
 
 ### Common goal
 
-Every session of a project serves one common goal beyond its own issue (SKILL.md rule 56). The pack does not hold the
+Every session of a project serves one common goal beyond its own issue (SKILL.md "Goal"). The pack does not hold the
 goal's text; it points at where it lives and `pm_session.py show|goal` prints the pointers, which the post-compact hook
 repeats for the manager and the leads:
 - `goal_doc`: the goal document, relative to `repo_dir` (for example a PRD); its opening paragraph is quoted.
@@ -346,7 +346,7 @@ The pack ships four Claude Code hooks in `project-management/hooks/`. The operat
 |---|---|---|
 | `post_compact.py` | `SessionStart` (`compact`, `startup`) | prints the role's resume steps, then the text of `post_compact_extra`; types `post_compact_nudge_text` into the pane when `post_compact_nudge` is true |
 | `action_gate.py` | `SessionStart`, `PreToolUse` (`Bash\|Agent\|.*specialist_dispatch`), `PostToolUse` (`Read`) | blocks the `gated_commands` and `gated_tools` until the session has read its `refread_files` (reset at start and after compaction), and runs the pending-message guard |
-| `operator-questions.py` | `UserPromptSubmit`, `Stop` | optional, superseded by the `operator-desk` mod: the operator-question reminder (SKILL.md rule 15) |
+| `operator-questions.py` | `UserPromptSubmit`, `Stop` | optional, superseded by the `operator-desk` mod: the operator-question reminder (`references/manager.md`, "The operator") |
 | `promise-check.py` | `Stop` (and optionally `UserPromptSubmit` with `--event prompt`) | optional, superseded by the `operator-desk` mod: flags a promise to the operator bound to a time or event with no later `CronCreate` and no journal entry naming its key time |
 
 Checkpoints and self-compaction are not a hook: install the `breakpoint` mod (`packages/claude-breakpoint`) in Claude Code sessions (`references/continuity.md`). Operator questions and promises come from the `operator-desk` mod (`packages/claude-operator-desk`), which ports `operator-questions.py` and `promise-check.py` with reminders that ride on the next prompt instead of costing a turn; the two Python hooks still ship for a session without the mod, and `pm_check.py --hooks` no longer requires them. `scripts/remove_pm_hooks.py` removes their entries (and any `checkpoint_warn.py` one) from settings: a dry run by default, `--apply` writes the change after saving a `.bak`. A settings block that still wires `checkpoint_warn.py` points at a file that no longer exists: remove those two entries (`pm_check.py --hooks` reports them as STALE).

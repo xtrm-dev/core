@@ -1,0 +1,32 @@
+{
+ "window": [
+  "2026-12-06",
+  "2026-12-13"
+ ],
+ "merged_prs": 281,
+ "per_repo": {
+  "mercuryintelligence/darth-feedor": 11,
+  "mercuryintelligence/economic-data": 9,
+  "mercuryintelligence/infra": 50,
+  "mercuryintelligence/market-data": 107,
+  "mercuryintelligence/platform": 43,
+  "mercuryintelligence/quant": 2,
+  "mercuryintelligence/treasury-cb": 6,
+  "mercuryintelligence/website": 23,
+  "xtrm-dev/core": 11,
+  "xtrm-dev/specialists": 1,
+  "xtrm-dev/xtrm": 18
+ },
+ "review_rounds": {
+  "mean": 1.41,
+  "median": 1,
+  "p90": 3,
+  "zero_bot_reviews": 64
+ },
+ "hours_to_merge": {
+  "median": 1.3,
+  "p90": 21.8
+ },
+ "reverts_or_fix_forwards": [],
+ "errors": []
+}

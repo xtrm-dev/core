@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what wakes a Claude Code session and how much it messages others, from its transcript (rule 40).
+"""Measure what wakes a Claude Code session and how much it messages others, from its transcript (SKILL D4).
 
 Every wake re-reads the whole context, so a coordinator's cost follows its wakes and the messages it sends (each one wakes the
 receiver). This reads one transcript (JSONL) and prints, without sending anything anywhere:

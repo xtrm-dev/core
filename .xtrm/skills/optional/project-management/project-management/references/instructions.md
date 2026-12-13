@@ -20,10 +20,10 @@ A project is work of days or weeks for a team of agent sessions, run for one hum
   closes its issues.
 - A **worker** (one per issue) builds one contract and reports to its lead.
 - The **board helper** (one per project) is the only writer to Jira and the router of the operator's comments.
-- **Specialists** are agents dispatched on an issue and kept alive for the next issue of their role (`worker`, `pr-reviewer`). The default is fewer,
-  richer agents: work stays in the lead's or worker's own loop, and a specialist is a tool call for a measured context overload, real
-  parallelism, black-box verification or permission isolation (SKILL.md rule 1, operator 2026-12-02). `xt` sessions are for work that needs a pane,
-  tmux, `gh` or Jira.
+- **Specialists** are agents dispatched on an issue and kept alive for the next issue of their role (`worker`, `pr-reviewer`). A coordinator
+  splits work by judgement (SKILL D1): work stays in the session's own loop when it fits, and goes to a specialist when the part is
+  independent and parallel, needs a fresh context, needs an independent check or needs different permissions. A bounded job is a specialist; a
+  long-lived seat is an `xt` session (SKILL D10): work that needs a pane, tmux, `gh` or Jira.
 
 Everything that matters is recorded in **Substrate** (`sb`): contracts, plans, decisions, questions, evidence, closure.
 **Jira** and the **status board** (a here.now page) are views for the operator. The pack holds no data about your instance:
@@ -73,7 +73,7 @@ Launch each role like this (full syntax and checks: `references/launching.md`):
 xt claude <name> --role manager --issue <manager_issue> --model opus -- --effort high
 xt claude <epic>-<area>-lead --role lead --issue <workstream ref> --model sonnet -- --effort high
 specialist_dispatch {specialist: "worker", issue_ref}        # default; the next issue goes by specialist_reply
-xt claude|pi <story>-<slug> --role worker --issue <issue ref> [--model sonnet|opus -- --effort high]   # only by rule 1
+xt claude|pi <story>-<slug> --role worker --issue <issue ref> [--model sonnet|opus -- --effort high]   # a long-lived builder (SKILL D10)
 xt pi board-helper --role board-helper
 ```
 
@@ -99,7 +99,7 @@ Rules about role files:
   it serves (`sb issue edit <ref> --context-refs`). When work and goal disagree, the session asks: a worker asks its lead, a
   lead asks the manager, the manager asks the operator.
 - **Who keeps it current.** The manager. When the goal document changes, the manager revises the epic's SUCCESS and orders
-  the Jira epic's description from the board helper. Rule 56 in `SKILL.md`.
+  the Jira epic's description from the board helper. `SKILL.md`, "Goal".
 
 ## 5. Where things are written
 
@@ -133,7 +133,7 @@ All times are UTC, read from `date -u`.
 | 22:17 | manager | daily report: one `result` entry on the epic and one comment on the Jira epic |
 | Day boundary | manager | handover to the next day's manager (`references/handover.md`) |
 
-The manager's full daily list is `references/manager.md` §1; the lead's is `references/lead.md`.
+The manager's full daily list is `references/manager.md`, "Cadence"; the lead's is `references/lead.md`.
 
 ## 7. The life of one piece of work
 
@@ -141,13 +141,13 @@ The manager's full daily list is `references/manager.md` §1; the lead's is `ref
 |---|---|---|
 | 1. Contract | lead | `sb issue create ... --contract <file>`: problem, scope, success, validation, output; name the goal section |
 | 2. Attest | lead | `sb issue attest <ref> --outcome ready ...`; the issue must show `ready` and `dispatchable` |
-| 3. Preflight | lead | the budget line (load, memory pressure, live agents) within the caps; it goes in the journal |
-| 4. Launch | lead | a `worker` specialist (`specialist_dispatch`, or `specialist_reply` to a kept-alive one); an `xt` worker only by rule 1; the rule-1 letter in the launch entry |
+| 3. Preflight | lead | the budget line (load, memory pressure, live agents) within the host budget (SKILL I4); it goes in the journal |
+| 4. Launch | lead | a `worker` specialist (`specialist_dispatch`, or `specialist_reply` to a kept-alive one); an `xt` worker for a long-lived builder (SKILL D10); the plan is one `decision` entry (SKILL D1) |
 | 5. Claim | worker | `sb issue claim <ref> --holder <name> --ttl-ms <n>`; renew at every checkpoint |
 | 6. Build | worker | journal one fact per entry; checkpoint at each milestone |
 | 7. Receipt and PR | worker | `sb provenance dispatch` and `allocate`, then `gh pr create` with the issue marker, so the PR links to the issue |
-| 8. Review | lead | rule 44: the `pr-reviewer` kept open for the PR family (Claude for substantive code, DeepSeek for the rest), at the exact head; a delta review by the same reviewer |
-| 9. Merge | lead (master-only PR) or manager (deploys, promotion, several workstreams) | on arrival, with `--match-head-commit` and the memory gate (rule 49) |
+| 8. Review | lead | SKILL D5: the `pr-reviewer` kept open for the PR family (Claude for substantive code, DeepSeek for the rest), at the exact head; a delta review by the same reviewer |
+| 9. Merge | lead (master-only PR) or manager (deploys, promotion, several workstreams) | on arrival, with `--match-head-commit` and the memory gate (SKILL I2, D6) |
 | 10. Result and close | worker or lead | a `result` entry, then `sb issue close --outcome completed`; the close gate checks the PR link rows |
 | 11. Jira Done | board helper | moves the ticket by transition id on the lead's order |
 | 12. Reap | lead | confirm the result; keep a specialist for its role's next issue, or `tmux kill-pane -t <pane-id>` for an `xt` worker |
@@ -159,12 +159,12 @@ same-scope follow-up may stay, at most three issues).
 
 - **By role, never by a stored address.** `python3 <pack>/project-management/scripts/route_target.py manager` (or
   `board_helper`, `--team`, `--all`) prints the live session name; send to it with `SendMessage`.
-- **Worker to lead:** a decision, a blocker, a contract conflict or a scope deviation (SKILL.md rule 40). Done, merge-ready and progress go
-  to the journal; a specialist's result is its report.
-- **Lead to manager:** almost never by message. A lead decides inside its workstream and journals it; the manager reads every
-  lead journal once an hour and rules there. A message only for what cannot wait an hour: a production anomaly, a
-  data-correctness finding, a blocker the lead cannot settle, a decision due within 2 h (SKILL.md rule 40). The manager never
-  asks for status and never acknowledges. Leads settle cross-workstream questions with each other directly.
+- **Worker to lead:** a decision, a blocker, a contract conflict, a merge-ready or done report, a scope deviation (SKILL D4; `references/worker.md`).
+  Progress goes to the journal; a specialist's result is its report.
+- **Lead to manager:** the journal is the report. A lead decides inside its workstream and journals it; the manager reads every lead journal
+  each cycle (about hourly) and rules there. A message when the manager must act or decide soon: a production anomaly, a data-correctness
+  finding, a blocker the lead cannot settle, a decision due within 2 h (SKILL D4). A blocker addressed to the manager is answered when it
+  arrives. Nobody messages only to inform, acknowledge or report progress. Leads settle cross-workstream questions with each other directly.
 - **Anyone to Jira:** through the board helper, on the order of the manager or the owning lead.
 - **Operator comment to a session:** the lane's routers read new Jira comments every 5 minutes and put each decision in the
   outbox (`pending-routes.jsonl`). The board helper decides who gets it (`route-forward.py --to <name>`, default the
@@ -179,8 +179,8 @@ same-scope follow-up may stay, at most three issues).
 
 **Start and after every compaction**, every session:
 1. `python3 <pack>/project-management/scripts/pm_session.py show`. Clear every `KIT:` line.
-2. Read your role file in full: `references/manager.md`, `lead.md` or `worker.md` (managers and leads also `launching.md`).
-   The action gate blocks merges and launches until the listed references are read.
+2. Read `SKILL.md` and your role file in full: `references/manager.md`, `lead.md` or `worker.md`. The action gate blocks merges and launches
+   until both are read, and requires nothing else (CORE-2921).
 3. `sb issue resume <ref>`; `sb journal latest <ref> --kind handoff`.
 4. Re-arm monitors and crons from the latest handoff.
 
@@ -247,8 +247,9 @@ Common problems:
 
 | Read | When |
 |---|---|
-| `SKILL.md` | the doctrine: roles, the two systems, fleet rules, daily rules 14 to 56 |
+| `SKILL.md` | the doctrine: goal, roles, invariants I1 to I7, defaults D1 to D10 |
 | `references/manager.md`, `lead.md`, `worker.md` | your role, at start and after every compaction |
+| `references/production.md` | before a production GO, window, promotion or deploy merge |
 | `references/launching.md` | launch syntax, the session kit, liveness, reaping, specialists, limits |
 | `references/handover.md`, `continuity.md` | handover, compaction, resume |
 | `references/project-start.md`, `worked-example.md` | starting a project |
@@ -270,8 +271,8 @@ Common problems:
 - **Reap:** close a finished worker's pane by its id after its result is recorded.
 - **Window:** a scheduled production change, a Jira task with label `window`.
 
-## Retired rule numbers (CORE-2866, 2026-12-02)
+## v1 rule numbers
 
-SKILL.md rule numbers are stable ids; these are gone, with their content moved: 4 and 5 (pointers: `manager.md` §12, §13); 6 (superseded by rules 1 and 52);
-22 (into 31); 25 and 47 (into 54); 26 (into 2.2); 28 (into "Who does what"); 32 (into `worker.md` §4); 38 (into 30); 42 (into 40 and `manager.md` §14);
-46 (into 53). Rewritten: 1, 39, 40, 44, 52. New: 58. Superseded by rule 1 (2026-12-02): the 2026-10-30 rule 39 bullet "every launch prompt loads the specialists skill; heavy reads, test runs and investigations go to specialists" and the rule 35 note that a `model_override` to a Claude model is refused (claude-bridge allow list, 2026-11-13).
+The v1 doctrine (until 2026-12-13) numbered its rules ("rule 40", "rule 44", "rule 1"). v2 has no stable rule numbers: its ids are I1 to I7
+(invariants) and D1 to D10 (defaults) in `SKILL.md`. Journal entries, commits and PRs written before that date still cite v1 numbers; the
+mapping from each v1 id to its v2 place is `docs/plans/pm-doctrine-v2/rule-map.md` in the core repository.

@@ -622,7 +622,7 @@ def _move(key, tid, name, evidence=None):
                                        'merged on master, or being promoted to stable, says nothing about the image '
                                        'that serves traffic; the running image SHA is the only authority, and a '
                                        'ticket may be called done while its change is not live. Rule: '
-                                       'waiting-production-audit.md:8-11 and 32-41, manager.md:50-55. '
+                                       'waiting-production-audit.md:8-11 and 32-41, project-management references/production.md "Production windows". '
                                        'Do: read the running image SHA and the merge commit, paste both values into '
                                        'the comment, and pass them as JIRA_DEPLOY_EVIDENCE (or the evidence '
                                        'argument) so this check sees them.')
