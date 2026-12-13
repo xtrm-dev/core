@@ -7,7 +7,7 @@ Checks, over every .md, .py and .sh file of the pack (test files excluded):
   1. File pointers `references/x.md`, `scripts/x.py`, `hooks/x.py`, `../journal-search/SKILL.md` resolve to a file.
   2. Section pointers of the form `references/x.md` "Heading" or `references/x.md` §N resolve to a heading of that file.
   3. Doctrine ids `SKILL I<n>` / `SKILL D<n>` (and bare `I1`..`I7`, `D1`..`D10` after "SKILL") exist in SKILL.md.
-  4. Bare file names: every `*.md` name that is not a full pack path must exist somewhere in the optional pack (any skill), or be written as a
+  4. Bare file names, `README` without a path, and `docs/...` repository paths (must exist under the repository root): every `*.md` name that is not a full pack path must exist somewhere in the optional pack (any skill), or be written as a
      `docs/...` path of the core repository, or be on the EXTERNAL_MD list (files of other repositories).
   5. v1 rule ids ("rule 40", "SKILL.md rule 1", "rules 1, 52") appear only on a line or under a heading that says "v1", or in
      references/eval.md (retired, with a banner).
@@ -23,7 +23,9 @@ from pathlib import Path
 DEFAULT_PACK = Path(".xtrm/skills/optional/project-management/project-management")
 EXTERNAL = {"scripts/self-inject.sh"}  # belongs to the goal-prompt skill
 EXTERNAL_MD = {"PLAN.md", "COORDINATOR-JOURNAL.md", "audit-pack-1019.md", "DEPLOY.md", "CLAUDE.md", "AGENTS.md", "SKILL.md", "README.md"}  # DEPLOY.md: the repo's own; SKILL.md: any skill; README.md: see BARE_DENY
+EXAMPLE_PATHS = {"docs/product/PRD.md"}  # an example goal document of another project (setup.md)
 BARE_DENY = {"README.md", "tooling.md", "rule-map.md", "role-prompts.md"}  # draft-only names: must never appear bare in the pack
+REPO_PATH_RE = re.compile(r"(?<![\w/.-])(docs/[\w./-]*\w)")  # a core-repository path cited from the pack
 BARE_MD_RE = re.compile(r"(?<![\w/.-])([\w-]+\.md)\b")
 HISTORY_FILES = {"references/eval.md"}  # retired v1 file; carries v1 ids on purpose, with a banner
 FILE_RE = re.compile(r"(?<![\w/.-])((?:\.\./journal-search/)?(?:references|scripts|hooks)/[\w.-]+\.(?:md|py|sh|json)|SKILL\.md)")
@@ -53,6 +55,7 @@ def main() -> int:
     skill = (pack / "SKILL.md").read_text(encoding="utf-8")
     skill_ids = set(re.findall(r"\*\*((?:I[1-9]|D(?:10|[1-9]))) ", skill))
     heading_cache: dict[Path, list[str]] = {}
+    repo_root = next((p for p in pack.parents if (p / ".git").exists() or (p / "docs").is_dir()), pack)
     md_names = {p.name for p in pack.parent.rglob("*.md")}
 
     for f in sorted(files):
@@ -67,8 +70,11 @@ def main() -> int:
                 name = m.group(1)
                 if name in BARE_DENY or (name not in EXTERNAL_MD and name not in md_names):
                     errors.append(f"{rel}:{i}: bare file name does not resolve in the pack: {name}")
-            if re.search(r"\(README[,)]", line):
+            if re.search(r"\bREADME\b(?!\.md)", line):
                 errors.append(f"{rel}:{i}: pointer to a README that is not in the pack")
+            for m in REPO_PATH_RE.finditer(line):
+                if m.group(1) not in EXAMPLE_PATHS and not (repo_root / m.group(1)).exists():
+                    errors.append(f"{rel}:{i}: repository path does not exist: {m.group(1)}")
             for m in FILE_RE.finditer(line):
                 ref = m.group(1)
                 if "<" in ref or "*" in ref or ref in EXTERNAL:
@@ -105,7 +111,7 @@ def main() -> int:
                 continue
             files.append(f)
             for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if "v1" not in line.lower() and V1_RE.search(line):
+                if V1_RE.search(line) and not re.search(r"\bv1\b", line, re.I):
                     errors.append(f"{f.relative_to(pack.parent).as_posix()}:{i}: v1 rule id outside a history file: {V1_RE.search(line).group(0)}")
     for e in errors:
         print(e)

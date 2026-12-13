@@ -2,8 +2,8 @@
 """Build the v2 manager, lead and worker role specs (CORE-2923).
 
 Reads ../role-prompts.md (prompt.system blocks) and the current user specs, writes the three v2 specs next to this script.
-Usage: build_specs.py [--source-dir ~/.specialists/user] [--out-dir <dir>] [--pack <installed pack dir>]
-The pack path is embedded in the prompts and the files_to_watch list; it defaults to the installed pack under the current user's home.
+Usage: build_specs.py [--source-dir ~/.specialists/user] [--out-dir <dir>]
+The installed pack path under the current user's home (Path.home()) is embedded in the prompts and the files_to_watch list.
 The script never writes into the source directory unless --out-dir points there; the coordinator deploys the output after merge.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_PACK = Path.home() / ".xtrm" / "skills" / "optional" / "project-management" / "project-management"
+PACK = Path.home() / ".xtrm" / "skills" / "optional" / "project-management" / "project-management"
 VERSION = "2.0.0"
 UPDATED = "2026-12-13"
 
@@ -87,9 +87,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source-dir", default=str(Path.home() / ".specialists" / "user"))
     ap.add_argument("--out-dir", default=str(HERE))
-    ap.add_argument("--pack", default=str(DEFAULT_PACK))
     a = ap.parse_args()
-    src, out, pack = Path(a.source_dir), Path(a.out_dir), a.pack.rstrip("/")
+    src, out, pack = Path(a.source_dir), Path(a.out_dir), str(PACK)
     md = blocks((HERE.parent / "role-prompts.md").read_text(encoding="utf-8"))
     section0 = md["Shared section 0 (all three)"]
     for role in ("manager", "lead", "worker"):
