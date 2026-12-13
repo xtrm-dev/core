@@ -1,4 +1,4 @@
-import { failureReason } from './runner.js';
+import { failureReason, type Runner } from './runner.js';
 import { remainingMs, timeoutFor, type ReviewContext } from './context.js';
 import type { CheckState, CiCheck, CiFailingLog, CiStep } from './types.js';
 
@@ -9,7 +9,7 @@ const EXCERPT_CHARS = 6000;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
-interface RollupItem {
+export interface RollupItem {
     __typename?: string;
     name?: string;
     context?: string;
@@ -59,11 +59,20 @@ export function excerptFailedLog(raw: string): { excerpt: string; truncated: boo
     return { excerpt: text, truncated };
 }
 
-function requiredNames(ctx: ReviewContext): Set<string> | null {
-    if (!ctx.pr) return null;
-    const args = ['pr', 'checks', String(ctx.pr.number), '--required', '--json', 'name'];
-    if (ctx.ghRepo) args.push('--repo', ctx.ghRepo);
-    const r = ctx.run('gh', args, { cwd: ctx.repoRoot, timeoutMs: timeoutFor(ctx, 30_000) });
+/**
+ * The names of the PR's required checks. `null` means "could not be read"; an empty
+ * set means gh reported that the branch has none.
+ */
+export function readRequiredCheckNames(
+    run: Runner,
+    cwd: string,
+    pr: number,
+    repo: string | null,
+    timeoutMs: number,
+): Set<string> | null {
+    const args = ['pr', 'checks', String(pr), '--required', '--json', 'name'];
+    if (repo) args.push('--repo', repo);
+    const r = run('gh', args, { cwd, timeoutMs });
     // gh exits 1 with "no required checks reported" when the branch has none: that is a known empty set.
     if (r.status !== 0) return /no required checks/i.test(r.stderr + r.stdout) ? new Set() : null;
     try {
@@ -72,6 +81,11 @@ function requiredNames(ctx: ReviewContext): Set<string> | null {
     } catch {
         return null;
     }
+}
+
+function requiredNames(ctx: ReviewContext): Set<string> | null {
+    if (!ctx.pr) return null;
+    return readRequiredCheckNames(ctx.run, ctx.repoRoot, ctx.pr.number, ctx.ghRepo, timeoutFor(ctx, 30_000));
 }
 
 function fetchFailingLog(ctx: ReviewContext, check: CiCheck): CiFailingLog {
