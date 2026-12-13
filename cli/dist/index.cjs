@@ -68759,7 +68759,7 @@ var HOST_READING_NAMES = ["psi", "memAvailable", "load1", "agents"];
 var DEFAULT_HOST_BUDGET = Object.freeze({
   psiFullAvg10Max: 10,
   memAvailableMinGb: 4,
-  load1Max: 15,
+  load1Max: 20,
   agentCap: null,
   agentComms: Object.freeze(["claude", "pi", "codex"]),
   agentExcludeExePrefixes: Object.freeze(["/usr/lib/chatgpt/"]),
@@ -69006,7 +69006,7 @@ function evaluateHostBudget(readings, thresholds) {
       message: "load (load1) is above the limit"
     });
   }
-  if (skipped("agents")) {
+  if (skipped("agents") || thresholds.agentCap === null) {
   } else if (readings.agentProcesses === null) failures.push(unavailable("agent process count", "/proc"));
   else if (thresholds.agentCap !== null && readings.agentProcesses >= thresholds.agentCap) {
     const detail = Object.entries(readings.agentBreakdown).map(([comm, n]) => `${comm}=${n}`).join(" ");
@@ -69119,7 +69119,7 @@ function gateLaunchOnHostBudget(args) {
   const decision = enforceHostBudget({ subject, overrideReason: args.overrideReason, issue: args.issue });
   for (const warning of decision.verdict.warnings) console.error(kleur_default.yellow(`  ! host budget config: ${warning}`));
   if (decision.verdict.skipped) console.error(kleur_default.dim(`  host budget not enforced: ${decision.verdict.skipped}`));
-  if (decision.verdict.readings.notApplicable.length > 0) {
+  if (decision.verdict.readings.notApplicable.length > 0 && process.env.XTRM_HOST_BUDGET_QUIET !== "1") {
     process.stderr.write(kleur_default.dim(`  host budget: ${decision.verdict.readings.notApplicable.join(", ")} not applicable (config), not checked
 `));
   }
@@ -80851,7 +80851,7 @@ function createHelpCommand() {
     ]));
     blocks.push(section("HOST BUDGET (CORE-2920)", [
       "  xt budget check [--json] [--subject <text>] [--issue <ref>] [--override <reason>]",
-      "    The gate every launch runs: PSI full avg10 <= 10, MemAvailable >= 4 GiB and load1 <= 15. A cap on live",
+      "    The gate every launch runs: PSI full avg10 <= 10, MemAvailable >= 4 GiB and load1 <= 20. A cap on live",
       "    agents (claude|pi|codex processes plus in-process specialist activations) is OFF unless agentCap is set",
       "    in the config. Exit 0 open, 1 refused (readings and limits printed).",
       '  xt claude|pi|codex ... --override-host-budget "<reason>"',
