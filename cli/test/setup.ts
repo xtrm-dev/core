@@ -158,6 +158,7 @@ const savedEnv: Record<string, string | undefined> = {
   // CORE-2920: the launcher refuses on the host's live readings; the suite must not depend on them.
   XTRM_HOST_BUDGET_CONFIG: process.env.XTRM_HOST_BUDGET_CONFIG,
   XTRM_HOST_BUDGET_OVERRIDE: process.env.XTRM_HOST_BUDGET_OVERRIDE,
+  XTRM_HOST_BUDGET_QUIET: process.env.XTRM_HOST_BUDGET_QUIET,
 };
 
 const placementIdentityKeys = [
@@ -212,6 +213,8 @@ fsSync.writeFileSync(
   }),
 );
 process.env.XTRM_HOST_BUDGET_CONFIG = suiteBudgetConfig;
+// The suite skips every reading, so the launcher's one-line notice would land in every captured stderr.
+process.env.XTRM_HOST_BUDGET_QUIET = '1';
 
 // The guard (test/tmp-leak-guard.ts) sweeps anything this run registered but a
 // file could not remove itself: a skipped file never runs afterAll, and a

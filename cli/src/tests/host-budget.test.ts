@@ -458,6 +458,7 @@ describe('host budget gate (CORE-2920)', () => {
             process.env.PATH = saved.path;
             process.env.HOME = saved.home;
             process.env.XTRM_HOST_BUDGET_CONFIG = saved.config;
+            process.env.XTRM_HOST_BUDGET_QUIET = '1';
             vi.restoreAllMocks();
         });
 
@@ -509,6 +510,7 @@ describe('host budget gate (CORE-2920)', () => {
 
         it('prints one dim line when the config marks a reading not applicable, and none otherwise', () => {
             const written: string[] = [];
+            delete process.env.XTRM_HOST_BUDGET_QUIET;
             vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => { written.push(String(chunk)); return true; }) as never);
             useConfig({ notApplicable: ['psi'] });
             gateLaunchOnHostBudget({ runtime: 'pi', structured: false, name: 'demo' });
@@ -518,6 +520,12 @@ describe('host budget gate (CORE-2920)', () => {
             useConfig({});
             gateLaunchOnHostBudget({ runtime: 'pi', structured: false, name: 'demo' });
             expect(written.join('')).not.toContain('not applicable');
+            // XTRM_HOST_BUDGET_QUIET=1 silences the notice and nothing else.
+            written.length = 0;
+            useConfig({ notApplicable: ['psi'] });
+            process.env.XTRM_HOST_BUDGET_QUIET = '1';
+            gateLaunchOnHostBudget({ runtime: 'pi', structured: false, name: 'demo' });
+            expect(written.join('')).toBe('');
         });
 
         it('says so on stderr when the gate does not run off Linux', () => {

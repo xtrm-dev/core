@@ -38,7 +38,7 @@ activations that live specialists hosts report.
 
 A kernel without PSI has no `/proc/pressure/memory`. The gate then refuses with `reading_unavailable` and names the key that resolves it:
 `"notApplicable": ["psi"]` in the config skips that reading (also `memAvailable`, `load1`, `agents`). A skipped reading is not read and not
-evaluated; the readings line shows `n/a(config)`, the refusal lists it, and a passing launch prints one dim line naming it.
+evaluated; the readings line shows `n/a(config)`, the refusal lists it, and a passing launch prints one dim line naming it (`XTRM_HOST_BUDGET_QUIET=1` silences that line only; the test suite sets it).
 
 The limits live in `DEFAULT_HOST_BUDGET` (`cli/src/core/host-budget.ts`). One optional file overrides
 them: `~/.xtrm/config/host-budget.json` (or the path in `XTRM_HOST_BUDGET_CONFIG`) with the keys

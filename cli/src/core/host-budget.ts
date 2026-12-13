@@ -607,9 +607,9 @@ export function gateLaunchOnHostBudget(args: {
     for (const warning of decision.verdict.warnings) console.error(kleur.yellow(`  ! host budget config: ${warning}`));
     if (decision.verdict.skipped) console.error(kleur.dim(`  host budget not enforced: ${decision.verdict.skipped}`));
     // One dim line when the operator's config marks a reading not applicable, so a skipped reading is
-    // never silent. It goes to stderr directly: a launcher test that captures console.error is not
-    // the audience, and the refusal text and `xt budget check` show the same fact.
-    if (decision.verdict.readings.notApplicable.length > 0) {
+    // never silent. `XTRM_HOST_BUDGET_QUIET=1` silences this one line (the test suite sets it: every
+    // launcher test runs with all readings skipped); the refusal text and `xt budget check` still show it.
+    if (decision.verdict.readings.notApplicable.length > 0 && process.env.XTRM_HOST_BUDGET_QUIET !== '1') {
         process.stderr.write(kleur.dim(`  host budget: ${decision.verdict.readings.notApplicable.join(', ')} not applicable (config), not checked\n`));
     }
     if (decision.action === 'proceed') {
