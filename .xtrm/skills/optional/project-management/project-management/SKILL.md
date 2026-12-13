@@ -52,7 +52,7 @@ These lines are not crossed. Each names what enforces it; where no enforcer or f
   canary proves the combination (prose; no tool).
 - **I3 Jira.** Only the board helper writes Jira; every comment goes through `scripts/post-guard.py`; Substrate drives Jira status (no Automation rule or smart commit). *Why:* one writer keeps the operator's view
   consistent. *Enforced by:* `post-guard.py` for comments and `jira.py` AT-01 for attachments; other writes hold as prose until `jira.py`
-  checks the writer role (tooling.md T4, CORE-2909).
+  checks the writer role (CORE-2909).
 - **I4 Host budget.** A launch or merge runs only while the memory gate holds (PSI full avg10 <= 10, MemAvailable >= 4 GB), load1 <= 15 for
   launches, and at most 18 live agent processes on the host. Fan-out and per-item CLI loops: load1 <= 10, concurrency <= 2. Production jobs:
   memory gate, fail closed, refuse above 2 x nproc. A refused gate leaves a retry with id and deadline, or a journaled skip with the reading;
@@ -82,14 +82,14 @@ A default is what to do without a better reason. With one, depart from it and wr
   on Opus or Sonnet at effort high. Routine, well-scoped work (LOW and MEDIUM contracts, board sweeps, mechanical edits) runs on a pi flash model.
   Quant rulings and production calls: Opus. The manager picks each lead's model when it launches it: Opus for a workstream that is
   cross-repo, architectural, or mostly HIGH/CRITICAL; Sonnet otherwise. The worker's model is not a choice: the launcher reads it from the
-  contract's scrutiny (tooling.md T1); `model_override` with a `decision` entry is the exception.
+  contract's scrutiny (SPECIALISTS-4542); `model_override` with a `decision` entry is the exception.
 - **D3 Contracts say what and how to verify.** A contract states the outcome and the checks that prove it, not the steps. VALIDATION names the
   independent checks the risk calls for (references/lead.md, "Checks by risk"). The worker closes its own issue when the contract grants it, else
   its lead does; the owner orders the Jira move through the board helper the same day.
 - **D4 Journal first, wake on events.** Every message wakes its receiver, and a wake re-reads its whole context and instructions: that is
   the usage quota, not the message. So decide what your contract lets you decide and journal it; others read it on their own cycle. Send a message only when the receiver must act or decide now: a blocker, a decision due within 2 h, a production anomaly, a
   data-correctness finding, a contract conflict. On crossed messages, act on the newest. Put several questions in one message. Do not message only to inform, acknowledge or report progress. Pass refs (issue, journal seq, PR head SHA), not retellings. The manager reads every lead journal each cycle and rules there; a blocker addressed to it is answered when it arrives.
-- **D5 Reviews and second opinions.** Review depth follows the PR's risk class (tooling.md T3). Claude `pr-reviewer` for code, schema, config that changes behaviour, and agent doctrine; the DeepSeek
+- **D5 Reviews and second opinions.** Review depth follows the PR's risk class (CORE-2908). Claude `pr-reviewer` for code, schema, config that changes behaviour, and agent doctrine; the DeepSeek
   `pr-reviewer` for documentation and one-line config. One reviewer per PR family; every new head goes to the same reviewer as a delta review. The
   advisor (Opus) argues each option, not one lean; whoever decides writes their own position before reading it.
 - **D6 Land as soon as ready.** One PR per code area; a lead merges its master-only PRs on review; the manager merges what deploys, rides a
@@ -105,7 +105,7 @@ A default is what to do without a better reason. With one, depart from it and wr
 - **D10 Runtime by lifetime.** A bounded job with a contract and one result (review, probe, test, research, a LOW/MEDIUM build) is a
   specialist (`specialist_dispatch`): its lifecycle, feed and result are tracked for you. A long-lived seat that steers others or talks to the
   operator (manager, lead, board helper, a multi-day builder) is an `xt` session. Whoever launches an `xt` session closes it the cycle its
-  issue closes (`references/launching.md`, "Reaping") until the reaper does it (tooling.md T5).
+  issue closes (`references/launching.md`, "Reaping") until the reaper does it (CORE-2910).
 
 ## Changing this doctrine
 
@@ -115,4 +115,4 @@ Agents add rules far more often than they remove them (Anthropic, "The political
 - A line that a tool can enforce goes into the tool; the doctrine keeps one sentence naming it.
 - Adding a line removes or merges one. This file stays under 3k tokens; incidents live in the journal, not here.
 - Absolute words (never, must, mandatory) belong to the Invariants only. Elsewhere write the reason and the condition.
-- No eval runs. Measure a change from existing data one week before and after install (README, "How to adopt it"). The manager sweeps expired lines monthly.
+- No eval runs. Measure a change from existing data one week before and after install (`docs/plans/pm-doctrine-v2/README.md`, "How to adopt it", in the core repository). The manager sweeps expired lines monthly.

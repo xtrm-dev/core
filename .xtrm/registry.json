@@ -949,7 +949,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/test-dir2-result.py": {
-          "hash": "f20bf16dfb5afd5081bfbf6110b71f62614692b7b1d973a1ad9d5140f9f329f6",
+          "hash": "399f3a842d5d4a3babd9bd1db04eea1267ed982507f42d5436ac362f68c0f563",
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/test-unrowed-done.py": {
@@ -981,7 +981,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/SKILL.md": {
-          "hash": "bf86be23a425155379a7b7e24355db8286b0aebf78a23ff3c36eb97196c87600",
+          "hash": "f0a9f3d68b6f553837b8de088ffe53ebddde12ac7caba54b04fe0ac882874b77",
           "version": "0.15.3"
         },
         "project-management/board-audit/workflows/board-batch-verdicts-v3.json": {
@@ -1057,7 +1057,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/manager.md": {
-          "hash": "be1c28afc3792981c2743c04c773ea47476263b436b5fcda1049b3c69fa60aae",
+          "hash": "a6e0f04099612f45bd3062b63e3d6ea519cc95d0caffe4adbeba8bbfd5fd8447",
           "version": "0.15.3"
         },
         "project-management/project-management/references/production.md": {
@@ -1137,7 +1137,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/SKILL.md": {
-          "hash": "7906e4abea8eb472cb48f22e9c28299ca16c2a5aaedf26567e9b33c308db84fe",
+          "hash": "34d3c43f3e8c348119171a600da3d665d9bc2b6b7ccb66d4c08319602c10d067",
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/references/integration.md": {

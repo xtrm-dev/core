@@ -4,6 +4,9 @@ Status: installed by CORE-2923 (pack version 2.0.0). This directory keeps the dr
 pack is `.xtrm/skills/optional/project-management/project-management/` and the live role prompts are
 `~/.specialists/user/{manager,lead,worker}.specialist.json`, deployed from `specs/` (see `specs/DEPLOY.md`).
 
+The installed pack differs from this draft in pointer text only: `SKILL.md` and `references/manager.md` cite issue refs (SPECIALISTS-4542, CORE-2908,
+CORE-2909, CORE-2910) and this README by repository path instead of `tooling.md` and `README`, which are not part of the pack (review of #1052).
+
 ## Why
 
 An audit on 2026-12-12 found that the v1 doctrine tells coordinators *how* to work (how many agents, which letter justifies a split, which

@@ -7,8 +7,11 @@ Checks, over every .md, .py and .sh file of the pack (test files excluded):
   1. File pointers `references/x.md`, `scripts/x.py`, `hooks/x.py`, `../journal-search/SKILL.md` resolve to a file.
   2. Section pointers of the form `references/x.md` "Heading" or `references/x.md` §N resolve to a heading of that file.
   3. Doctrine ids `SKILL I<n>` / `SKILL D<n>` (and bare `I1`..`I7`, `D1`..`D10` after "SKILL") exist in SKILL.md.
-  4. v1 rule ids ("rule 40", "SKILL.md rule 1", "rules 1, 52") appear only on a line or under a heading that says "v1", or in
+  4. Bare file names: every `*.md` name that is not a full pack path must exist somewhere in the optional pack (any skill), or be written as a
+     `docs/...` path of the core repository, or be on the EXTERNAL_MD list (files of other repositories).
+  5. v1 rule ids ("rule 40", "SKILL.md rule 1", "rules 1, 52") appear only on a line or under a heading that says "v1", or in
      references/eval.md (retired, with a banner).
+The v1 rule id check (5) also scans the sibling skills of the pack (board-audit, status-board-keeper, journal-search).
 Exit 0 when nothing dangles, 1 otherwise.
 """
 from __future__ import annotations
@@ -19,12 +22,15 @@ from pathlib import Path
 
 DEFAULT_PACK = Path(".xtrm/skills/optional/project-management/project-management")
 EXTERNAL = {"scripts/self-inject.sh"}  # belongs to the goal-prompt skill
+EXTERNAL_MD = {"PLAN.md", "COORDINATOR-JOURNAL.md", "audit-pack-1019.md", "DEPLOY.md", "CLAUDE.md", "AGENTS.md", "SKILL.md", "README.md"}  # DEPLOY.md: the repo's own; SKILL.md: any skill; README.md: see BARE_DENY
+BARE_DENY = {"README.md", "tooling.md", "rule-map.md", "role-prompts.md"}  # draft-only names: must never appear bare in the pack
+BARE_MD_RE = re.compile(r"(?<![\w/.-])([\w-]+\.md)\b")
 HISTORY_FILES = {"references/eval.md"}  # retired v1 file; carries v1 ids on purpose, with a banner
 FILE_RE = re.compile(r"(?<![\w/.-])((?:\.\./journal-search/)?(?:references|scripts|hooks)/[\w.-]+\.(?:md|py|sh|json)|SKILL\.md)")
 SECTION_RE = re.compile(r"`?((?:references|scripts)/[\w.-]+\.md|SKILL\.md)`?\s*(?:,\s*)?(?:\(|-|:|\s)*(?:section\s+)?[\"“]([^\"”]{3,80})[\"”]")
 SYM_RE = re.compile(r"`?((?:references)/[\w.-]+\.md)`?\s*§\s*(\d+[a-z]?)")
 ID_RE = re.compile(r"\bSKILL(?:\.md)?\s+(?:\"[^\"]*\"\s+)?((?:[ID]\d+)(?:\s*[,/]\s*(?:[ID]\d+))*)\b")
-V1_RE = re.compile(r"\b[Rr]ules? \d+(?:\.\d)?\b|\brule-\d+\b")
+V1_RE = re.compile(r"\b[Rr]ules? \d{1,2}(?:\.\d)?\b|\brule-\d{1,2}\b")
 
 
 def headings(path: Path) -> list[str]:
@@ -47,6 +53,7 @@ def main() -> int:
     skill = (pack / "SKILL.md").read_text(encoding="utf-8")
     skill_ids = set(re.findall(r"\*\*((?:I[1-9]|D(?:10|[1-9]))) ", skill))
     heading_cache: dict[Path, list[str]] = {}
+    md_names = {p.name for p in pack.parent.rglob("*.md")}
 
     for f in sorted(files):
         rel = f.relative_to(pack).as_posix()
@@ -56,6 +63,12 @@ def main() -> int:
             if re.match(r"^#{1,6}\s", line):
                 heading = line
             v1_context = "v1" in line.lower() or "v1" in heading.lower()
+            for m in BARE_MD_RE.finditer(line):
+                name = m.group(1)
+                if name in BARE_DENY or (name not in EXTERNAL_MD and name not in md_names):
+                    errors.append(f"{rel}:{i}: bare file name does not resolve in the pack: {name}")
+            if re.search(r"\(README[,)]", line):
+                errors.append(f"{rel}:{i}: pointer to a README that is not in the pack")
             for m in FILE_RE.finditer(line):
                 ref = m.group(1)
                 if "<" in ref or "*" in ref or ref in EXTERNAL:
@@ -86,6 +99,14 @@ def main() -> int:
                         errors.append(f"{rel}:{i}: SKILL id does not exist: {ident}")
             if rel not in HISTORY_FILES and not v1_context and V1_RE.search(line):
                 errors.append(f"{rel}:{i}: v1 rule id outside a history file: {V1_RE.search(line).group(0)}")
+    for sibling in sorted(d for d in pack.parent.iterdir() if d.is_dir() and d != pack):
+        for f in sorted(sibling.rglob("*")):
+            if not f.is_file() or f.suffix not in {".md", ".py", ".sh"} or f.name.startswith("test_") or "node_modules" in f.parts:
+                continue
+            files.append(f)
+            for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if "v1" not in line.lower() and V1_RE.search(line):
+                    errors.append(f"{f.relative_to(pack.parent).as_posix()}:{i}: v1 rule id outside a history file: {V1_RE.search(line).group(0)}")
     for e in errors:
         print(e)
     print(f"checked {len(files)} files, {len(errors)} problem(s)")

@@ -2,7 +2,8 @@
 """Build the v2 manager, lead and worker role specs (CORE-2923).
 
 Reads ../role-prompts.md (prompt.system blocks) and the current user specs, writes the three v2 specs next to this script.
-Usage: build_specs.py [--source-dir ~/.specialists/user] [--out-dir <dir>]
+Usage: build_specs.py [--source-dir ~/.specialists/user] [--out-dir <dir>] [--pack <installed pack dir>]
+The pack path is embedded in the prompts and the files_to_watch list; it defaults to the installed pack under the current user's home.
 The script never writes into the source directory unless --out-dir points there; the coordinator deploys the output after merge.
 """
 from __future__ import annotations
@@ -13,7 +14,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PACK = "/home/dawid/.xtrm/skills/optional/project-management/project-management"
+DEFAULT_PACK = Path.home() / ".xtrm" / "skills" / "optional" / "project-management" / "project-management"
 VERSION = "2.0.0"
 UPDATED = "2026-12-13"
 
@@ -86,14 +87,15 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source-dir", default=str(Path.home() / ".specialists" / "user"))
     ap.add_argument("--out-dir", default=str(HERE))
+    ap.add_argument("--pack", default=str(DEFAULT_PACK))
     a = ap.parse_args()
-    src, out = Path(a.source_dir), Path(a.out_dir)
+    src, out, pack = Path(a.source_dir), Path(a.out_dir), a.pack.rstrip("/")
     md = blocks((HERE.parent / "role-prompts.md").read_text(encoding="utf-8"))
     section0 = md["Shared section 0 (all three)"]
     for role in ("manager", "lead", "worker"):
         d = json.loads((src / f"{role}.specialist.json").read_text(encoding="utf-8"))
         s = d["specialist"]
-        prompt = md[role.capitalize()].replace("{section 0}", section0).replace("<pack>", PACK)
+        prompt = md[role.capitalize()].replace("{section 0}", section0).replace("<pack>", pack)
         s["prompt"]["system"] = prompt + "\n"
         s["metadata"]["version"] = VERSION
         s["metadata"]["updated"] = UPDATED
@@ -106,9 +108,9 @@ def main() -> None:
             )
         else:
             files = s.get("validation", {}).get("files_to_watch", [])
-            prod = f"{PACK}/references/production.md"
+            prod = f"{pack}/references/production.md"
             if prod not in files:
-                files.insert(files.index(f"{PACK}/references/launching.md"), prod)
+                files.insert(files.index(f"{pack}/references/launching.md"), prod)
         (out / f"{role}.specialist.json").write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"wrote {out / (role + '.specialist.json')} ({len(prompt)} prompt chars)")
 

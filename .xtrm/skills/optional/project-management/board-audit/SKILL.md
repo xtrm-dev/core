@@ -196,7 +196,7 @@ Every cycle (default every 30 min; the manager sets the interval in the helper's
    write nothing without that word — no Jira transition, no Substrate close, no comment. This sweep is the
    only path by which a closed Substrate issue or a result-bearing open issue reaches a Jira Done row.
 
-Rule 53 (project-management): every Jira ticket order you receive must use the /planning sections in
+SKILL I6 (project-management; v1 rule 53): every Jira ticket order you receive must use the /planning sections in
 plain words (PROBLEM, SUCCESS, SCOPE, NON_GOALS, CONSTRAINTS, VALIDATION, OUTPUT, SCRUTINY). When an order
 lacks one, tell the orderer (lead or manager) before acting; do not infer the missing section.
 

@@ -67,5 +67,5 @@ state when you need it.
 | §11 Checklist before handoff | `references/handover.md` |
 | §12 Jira hygiene and background rules | `references/production.md` 8.4 |
 | §2 Journal discipline | `references/substrate.md` (syntax); the service-knowledge drift note is deleted (hook removed 2026-10-24) |
-| "Launches no builders" | Replaced by "The team" above (README, Q1: decided yes) |
+| "Launches no builders" | Replaced by "The team" above (operator decision Q1, 2026-12-12; `docs/plans/pm-doctrine-v2/README.md` in the core repository) |
 | "Never acknowledge, silence is consent", "at most one message per cycle" | Replaced by "How you work" and SKILL D4 |
