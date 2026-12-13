@@ -399,6 +399,7 @@ On a machine with no `xt` yet, `scripts/bootstrap.sh` clones `core` and then run
 | [docs/policies.md](docs/policies.md) | policy compiler and runtime parity |
 | [docs/cli-architecture.md](docs/cli-architecture.md) | install/update/composition internals |
 | [docs/local-checkouts.md](docs/local-checkouts.md) | `xt update`/`xt init`/`xt doctor` handling of the local `core`/`xtrm`/`xtmux`/`specialists` checkouts, links and tmux guard |
+| [docs/xt-review-prepare.md](docs/xt-review-prepare.md) | `xt review prepare`: deterministic review evidence bundle (CI, OCR, impact, dead code, markers) |
 | [docs/testing.md](docs/testing.md) | validation checklist |
 | [docs/release.md](docs/release.md) | release/publish contract |
 | [CHANGELOG.md](CHANGELOG.md) | version history |

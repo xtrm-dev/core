@@ -63,6 +63,12 @@ beforeAll(() => {
         pnpm: '#!/bin/sh\necho "pnpm 0.0.0-init-test"\n',
         deepwiki: '#!/bin/sh\necho "deepwiki 0.0.0-init-test"\n',
         ctx7: '#!/bin/sh\necho "ctx7 0.0.0-init-test"\n',
+        // CORE-2915: the review tools are recommended dependencies, so a sandbox without them would try to install.
+        codegraph: '#!/bin/sh\necho "codegraph 0.0.0-init-test"\n',
+        'ast-grep': '#!/bin/sh\necho "ast-grep 0.0.0-init-test"\n',
+        ocr: '#!/bin/sh\necho "ocr 0.0.0-init-test"\n',
+        vulture: '#!/bin/sh\necho "vulture 0.0.0-init-test"\n',
+        knip: '#!/bin/sh\necho "knip 0.0.0-init-test"\n',
     };
     for (const [name, script] of Object.entries(fakeCommands)) {
         const file = path.join(__sandboxBin, name);

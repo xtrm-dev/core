@@ -113,6 +113,64 @@ const MANAGED_DEPS: ManagedDependency[] = [
             default: [{ cmd: 'npm', args: ['install', '-g', 'ctx7'] }],
         },
     },
+    // CORE-2915: tools behind `xt review prepare`. Recommended, never required:
+    // the command records a missing one as a not_run step, and `xt init` must
+    // not fail when one cannot install (cargo stays the repo's own toolchain).
+    {
+        id: 'codegraph',
+        cli: 'codegraph',
+        versionFlag: '--version',
+        displayName: 'codegraph',
+        description: 'code graph — blast radius, callers, change impact (xt review prepare)',
+        required: false,
+        install: {
+            default: [{ cmd: 'npm', args: ['install', '-g', '@colbymchenry/codegraph'] }],
+        },
+    },
+    {
+        id: 'ast-grep',
+        cli: 'ast-grep',
+        versionFlag: '--version',
+        displayName: 'ast-grep',
+        description: 'structural code search — caller sweep and symbol extraction (xt review prepare)',
+        required: false,
+        install: {
+            default: [{ cmd: 'npm', args: ['install', '-g', '@ast-grep/cli'] }],
+        },
+    },
+    {
+        id: 'ocr',
+        cli: 'ocr',
+        versionFlag: '--version',
+        displayName: 'ocr (open-code-review)',
+        description: 'OCR preflight for pull-request review (xt review prepare)',
+        required: false,
+        install: {
+            default: [{ cmd: 'npm', args: ['install', '-g', '@alibaba-group/open-code-review'] }],
+        },
+    },
+    {
+        id: 'vulture',
+        cli: 'vulture',
+        versionFlag: '--version',
+        displayName: 'vulture',
+        description: 'Python dead-code finder (xt review prepare)',
+        required: false,
+        install: {
+            default: [{ cmd: 'pipx', args: ['install', 'vulture'] }],
+        },
+    },
+    {
+        id: 'knip',
+        cli: 'knip',
+        versionFlag: '--version',
+        displayName: 'knip',
+        description: 'TypeScript dead-code finder: unused files, exports, types (xt review prepare)',
+        required: false,
+        install: {
+            default: [{ cmd: 'npm', args: ['install', '-g', 'knip'] }],
+        },
+    },
 ];
 
 // ── Inventory ─────────────────────────────────────────────────────────────────
@@ -163,6 +221,22 @@ function checkDep(dep: ManagedDependency): DependencyStatus {
 
     const version = (result.stdout ?? '').trim().split('\n')[0]?.trim();
     return { dep, installed: true, version: version || undefined };
+}
+
+/** Dependencies behind `xt review prepare`; `xt doctor` reports their presence. */
+export const REVIEW_TOOL_IDS = ['codegraph', 'ast-grep', 'ocr', 'vulture', 'knip'] as const;
+
+export function getManagedDependencies(): readonly ManagedDependency[] {
+    return MANAGED_DEPS;
+}
+
+export function inventoryReviewTools(): DependencyStatus[] {
+    return MANAGED_DEPS.filter(d => (REVIEW_TOOL_IDS as readonly string[]).includes(d.id)).map(checkDep);
+}
+
+/** The install command a human runs when the tool is missing. */
+export function installHint(dep: ManagedDependency): string {
+    return getInstallSteps(dep).map(step => `${step.cmd} ${step.args.join(' ')}`).join(' && ');
 }
 
 export function inventoryDeps(): BootstrapPlan {
