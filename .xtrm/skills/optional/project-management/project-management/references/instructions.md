@@ -179,8 +179,8 @@ same-scope follow-up may stay, at most three issues).
 
 **Start and after every compaction**, every session:
 1. `python3 <pack>/project-management/scripts/pm_session.py show`. Clear every `KIT:` line.
-2. Read your role file in full: `references/manager.md`, `lead.md` or `worker.md` (managers and leads also `launching.md`).
-   The action gate blocks merges and launches until the listed references are read.
+2. Read `SKILL.md` and your role file in full: `references/manager.md`, `lead.md` or `worker.md`. The action gate blocks merges and launches
+   until both are read, and requires nothing else (CORE-2921).
 3. `sb issue resume <ref>`; `sb journal latest <ref> --kind handoff`.
 4. Re-arm monitors and crons from the latest handoff.
 

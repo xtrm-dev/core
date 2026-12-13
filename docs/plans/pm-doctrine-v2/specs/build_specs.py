@@ -76,7 +76,7 @@ def rules(role: str) -> list[dict]:
         "id": "refread-gate",
         "level": "error",
         "when": "always",
-        "text": f"Read {ref} in full at start and after every compaction, before any merge or launch. "
+        "text": f"Read SKILL.md and {ref} in full at start and after every compaction, before any merge or launch. "
                 "Verify every peer claim with one live read before it drives an action.",
     })
     return out

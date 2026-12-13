@@ -1005,7 +1005,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/action_gate.py": {
-          "hash": "2145ff7c31cf472c536d126e48d3f8c518469ab084e4cff414cf6e383c897ae3",
+          "hash": "cc742fcf4ad763c3b48101cf36f5d08f2caa92bcbfa6172924d7c6b59498fae6",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/operator-questions.py": {
@@ -1013,7 +1013,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/pm_hook_common.py": {
-          "hash": "77765dffe6c40e8ead992ac0288728764ad0bda1bba0631c1dd9120df41f40e5",
+          "hash": "db4279e16debfa653db21d78e9a18b4f2485f0eb97e291380e87de8d6fb7876a",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/post_compact.py": {
@@ -1041,7 +1041,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "3d17d64266fc83f3f1300a6e0ef1b0e12ffd29e9471769c009b5a072f01383ec",
+          "hash": "e153d15965e7c3cb84c9c699f03141382c506387f8c32809a79685c32196b65d",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
@@ -1061,7 +1061,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/production.md": {
-          "hash": "e6281904b837826ec31e7331151093c67feb56a84af5b3b166bf5e9b3cfd9b33",
+          "hash": "b2434cec1b352157ad69c3683ab87c306ee9ca0aeee74763aa9708bfedfcb1bf",
           "version": "0.15.3"
         },
         "project-management/project-management/references/project-start.md": {
@@ -1069,7 +1069,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/setup.md": {
-          "hash": "a37c8ab522957aec46afe148d43a601d1ad428bd54c965279db65c73c4bee3f9",
+          "hash": "e1302c8c73adde274a2ea53db3100fc1a98f8222e8ceafcdb3ef69039daa03e5",
           "version": "0.15.3"
         },
         "project-management/project-management/references/substrate.md": {

@@ -5,7 +5,7 @@ versions here and does not write HOME. `build_specs.py` rebuilds them from `../r
 
 Changes against v1: `prompt.system` is the v2 block of `role-prompts.md` (section 0 shared); `mandatory_rules.inline_rules` keeps the
 invariants only (`coord-state-last` for manager and lead, `no-forbidden-commands`, `tmux-reap-by-pane-id`, `production-via-make-only`,
-`jira-via-board-helper`, `merge-memory-gate`, and `refread-gate` reduced to the session's own role file); `rule-40-wakes` and
+`jira-via-board-helper`, `merge-memory-gate`, and `refread-gate` reduced to `SKILL.md` plus the session's own role file, as the merged gate of CORE-2921 requires); `rule-40-wakes` and
 `batch-tool-calls` are removed; the worker loses the stale lines (gitnexus, Claude-only reviews, `~/.cache` scratch, SHOULD-delegate).
 `metadata.version` is 2.0.0 for all three. `execution.model` is unchanged (worker model by scrutiny follows SPECIALISTS-4542).
 
@@ -23,4 +23,3 @@ Copy the `.bak-v1-20261213` files back and revert the install PR. A running sess
 ## Not covered
 
 `product-manager` and `project-manager` (v1.5.0 aliases) still carry rule-44 and rule-40 text; retire or update them in a follow-up.
-`hooks/action_gate.py` still requires `manager.md`, `lead.md` and `launching.md` for a coordinator until CORE-2921 lands.
