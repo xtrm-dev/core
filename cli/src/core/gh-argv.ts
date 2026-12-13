@@ -11,7 +11,9 @@ export type GhVerb = 'merge' | 'review' | 'edit' | 'close' | 'ready' | 'reopen' 
 
 /** Flags whose NEXT argument is a value, per verb (gh's own short flags differ). */
 const MERGE_VALUE_FLAGS = ['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '-R', '--repo', '--match-head-commit'];
-const REVIEW_VALUE_FLAGS = ['-b', '--body', '-F', '--body-file', '-R', '--repo'];
+// `--head` and `--model` are xt's own review-post flags (CORE-2907): the head the reviewer read and
+// the session model that line 1 names. gh has neither; the shim answers `gh pr review` itself.
+const REVIEW_VALUE_FLAGS = ['-b', '--body', '-F', '--body-file', '-R', '--repo', '--head', '--model'];
 const EDIT_VALUE_FLAGS = ['-b', '--body', '-t', '--title', '-B', '--base', '-R', '--repo', '--add-label', '--remove-label', '--add-assignee', '--add-reviewer', '--milestone'];
 
 export function valueFlags(verb: GhVerb): string[] {

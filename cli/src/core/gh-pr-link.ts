@@ -251,6 +251,8 @@ export interface CreateBody {
     /** Which flag supplied it, for the warning text. */
     source: 'body' | 'body-file' | 'none';
     file?: string;
+    /** True when the body file could not be read (or is stdin), so `text` is not its content. */
+    unreadable?: boolean;
 }
 
 /**
@@ -386,11 +388,11 @@ export function readCreateBody(
     const bodyAt = hits.get('body')?.at ?? -1;
     const fileAt = hits.get('body-file')?.at ?? -1;
     if (file !== null && fileAt > bodyAt) {
-        if (file === '-') return { text: '', source: 'body-file', file };
+        if (file === '-') return { text: '', source: 'body-file', file, unreadable: true };
         try {
             return { text: readFile(file), source: 'body-file', file };
         } catch {
-            return { text: '', source: 'body-file', file };
+            return { text: '', source: 'body-file', file, unreadable: true };
         }
     }
     if (body !== null) return { text: body, source: 'body' };
@@ -540,9 +542,10 @@ export type MarkerDerivationResult = { derived: MarkerDerivation } | { reason: s
  * comes from `chooseIssueRef`, whose two-ref and no-ref outcomes both skip, so an
  * ambiguous create stays exactly as the author wrote it.
  *
- * A `--body-file` body is not rewritten: the shim would have to edit a file the
- * author owns, so there is no safe place to put a marker the author did not
- * write. A body that already carries a marker is left alone for the same reason
+ * A `--body-file` body is never edited on disk (the file belongs to the author):
+ * the create is given the file's text plus the marker as `--body` instead, and the
+ * file stays byte-identical (CORE-2907). Stdin (`-F -`) and an unreadable file
+ * skip. A body that already carries a marker is left alone for the same reason
  * `chooseIssueRef` prefers it: the author's own declaration wins, even when it is
  * the one that needs fixing.
  */
@@ -560,8 +563,8 @@ export function deriveMarkerArgv(input: {
     if (body.source === 'none') {
         return { reason: 'the create passes no inline --body, so there is nowhere to write a marker' };
     }
-    if (body.source === 'body-file') {
-        return { reason: 'the create reads its body from --body-file, which the shim does not rewrite' };
+    if (body.source === 'body-file' && body.unreadable) {
+        return { reason: `the create reads its body from --body-file ${body.file === '-' ? '(stdin)' : body.file}, which the shim cannot read, so there is no body to write a marker into` };
     }
     if (parseIssueMarkers(body.text).length > 0) {
         return { reason: 'the create body already names an Issue in an xtrm marker' };
@@ -615,8 +618,10 @@ export function deriveMarkerArgv(input: {
     if (!parsed || parsed.issue !== choice.ref || parsed.holder !== holder || parsed.run !== run) {
         return { reason: 'a fenced block in the body would swallow the marker, so the create is left as written' };
     }
-    const argv = withBodyValue(input.argv, text);
-    if (!argv) return { reason: 'the --body flag has no value the shim can rewrite' };
+    const argv = body.source === 'body-file' ? withBodyFileAsBody(input.argv, text) : withBodyValue(input.argv, text);
+    if (!argv) {
+        return { reason: body.source === 'body-file' ? 'the --body-file flag has no value the shim can rewrite' : 'the --body flag has no value the shim can rewrite' };
+    }
     return { derived: { argv, marker, ref: choice.ref, source: choice.source } };
 }
 
@@ -636,6 +641,37 @@ function withBodyValue(argv: string[], text: string): string[] | null {
         return out;
     }
     out[hit.at] = `${hit.prefix}${text}`;
+    return out;
+}
+
+/**
+ * The ceiling for a body passed inline: Linux caps one argv string at 128 KiB
+ * (MAX_ARG_STRLEN), and a body past it would turn a working `--body-file` create
+ * into one `exec` refuses. Such a body skips derivation.
+ */
+const MAX_INLINE_BODY = 100_000;
+
+/**
+ * Replace the LAST `--body-file` flag with an inline `--body` carrying `text`
+ * (CORE-2907). The file is never touched. A shorthand cluster keeps its other
+ * letters (`-dFnotes.md` becomes `-d --body text`), and every other token stays
+ * where it was.
+ */
+function withBodyFileAsBody(argv: string[], text: string): string[] | null {
+    if (text.length > MAX_INLINE_BODY) return null;
+    const hit = lastHit(argv, 'body-file');
+    if (!hit) return null;
+    // The token that carries the flag: `--body-file`, `--body-file=f`, `-F`, `-dF`, `-dFf`, `-dF=f`.
+    // For a shorthand cluster, the letters before `F` are other flags and survive.
+    const token = argv[hit.at] ?? '';
+    const lead: string[] = [];
+    if (!token.startsWith('--')) {
+        const cluster = token.slice(1);
+        const letters = cluster.slice(0, cluster.indexOf('F'));
+        if (letters) lead.push(`-${letters}`);
+    }
+    const out = argv.slice();
+    out.splice(hit.at, hit.prefix === null ? 2 : 1, ...lead, '--body', text);
     return out;
 }
 

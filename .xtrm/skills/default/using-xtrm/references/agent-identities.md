@@ -128,7 +128,7 @@ with "not installed for <owner>".
 | `XTRM_MERGE_GUARD_OVERRIDE` | coordinator/operator, per command | reason string; the guard logs it and journals a decision |
 | `XTRM_MERGE_GUARD_OFFLINE` | anyone (unsigned), per command | `1`/`true`/`on`/`yes` forces the Issue-existence check to `unknown`, so the merge is allowed with one warning from the shim and the hook |
 | `XTRM_SPECIALIST_DEFAULT` | supervisor | role for a supervisor-launched activation |
-| `XTRM_REVIEW_HEAD`, `XTRM_REVIEW_MODEL` | optional | cross-checks only; the review body's line 1 is authoritative |
+| `XTRM_REVIEW_HEAD`, `XTRM_REVIEW_MODEL` | reviewer | the head the reviewer read and the model line 1 names; `review-post` writes line 1 from them (and `--head`, `--model`, `$PI_MODEL`) |
 | `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n` | launcher | the git transport override; inherited entries are preserved and forwarded through tmux `-e` |
 
 The guard is a client-side convenience plus the shim's enforcement. It does not
@@ -176,22 +176,27 @@ gh pr review <pr> --repo <owner/repo> \
 Verdict mapping: `PASS` → `--approve`, `PARTIAL` → `--comment`,
 `FAIL` → `--request-changes`.
 
-The model writes **line 1** exactly as `Review by <role> (<model>) at head <sha12>`,
-then its findings, then exactly one `- Verdict: PASS|PARTIAL|FAIL` line at column 0. The
-`gh` shim refuses a body without that header and verdict, and derives the head and model
-from the text, never from a flag: it sets `commit_id` to the reviewed head, refuses a head
-that moved after the review was prepared, and refuses a review of a PR the same holder
-opened. The shim adds the attribution the model must not type — the visible
-`Agent <name> · run <id> · Issue <REF>` line and the hidden `<!-- agent=… -->` marker —
-from the process identity. Line 1 is the one part of the attribution the model writes.
+The model writes the verdict body only: its findings and exactly one
+`- Verdict: PASS|PARTIAL|FAIL` line at column 0. `xt identity review-post` writes **line 1**,
+`Review by pr-reviewer (<model>) at head <sha12>`, itself: the model comes from `--model`,
+then `$XTRM_REVIEW_MODEL`, then `$PI_MODEL`, and the head from the reviewer's `--head <sha>`
+or `$XTRM_REVIEW_HEAD` (7 to 40 hex characters; pass the head you read). The tool refuses a
+body with no head to pin, and a PR whose head moved after that head, and a review of a PR the
+same holder opened. It also runs the body lint before any network call and refuses a hidden
+marker, zero or two verdict lines, an absolute host path (a home or root directory) and a body
+of 60000 characters or more, each with the reason. It then adds the attribution the model must
+not type — the visible `Agent <name> · run <id> · Issue <REF>` line and the hidden
+`<!-- agent=… -->` marker — from the process identity.
 
-Write `<model>` as the **value the tool exported**, not as a name the model picks:
-`echo "$PI_MODEL"` and copy it verbatim. `xt identity review-post` compares line 1 against
-`--model`, then `$XTRM_REVIEW_MODEL`, then `$PI_MODEL`, and refuses a disagreement naming
-both strings (`--model says sonnet-5.5, line 1 says sonnet; line 1 is authoritative`). It
-also refuses to post at all when none of the three is set, because a header nothing can
-attest is the state in which a review names a model no session ran — so a reviewer seat
-that would otherwise guess writes nothing and says why.
+```bash
+gh pr review <pr> --repo <owner/repo> --head <sha> --approve --body-file <findings>
+```
+
+A body that still opens with its own `Review by …` line is accepted when its model and head
+agree with the session, and the tool rewrites that line; a line that starts like a header but
+does not parse is refused ("delete it, because the tool writes line 1 itself"). When the
+session exposes no model (none of the three sources is set), the tool refuses to post, because
+a header nothing can attest names a model no session ran.
 
 Verify the post by reading it back from the REST reviews API:
 
@@ -223,6 +228,18 @@ Every PR body carries one hidden marker on line 2:
   value with `echo $PI_SESSION_ID` in a Pi worker.
 - A marker inside a fenced code block or a quote does not count — the same parser the
   merge guard uses rejects paste noise.
+
+The shim writes the marker for you at `gh pr create` when the process has `SUBSTRATE_HOLDER`
+and a runtime session id and the title or branch names one Issue. That covers `--body-file`
+too: gh then receives the file's text plus the marker as an inline `--body`, and the file is
+never edited. A body read from stdin (`-F -`) or an unreadable file is left as written.
+
+When a PR still has no marker, `review-post` and the merge guard do not stop there. They read
+the Substrate link the create wrote (`sb provenance pr <owner/repo#n>`): the one linked Issue
+becomes the Issue, and the link's actor and a live claim holder become the opener, so the
+own-PR exclusion holds. They refuse only when no single Issue resolves (no link, two Issues,
+an unreadable answer, or no opener). A marker in the body always wins, and a marker with a
+ref but no `holder=` is still refused.
 
 When `gh pr create` succeeds, the shim reads that marker or, failing it, the title and
 branch against the project prefixes, and attaches the PR to the one distinct Issue it
@@ -352,9 +369,15 @@ name such as `fix/UTF-8-parser` is never read as a ref.
   "…, so a PARTIAL review cannot be accepted". Several markers naming different Issues
   are denied as "the PR body carries N xtrm markers naming different Issues (A, B);
   leave exactly one".
-- **`review-post`** collects only markers that carry `issue=`, so such a body is
-  refused: "PR #N carries no xtrm marker in its body …; refusing to post an
-  unattributable review". A marker with `issue=` but no `holder=` is refused too.
+- **`review-post`** collects only markers that carry `issue=`. With none, it reads the
+  Substrate PR link (see above) and refuses only when that link names no single Issue:
+  "PR #N carries no xtrm marker in its body … and the Substrate link does not resolve it:
+  <reason>; refusing to post an unattributable review". A marker with `issue=` but no
+  `holder=` is refused too.
+
+When the merge guard reads the link, the refusal text gains "and the Substrate link does
+not resolve one (<reason>)". Fix a refused PR by putting a marker in the body, or by linking
+the PR: `sb provenance attach <REF> pr <owner/repo#n>`.
 
 A marker whose ref Substrate does not know is refused at merge time: "the marker
 names <REF>, and Substrate has no such Issue; fix the marker before merging". A

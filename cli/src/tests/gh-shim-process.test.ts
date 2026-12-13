@@ -1199,6 +1199,38 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         expect(result.stdout).toBe(CREATE_STDOUT);
     });
 
+    // CORE-2907: a --body-file create used to be skipped, and each skip ended in a
+    // refused review after the reviewer had read the diff.
+    it('sends a --body-file create as an inline --body carrying the marker, and never edits the file', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const bodyFile = join(root, 'pr-body.md');
+        writeFileSync(bodyFile, 'file text\n');
+        const result = runShim(
+            ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body-file', bodyFile, '--base', 'main'],
+            { HOME: root, PI_SESSION_ID: RUN },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        const sent = createArgs();
+        expect(sent).not.toContain('--body-file');
+        expect(bodyOf(sent)).toBe(`file text\n\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
+        expect(sent.slice(sent.indexOf('--base'))).toEqual(['--base', 'main']);
+        expect(readFileSync(bodyFile, 'utf8')).toBe('file text\n');
+        expect(result.stderr).toBe(CREATE_STDERR);
+        expect(result.stdout).toBe(CREATE_STDOUT);
+    });
+
+    it('leaves a --body-file create alone when the file cannot be read', () => {
+        const repo = scratchRepo({ branch: 'core-2900-derive' });
+        const result = runShim(
+            ['pr', 'create', '--title', 'fix: the thing (CORE-2900)', '--body-file', join(root, 'missing.md')],
+            { HOME: root, PI_SESSION_ID: RUN },
+            repo.dir,
+        );
+        expect(result.status).toBe(0);
+        expect(createArgs()).toContain('--body-file');
+    });
+
     it('leaves the body untouched when the process carries no runtime session id', () => {
         const repo = scratchRepo({ branch: 'core-2900-derive' });
         const result = runShim(

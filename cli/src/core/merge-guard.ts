@@ -27,6 +27,7 @@ import path from 'node:path';
 
 import { githubRequest, repoOwner, type FetchLike } from './github-apps.js';
 import { explainAgentRole, type AgentRole, type RoleMap, DEFAULT_ROLE_MAP } from './identity-roles.js';
+import { resolveLinkedIssue, type LinkedIssue } from './pr-issue-link.js';
 import { isSafeIssueRef, parseHeaderLine, parseIssueMarkers, sha12, type ReviewVerdict } from './review-posting.js';
 import { describeSbFailure, parseProjectList, pickReceiptProject, resolveSbBinary, withReceiptProject } from './sb-receipt.js';
 
@@ -240,10 +241,38 @@ export function lookupIssue(ref: string, deps: MergeGuardDeps): IssueLookup {
     return { state: 'unknown', detail: `sb exited ${result.status} without an explicit not-found` };
 }
 
+/**
+ * The Issue and opener of a PR with no body marker, from the Substrate PR link
+ * (CORE-2907). One `sb provenance pr` and one `sb issue show`, each hermetic and
+ * bounded like the Issue lookup. `XTRM_MERGE_GUARD_OFFLINE` skips the reads, and
+ * any failure is a refusal reason, never an allow.
+ */
+function resolveLinkedPr(input: { repo: string; pr: number }, deps: MergeGuardDeps): LinkedIssue {
+    const env = deps.env ?? process.env;
+    if (offlineRequested(env)) return { ok: false, reason: `${OFFLINE_ENV_VAR} is set` };
+    const run = deps.runSb ?? defaultRunSb();
+    return resolveLinkedIssue(input, (args) => {
+        let result: RunResult;
+        try {
+            result = run('sb', args, { input: '', timeout: ISSUE_LOOKUP_TIMEOUT_MS, cwd: deps.cwd ?? process.cwd() });
+        } catch (error) {
+            return { ok: false, error: `sb could not run (${(error as Error).message})` };
+        }
+        if (result.status === 0) return { ok: true, stdout: result.stdout };
+        return {
+            ok: false,
+            stdout: result.stdout,
+            error: result.status === null
+                ? `sb is absent or did not answer in ${ISSUE_LOOKUP_TIMEOUT_MS / 1000} s`
+                : `sb exited ${result.status}`,
+        };
+    });
+}
+
 /** A Journal `--kind decision` entry accepting this head and PR, by someone other than the PR's worker. */
 export function findValidDecision(
     entries: JournalEntry[],
-    input: { head: string; pr: number; reviewAt: number; prWorker?: string | null },
+    input: { head: string; pr: number; reviewAt: number; prWorker?: string | null; prWorkers?: string[] },
 ): JournalEntry | null {
     const head12 = sha12(input.head);
     for (const entry of entries) {
@@ -255,6 +284,8 @@ export function findValidDecision(
         if (typeof semantic.pr !== 'number' || semantic.pr !== input.pr) continue;
         if (typeof entry.createdAt !== 'number' || entry.createdAt <= input.reviewAt) continue;
         if (input.prWorker && entry.participantId === input.prWorker) continue;
+        // Every name the link gives for the opener excludes the entry, not only the first.
+        if (entry.participantId && (input.prWorkers ?? []).includes(entry.participantId)) continue;
         return entry;
     }
     return null;
@@ -401,7 +432,21 @@ export async function mergeCheck(input: { repo: string; pr: number }, deps: Merg
             markerGuidance(),
         );
     }
-    const marker = markers.length ? markers[markers.length - 1] : null;
+    let marker: { issue?: string; holder?: string } | null = markers.length ? markers[markers.length - 1] : null;
+    // CORE-2907: a body with no marker is attributed from the Substrate PR link
+    // (written by `gh pr create`), not refused. The branch name is still never a
+    // source (CORE-2590): the link is receipt-backed, a branch is only text.
+    let openers: string[] = [];
+    let linkRefusal: string | null = null;
+    if (!marker) {
+        const linked = resolveLinkedPr(input, deps);
+        if (linked.ok) {
+            marker = { issue: linked.issueRef, holder: linked.holders[0] };
+            openers = linked.holders;
+        } else {
+            linkRefusal = linked.reason;
+        }
+    }
     // The marker is the only Issue source: a branch name such as `fix/UTF-8-parser`
     // matched the ref format and became a fake Issue (CORE-2590).
     const rawRef = marker?.issue ?? null;
@@ -523,7 +568,7 @@ export async function mergeCheck(input: { repo: string; pr: number }, deps: Merg
         // means no record of the merge, so an approval alone cannot pass the guard.
         if (!issueRef) {
             return deny(
-                'the PR names no Substrate Issue in a marker, so the guard refuses even an approval at the current head. Add the line-2 marker <!-- xtrm issue=<REF> holder=<holder> run=<id> --> to the PR body, or contact the operator',
+                `the PR names no Substrate Issue in a marker${linkRefusal ? ` and the Substrate link does not resolve one (${linkRefusal})` : ''}, so the guard refuses even an approval at the current head. Add the line-2 marker <!-- xtrm issue=<REF> holder=<holder> run=<id> --> to the PR body, or contact the operator`,
                 { head, issueRef, ...reviewInfo },
                 markerGuidance(),
             );
@@ -554,7 +599,7 @@ export async function mergeCheck(input: { repo: string; pr: number }, deps: Merg
 
     // PARTIAL: a coordinator decision entry at this head, after the review.
     if (!issueRef) {
-        return deny('the PR names no Substrate Issue in a marker, so a PARTIAL review cannot be accepted',
+        return deny(`the PR names no Substrate Issue in a marker${linkRefusal ? ` and the Substrate link does not resolve one (${linkRefusal})` : ''}, so a PARTIAL review cannot be accepted`,
             { head, issueRef, ...reviewInfo }, markerGuidance());
     }
     const run = deps.runSb ?? defaultRunSb();
@@ -566,7 +611,7 @@ export async function mergeCheck(input: { repo: string; pr: number }, deps: Merg
         return deny(`cannot read the Journal of ${issueRef}; the guard fails closed`, { head, issueRef, ...reviewInfo });
     }
     const reviewAt = Date.parse(latest.submitted_at ?? '') || 0;
-    const decision = findValidDecision(entries, { head, pr: input.pr, reviewAt, prWorker: marker?.holder ?? null });
+    const decision = findValidDecision(entries, { head, pr: input.pr, reviewAt, prWorker: marker?.holder ?? null, prWorkers: openers });
     if (!decision) {
         return deny(
             `the review at head ${sha12(head)} is a COMMENT (PARTIAL) and ${issueRef} has no coordinator decision for this head`,

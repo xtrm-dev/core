@@ -43,6 +43,7 @@ import {
 import { ghShimStatus, installGhShim } from '../core/gh-shim.js';
 import { defaultRunGit, deriveMarkerArgv, linkCreatedPr, markerRunRefusal, readCreateHead, readCreateTitle } from '../core/gh-pr-link.js';
 import { listProjects } from '../core/sb-receipt.js';
+import { resolveLinkedIssue } from '../core/pr-issue-link.js';
 import { resolveWorkerSessionId } from '../core/session-identity.js';
 import { resolveAgentRunId } from '../core/agent-run-id.js';
 import { resolveLaunchIdentity, roleMapConfigured } from '../core/launch-identity.js';
@@ -459,17 +460,17 @@ export function createIdentityCommand(): Command {
 
     identity
         .command('review-post')
-        .description('Post one formal review: head, model and verdict come from the body (called by the gh shim)')
+        .description('Post one formal review: the tool writes line 1 from the session model and --head; the verdict comes from the body (called by the gh shim)')
         .requiredOption('--repo <owner/name>', 'Repository (the shim passes it; cwd is only a fallback)')
         .requiredOption('--pr <number>', 'Pull request number')
-        .option('-b, --body <text>', 'The review body: line 1 header, findings, one verdict line')
+        .option('-b, --body <text>', 'The review body: findings and one verdict line (the tool writes line 1)')
         .option('--body-file <file>', 'Read the review body from a file')
-        .option('--head <sha>', 'Cross-check only: must agree with line 1 (default: $XTRM_REVIEW_HEAD)')
+        .option('--head <sha>', 'The head you reviewed, 7-40 hex (default: $XTRM_REVIEW_HEAD). Required when the body has no line 1; a cross-check when it has one')
         .option('--verdict <outcome>', 'Cross-check only: must agree with the body\'s verdict line')
         .option('--approve', 'Cross-check: must agree with a PASS body', false)
         .option('--request-changes', 'Cross-check: must agree with a FAIL body', false)
         .option('--comment', 'Cross-check: must agree with a PARTIAL body', false)
-        .option('--model <model>', 'Cross-check only: must agree with line 1 (default: $XTRM_REVIEW_MODEL, else the session\'s $PI_MODEL)')
+        .option('--model <model>', 'The model line 1 names (default: $XTRM_REVIEW_MODEL, else the session\'s $PI_MODEL); must agree with a body\'s own line 1')
         .option('--json', 'Emit JSON', false)
         .action(async (opts: {
             repo: string; pr: string; body?: string; bodyFile?: string; head?: string;
@@ -492,7 +493,7 @@ export function createIdentityCommand(): Command {
                 }
             }
             if (!body.trim()) {
-                fail('an empty review body is refused: line 1 must be "Review by <role> (<model>) at head <sha12>" and the body needs exactly one "- Verdict:" line');
+                fail('an empty review body is refused: the body needs the findings and exactly one "- Verdict: PASS|PARTIAL|FAIL" line');
             }
             const flagVerdict: ReviewVerdict | null = opts.verdict
                 ? eventForOutcome(opts.verdict)
@@ -527,7 +528,12 @@ export function createIdentityCommand(): Command {
                     expectedHead: (opts.head ?? process.env.XTRM_REVIEW_HEAD ?? '').trim() || null,
                     expectedVerdict: flagVerdict,
                     expectedModel,
-                }, { token, slug: appSlugForRole('reviewer', map), apiBase: DEFAULT_API_BASE });
+                }, {
+                    token,
+                    slug: appSlugForRole('reviewer', map),
+                    apiBase: DEFAULT_API_BASE,
+                    resolveLinkedIssue: (target) => resolveLinkedIssue(target, (args) => runReceipt(args, process.env, { timeoutMs: 5_000 })),
+                });
                 let journaled: { ok: boolean; error?: string } | null = null;
                 if (posted.issueRef) journaled = runSb(reviewReceiptArgs(posted, { repo: opts.repo, pr, body, holder, runId: resolveAgentRunId() }, posted.issueRef, appSlugForRole('reviewer', map)));
                 const out = {

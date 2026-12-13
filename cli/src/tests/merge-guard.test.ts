@@ -518,7 +518,8 @@ describe('marker selection (CORE-2590)', () => {
         // The no-marker case is the one that tells the agent what to add.
         expect(decision.message).toContain('<!-- xtrm issue=<REF> holder=<holder> run=<id> -->');
         expect(decision.message).toContain('or contact the operator');
-        expect(sb.calls).toHaveLength(0);
+        // CORE-2907: the only `sb` read is the Substrate link lookup, and it names no Issue.
+        expect(sb.calls.map((call) => call.args.slice(0, 2).join(' '))).toEqual(['provenance pr']);
     });
 
     it('ignores a marker on a > quote line', async () => {
@@ -582,8 +583,95 @@ describe('marker selection (CORE-2590)', () => {
                 deps(withBody('no marker', ref), { runSb: sb.runSb }));
             expect(decision.allow, ref).toBe(false);
             expect(decision.reason, ref).toMatch(/no Substrate Issue/);
-            expect(sb.calls, ref).toHaveLength(0);
+            // The branch is not an Issue source; only the link lookup ran.
+            expect(sb.calls.map((call) => call.args.slice(0, 2).join(' ')), ref).toEqual(['provenance pr']);
         }
+    });
+});
+
+// CORE-2907: a PR whose body carries no marker is attributed from the Substrate PR
+// link `gh pr create` writes, and refused only when that link names no single Issue.
+describe('a PR with no marker is read from the Substrate PR link (CORE-2907)', () => {
+    const MACHINE = 'iss_01a25146-0f4e-77bf-b0fd-42d533b30a30';
+
+    /** A fake `sb` that answers the link lookup, the Issue read and the existence check. */
+    function sbLinked(options: { issueIds?: string[]; actor?: string | null; claim?: { holder: string; releasedAt: number | null } | null; journal?: unknown[] } = {}) {
+        const calls: SbCall[] = [];
+        const ids = options.issueIds ?? [MACHINE];
+        const runSb = (cmd: string, args: string[], opts: SbCall['opts']) => {
+            calls.push({ cmd, args, opts });
+            const out = (data: unknown) => ({ status: 0, stdout: JSON.stringify({ ok: true, data }), stderr: '' });
+            if (args[0] === 'provenance' && args[1] === 'pr') return out(ids.map((issueId) => ({ receipt: 'rcp_1', issueId })));
+            if (args[0] === 'issue' && args[1] === 'show' && args[2]?.startsWith('iss_')) {
+                return out({
+                    humanRef: ISSUE,
+                    locator: ISSUE,
+                    claim: options.claim ?? null,
+                    pullRequests: [{ repository: 'xtrm-dev/core', number: 42, relation: 'created_from', actor: options.actor === undefined ? 'core-2528-worker' : options.actor }],
+                });
+            }
+            if (args[0] === 'issue' && args[1] === 'show') return out({ humanRef: args[2] });
+            if (args[0] === 'journal' && args[1] === 'show') return out(options.journal ?? []);
+            return { status: 1, stdout: '', stderr: `unexpected ${args.join(' ')}` };
+        };
+        return { calls, runSb };
+    }
+
+    function unmarked(review = review_('APPROVED')) {
+        return fakeGitHub({
+            'GET /repos/xtrm-dev/core/pulls/42': { status: 200, data: { head: { sha: HEAD, ref: 'xt/some-branch' }, body: 'created with --body-file, no marker' } },
+            'GET /repos/xtrm-dev/core/pulls/42/reviews': { status: 200, data: [review] },
+        });
+    }
+    const review_ = (state: string) => review(state);
+
+    it('allows an approved head when the link names exactly one Issue', async () => {
+        const sb = sbLinked();
+        const decision = await mergeCheck({ repo: 'xtrm-dev/core', pr: 42 }, deps(unmarked(), { runSb: sb.runSb }));
+        expect(decision.allow).toBe(true);
+        expect(decision.issueRef).toBe(ISSUE);
+        expect(decision.issueLookup).toBe('verified');
+        expect(sb.calls.map((call) => call.args.slice(0, 3).join(' '))).toEqual([
+            'provenance pr xtrm-dev/core#42', `issue show ${MACHINE}`, `issue show ${ISSUE}`,
+        ]);
+    });
+
+    it.each([
+        ['no link at all', { issueIds: [] as string[] }, /no Substrate Issue is linked/],
+        ['two linked Issues', { issueIds: [MACHINE, 'iss_other'] }, /2 Substrate Issues/],
+        ['a link that names no opener', { actor: null }, /neither the link nor a live claim names who opened it/],
+    ])('refuses %s, and says why', async (_name, options, reason) => {
+        const sb = sbLinked(options);
+        const decision = await mergeCheck({ repo: 'xtrm-dev/core', pr: 42 }, deps(unmarked(), { runSb: sb.runSb }));
+        expect(decision.allow).toBe(false);
+        expect(decision.reason).toMatch(/no Substrate Issue/);
+        expect(decision.reason).toMatch(reason);
+    });
+
+    it('refuses when sb cannot answer, never reading that as a link', async () => {
+        const decision = await mergeCheck({ repo: 'xtrm-dev/core', pr: 42 },
+            deps(unmarked(), { runSb: () => ({ status: null, stdout: '', stderr: '' }) }));
+        expect(decision.allow).toBe(false);
+        expect(decision.reason).toMatch(/Substrate link does not resolve one/);
+    });
+
+    it('does not read the link when XTRM_MERGE_GUARD_OFFLINE is set', async () => {
+        const sb = sbLinked();
+        const decision = await mergeCheck({ repo: 'xtrm-dev/core', pr: 42 },
+            deps(unmarked(), { runSb: sb.runSb, env: { SUBSTRATE_HOLDER: 'x', ...GUARD_ON, [OFFLINE_ENV_VAR]: '1' } }));
+        expect(decision.allow).toBe(false);
+        expect(sb.calls).toHaveLength(0);
+    });
+
+    it('lets a body marker win over the link, and never reads the link then', async () => {
+        const sb = sbLinked({ issueIds: [] });
+        const github = fakeGitHub({
+            'GET /repos/xtrm-dev/core/pulls/42': pull(),
+            'GET /repos/xtrm-dev/core/pulls/42/reviews': { status: 200, data: [review('APPROVED')] },
+        });
+        const decision = await mergeCheck({ repo: 'xtrm-dev/core', pr: 42 }, deps(github, { runSb: sb.runSb }));
+        expect(decision.allow).toBe(true);
+        expect(sb.calls.map((call) => call.args.slice(0, 2).join(' '))).toEqual(['issue show']);
     });
 });
 
@@ -597,6 +685,16 @@ describe('findValidDecision', () => {
         ];
         expect(findValidDecision(entries, { head: HEAD, pr: 42, reviewAt: 1000 })).toBe(entries[0]);
         expect(findValidDecision([entries[1], entries[2], entries[3]], { head: HEAD, pr: 42, reviewAt: 1000 })).toBeNull();
+    });
+
+    // CORE-2907: the link names the opener twice (the link actor and the claim holder);
+    // a decision by either is the worker accepting its own PR and does not count.
+    it('excludes every name the Substrate link gives for the opener', () => {
+        const entry = (participantId: string) => ({ kind: 'decision', createdAt: 2000, participantId, semantic: { head: HEAD, pr: 42 } });
+        const input = { head: HEAD, pr: 42, reviewAt: 1000, prWorkers: ['link-actor', 'claim-holder'] };
+        expect(findValidDecision([entry('link-actor'), entry('claim-holder')], input)).toBeNull();
+        const coordinator = entry('coordinator');
+        expect(findValidDecision([entry('link-actor'), coordinator], input)).toBe(coordinator);
     });
 });
 
