@@ -89341,7 +89341,7 @@ var import_node_fs38 = require("fs");
 // src/core/review-classify.ts
 var STANDARD_MAX_CHANGED_LINES = 400;
 var STANDARD_MAX_FILES = 25;
-var FILE_LIST_CAP = 100;
+var FILE_LIST_CAP = 3e3;
 var HIGH_PATH_RULES = [
   { reason: "production or deploy path", test: /(^|[/._-])(prod|production|deploy|deployment|promot(e|ion)|rollout|rollback|helm|k8s|kubernetes|terraform|infra)([/._-]|$)/i },
   { reason: "container or build entry point", test: /(^|\/)(Dockerfile[^/]*|docker-compose[^/]*|Makefile|GNUmakefile)$/i },
@@ -89352,17 +89352,12 @@ var HIGH_PATH_RULES = [
   { reason: "migrations or schema", test: /(migrat|schema|\.sql$|(^|\/)db\/)/i },
   { reason: "specialist configuration", test: /(^|\/)\.specialists\/|\.specialist\.|(^|\/)specialists?\//i },
   { reason: "managed configuration", test: /(^|\/)\.xtrm\/(config|registry)|(^|\/)config\/|(^|\/)policies\//i },
-  { reason: "release or install path", test: /(^|[/._-])(release|releases|publish|install|installer|bootstrap|updater?)([/._-]|$)|(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i }
+  { reason: "merge-permission path (the auto-merge sweep, its classifier, the review and Issue-link modules the guard trusts)", test: /(merge-ready|review-classify|review-posting|review-command|pr-issue-link|sb-receipt|gh-pr-link|gh-argv|reviewer-routing|(^|\/)commands\/(review|identity)\.)/i },
+  { reason: "release or install path", test: /(^|\/)cliff\.toml$|(^|[/._-])(release|releases|publish|install|installer|bootstrap|updater?)([/._-]|$)|(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i }
 ];
-var DOC_EXTENSIONS = /\.(md|mdx|txt|rst|adoc|png|jpg|jpeg|gif|svg)$/i;
-var DOC_DIRS = /(^|\/)(docs?|changelog|plans?|references)\//i;
-var SKILL_FILE = /(^|\/)(SKILL\.md|skills\/.+\.(md|mdx|txt))$/i;
-var TEST_PATH2 = /(^|\/)(tests?|__tests__|__mocks__|fixtures)\/|\.(test|spec)\.[a-z0-9]+$/i;
+var DOC_EXTENSIONS = /\.(md|mdx|rst|adoc|png|jpg|jpeg|gif|svg)$/i;
 function isDocPath(file2) {
-  return SKILL_FILE.test(file2) || DOC_EXTENSIONS.test(file2) || DOC_DIRS.test(file2) && !/\.(ts|tsx|js|mjs|cjs|py|sh|json|ya?ml)$/i.test(file2);
-}
-function isTestPath2(file2) {
-  return TEST_PATH2.test(file2);
+  return DOC_EXTENSIONS.test(file2);
 }
 function highReason(file2) {
   for (const rule of HIGH_PATH_RULES) {
@@ -89380,19 +89375,11 @@ function classifyPullRequest(input2) {
   if (files.length >= FILE_LIST_CAP) {
     return { class: "high", reasons: [`${files.length} files: the file list may be truncated`] };
   }
-  const highs = files.map((f) => highReason(f.path)).filter((r) => r !== null);
+  const highs = files.flatMap((f) => [highReason(f.path), f.previousPath ? highReason(f.previousPath) : null]).filter((r) => r !== null);
   if (highs.length > 0) return { class: "high", reasons: highs.slice(0, 5) };
-  const nonLow = files.filter((f) => !isDocPath(f.path) && !isTestPath2(f.path));
-  const docOrTestOnly = nonLow.length === 0;
-  const executable = files.filter((f) => !isDocPath(f.path));
+  const isDocFile = (f) => isDocPath(f.path) && (!f.previousPath || isDocPath(f.previousPath));
   const changed = files.reduce((sum, f) => sum + Math.max(0, f.additions) + Math.max(0, f.deletions), 0);
-  if (docOrTestOnly) {
-    const testsTouched = executable.length > 0;
-    if (testsTouched && (input2.scrutiny === null || input2.scrutiny === "HIGH" || input2.scrutiny === "CRITICAL")) {
-      return { class: "high", reasons: [`tests-only change under ${input2.scrutiny ?? "unknown"} Issue scrutiny`] };
-    }
-    return { class: "low", reasons: [testsTouched ? "tests and docs only" : "docs, skills or plans only"] };
-  }
+  if (files.every(isDocFile)) return { class: "low", reasons: ["docs, skills or plans only"] };
   if (input2.scrutiny === null) return { class: "high", reasons: ["the Issue scrutiny is unknown and the change is executable"] };
   if (input2.scrutiny === "HIGH" || input2.scrutiny === "CRITICAL") {
     return { class: "high", reasons: [`Issue scrutiny ${input2.scrutiny} with an executable change`] };
@@ -89438,25 +89425,46 @@ function readHostMemory() {
   return parseMemoryReading(read("/proc/pressure/memory"), read("/proc/meminfo"));
 }
 function evaluateCi(rollup, required2) {
+  if (required2 === null) return { green: false, detail: "the required checks of this branch could not be read" };
   if (rollup.length === 0) return { green: false, detail: "no checks are reported for this head" };
   const rows = rollup.map((item) => {
     const c = classifyRollupItem(item);
     return { name: item.name ?? item.context ?? "unknown", state: c.state };
   });
-  const bad = rows.filter((r) => r.state === "failure" || r.state === "pending");
+  const bad = rows.filter((r) => r.state === "failure" || r.state === "pending" || r.state === "skipped");
   if (bad.length > 0) {
     return { green: false, detail: `${bad.length} check(s) not green: ${bad.slice(0, 4).map((r) => `${r.name} ${r.state}`).join(", ")}` };
   }
-  if (required2) {
-    const notSuccess = [...required2].filter((name) => !rows.some((r) => r.name === name && r.state === "success"));
-    if (notSuccess.length > 0) return { green: false, detail: `required check(s) without success: ${notSuccess.slice(0, 4).join(", ")}` };
-  }
+  const notSuccess = [...required2].filter((name) => !rows.some((r) => r.name === name && r.state === "success"));
+  if (notSuccess.length > 0) return { green: false, detail: `required check(s) without success: ${notSuccess.slice(0, 4).join(", ")}` };
   if (!rows.some((r) => r.state === "success")) return { green: false, detail: "no check succeeded" };
-  return { green: true, detail: `${rows.length} checks, none failing or pending` };
+  return { green: true, detail: `${rows.length} checks, none failing, pending or skipped` };
 }
 var GH_TIMEOUT_MS = 45e3;
+function readFiles(deps, repo, pr) {
+  const jq = ".[] | {filename, previous_filename, additions, deletions} | tojson";
+  const r = deps.run("gh", ["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", jq], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
+  if (r.status !== 0) return failureReason(r, `gh api pulls/${pr}/files`);
+  const files = [];
+  for (const line of r.stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      if (typeof row.filename !== "string" || row.filename === "") return `gh api pulls/${pr}/files: a row has no filename`;
+      files.push({
+        path: row.filename,
+        ...typeof row.previous_filename === "string" && row.previous_filename ? { previousPath: row.previous_filename } : {},
+        additions: Number(row.additions ?? 0),
+        deletions: Number(row.deletions ?? 0)
+      });
+    } catch {
+      return `gh api pulls/${pr}/files: output is not JSON`;
+    }
+  }
+  return files;
+}
 function viewPull(deps, repo, pr) {
-  const fields = "number,state,isDraft,baseRefName,headRefOid,labels,body,statusCheckRollup,files";
+  const fields = "number,state,isDraft,baseRefName,headRefOid,labels,body,statusCheckRollup,reviewDecision,latestReviews";
   const r = deps.run("gh", ["pr", "view", String(pr), "--repo", repo, "--json", fields], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
   if (r.status !== 0) return failureReason(r, `gh pr view ${pr}`);
   let data;
@@ -89468,11 +89476,15 @@ function viewPull(deps, repo, pr) {
   const head = typeof data.headRefOid === "string" ? data.headRefOid : "";
   if (!/^[0-9a-f]{40}$/i.test(head)) return `gh pr view ${pr}: no head commit id in the response`;
   const labels = Array.isArray(data.labels) ? data.labels.map((l) => l && typeof l === "object" ? String(l.name ?? "") : String(l)) : [];
-  const files = Array.isArray(data.files) ? data.files.map((f) => ({
-    path: String(f.path ?? ""),
-    additions: Number(f.additions ?? 0),
-    deletions: Number(f.deletions ?? 0)
-  })) : [];
+  const files = readFiles(deps, repo, pr);
+  if (typeof files === "string") return files;
+  const changesRequestedBy = [];
+  if (data.reviewDecision === "CHANGES_REQUESTED") changesRequestedBy.push("(PR review decision)");
+  if (Array.isArray(data.latestReviews)) {
+    for (const review of data.latestReviews) {
+      if (review?.state === "CHANGES_REQUESTED") changesRequestedBy.push(String(review.author?.login ?? "unknown"));
+    }
+  }
   return {
     number: Number(data.number ?? pr),
     state: String(data.state ?? ""),
@@ -89482,7 +89494,8 @@ function viewPull(deps, repo, pr) {
     labels,
     body: typeof data.body === "string" ? data.body : "",
     rollup: Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : [],
-    files
+    files,
+    changesRequestedBy
   };
 }
 function defaultBranch(deps, repo) {
@@ -89523,6 +89536,9 @@ async function mergeReadyOne(pr, opts, deps, base) {
   if (!memory.holds) return out(pr, "refused", "memory_gate", `host memory gate does not hold: ${memory.detail}`, at);
   const ci = evaluateCi(view.rollup, readRequiredCheckNames(deps.run, deps.cwd, pr, opts.repo, GH_TIMEOUT_MS));
   if (!ci.green) return out(pr, "refused", "ci_not_green", ci.detail, at);
+  if (view.changesRequestedBy.length > 0) {
+    return out(pr, "refused", "changes_requested", `changes requested by ${[...new Set(view.changesRequestedBy)].join(", ")}`, at);
+  }
   const decision = await mergeCheck({ repo: opts.repo, pr }, deps.guard);
   if (!decision.allow) return out(pr, "refused", "guard_refused", decision.reason, { ...at, issueRef: decision.issueRef ?? null });
   if (decision.reviewState !== "APPROVED") {
@@ -89565,18 +89581,20 @@ async function mergeReadyOne(pr, opts, deps, base) {
     ...receipt.ok ? {} : { receiptError: receipt.error ?? "the Journal receipt failed" }
   });
 }
+var OPEN_PR_LIMIT = 100;
 function listOpenPulls(deps, repo) {
-  const r = deps.run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", "number"], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
+  const r = deps.run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", String(OPEN_PR_LIMIT + 1), "--json", "number"], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
   if (r.status !== 0) return failureReason(r, "gh pr list");
   try {
     const rows = JSON.parse(r.stdout);
-    return rows.map((row) => Number(row.number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+    const prs = rows.map((row) => Number(row.number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+    return { prs: prs.slice(0, OPEN_PR_LIMIT), truncated: prs.length > OPEN_PR_LIMIT };
   } catch {
     return "gh pr list: output is not JSON";
   }
 }
 async function mergeReadySweep(opts, deps) {
-  const result = { repo: opts.repo, guardOn: mergeGuardEnabled(deps.env), outcomes: [] };
+  const result = { repo: opts.repo, guardOn: mergeGuardEnabled(deps.env), outcomes: [], warnings: [] };
   if (!repoOwner(opts.repo) || opts.repo !== opts.repo.trim()) {
     result.error = `'${opts.repo}' is not an owner/name repository slug`;
     return result;
@@ -89601,7 +89619,8 @@ async function mergeReadySweep(opts, deps) {
       result.error = listed;
       return result;
     }
-    prs = listed;
+    prs = listed.prs;
+    if (listed.truncated) result.warnings.push(`more than ${OPEN_PR_LIMIT} open pull requests: only ${OPEN_PR_LIMIT} were listed; name the others explicitly`);
   }
   for (const pr of prs) {
     let outcome;
@@ -89638,11 +89657,66 @@ function parseClasses(raw) {
   if (classes.length === 0) throw new ReviewInputError("--classes needs at least one class");
   return classes;
 }
+var DEFAULT_IO = {
+  run: spawnRunner,
+  env: process.env,
+  cwd: process.cwd(),
+  loadMap: () => loadRoleMap(),
+  mintToken: async (input2) => (await mintInstallationToken(input2, { apiBase: DEFAULT_API_BASE })).token,
+  readMemory: readHostMemory,
+  ghBinary: () => findRealGh() ?? "gh"
+};
+async function runMergeReady(prArgs, opts, overrides = {}) {
+  const io = { ...DEFAULT_IO, cwd: process.cwd(), env: process.env, ...overrides };
+  if (!["merge", "squash", "rebase"].includes(opts.method)) throw new ReviewInputError(`unknown merge method: ${opts.method}`);
+  const classes = parseClasses(opts.classes);
+  const prs = parsePrList(prArgs);
+  let repo = (opts.repo ?? "").trim();
+  if (!repo) {
+    const inferred = io.run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], { cwd: io.cwd, timeoutMs: 3e4 });
+    repo = inferred.status === 0 ? inferred.stdout.trim() : "";
+  }
+  const account = repoOwner(repo);
+  if (!account) throw new ReviewInputError("pass --repo <owner/repo>; it could not be inferred");
+  const map2 = io.loadMap();
+  if (!map2) throw new ReviewInputError("the role map is invalid; the guard fails closed");
+  const { role, source } = explainAgentRole(io.env, map2);
+  if (role === "reviewer" || source === "unknown") {
+    throw new ReviewInputError(`the ${role ?? "unresolved"} role may not merge`);
+  }
+  const slug = appSlugForRole("reviewer", map2);
+  let token = "";
+  if (mergeGuardEnabled(io.env)) {
+    try {
+      token = await io.mintToken({ slug, account });
+    } catch (error62) {
+      const detail = error62 instanceof GitHubAppError ? error62.message : error62.message;
+      throw new ReviewInputError(`cannot mint the reviewer token: ${detail}; the guard fails closed`);
+    }
+  }
+  const deps = {
+    run: io.run,
+    cwd: io.cwd,
+    ghBinary: io.ghBinary(),
+    env: io.env,
+    readMemory: io.readMemory,
+    guard: { token, apiBase: DEFAULT_API_BASE, reviewerSlug: slug, roleMap: map2, env: io.env, cwd: io.cwd }
+  };
+  return mergeReadySweep({ repo, prs, dryRun: opts.dryRun === true, method: opts.method, classes }, deps);
+}
+var OUTCOME_MARK = {
+  merged: () => kleur_default.green("\u2713"),
+  would_merge: () => kleur_default.cyan("\u2192"),
+  error: () => kleur_default.red("\u2717"),
+  refused: () => kleur_default.yellow("\u25CB"),
+  skipped: () => kleur_default.yellow("\u25CB")
+};
 function renderSweep(result) {
   console.log(kleur_default.bold(`xt review merge-ready ${result.repo}`));
   if (result.error) console.log(`  ${kleur_default.red("\u2717")} ${result.error}`);
+  for (const warning of result.warnings) console.log(`  ${kleur_default.yellow("!")} ${warning}`);
   for (const o of result.outcomes) {
-    const mark = o.status === "merged" ? kleur_default.green("\u2713") : o.status === "would_merge" ? kleur_default.cyan("\u2192") : o.status === "error" ? kleur_default.red("\u2717") : kleur_default.yellow("\u25CB");
+    const mark = OUTCOME_MARK[o.status]();
     console.log(`  ${mark} #${o.pr} ${o.code}: ${o.detail}`);
     if (o.receiptError) console.log(`    ${kleur_default.yellow("warning")}: merged, but the Journal receipt failed: ${o.receiptError}`);
   }
@@ -89681,49 +89755,7 @@ function createReviewCommand(version3 = null) {
   });
   review.command("merge-ready [prs...]").description("Merge low and standard PRs that xtrm-reviewer[bot] approved at the current head with green CI, through the merge guard (CORE-2916)").option("--repo <owner/repo>", "Repository (default: inferred by gh)").option("--dry-run", "Report what would merge; merge nothing", false).option("--method <method>", "merge | squash | rebase", "merge").option("--classes <list>", "Risk classes that may merge (high never does)", "low,standard").option("--json", "Print the result as JSON", false).action(async (prArgs, opts) => {
     try {
-      if (!["merge", "squash", "rebase"].includes(opts.method)) throw new ReviewInputError(`unknown merge method: ${opts.method}`);
-      const classes = parseClasses(opts.classes);
-      const prs = parsePrList(prArgs ?? []);
-      const run5 = spawnRunner;
-      const env3 = process.env;
-      let repo = (opts.repo ?? "").trim();
-      if (!repo) {
-        const inferred = run5("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], { cwd: process.cwd(), timeoutMs: 3e4 });
-        repo = inferred.status === 0 ? inferred.stdout.trim() : "";
-      }
-      if (!repoOwner(repo)) throw new ReviewInputError("pass --repo <owner/repo>; it could not be inferred");
-      const map2 = loadRoleMap();
-      if (!map2) throw new ReviewInputError("the role map is invalid; the guard fails closed");
-      const { role, source } = explainAgentRole(env3, map2);
-      if (role === "reviewer" || source === "unknown") {
-        throw new ReviewInputError(`the ${role ?? "unresolved"} role may not merge`);
-      }
-      let token = "";
-      if (mergeGuardEnabled(env3)) {
-        try {
-          const account = repoOwner(repo);
-          token = (await mintInstallationToken({ slug: appSlugForRole("reviewer", map2), account }, { apiBase: DEFAULT_API_BASE })).token;
-        } catch (error62) {
-          const detail = error62 instanceof GitHubAppError ? error62.message : error62.message;
-          throw new ReviewInputError(`cannot mint the reviewer token: ${detail}; the guard fails closed`);
-        }
-      }
-      const deps = {
-        run: run5,
-        cwd: process.cwd(),
-        ghBinary: findRealGh() ?? "gh",
-        env: env3,
-        readMemory: readHostMemory,
-        guard: {
-          token,
-          apiBase: DEFAULT_API_BASE,
-          reviewerSlug: appSlugForRole("reviewer", map2),
-          roleMap: map2,
-          env: env3,
-          cwd: process.cwd()
-        }
-      };
-      const result = await mergeReadySweep({ repo, prs, dryRun: opts.dryRun === true, method: opts.method, classes }, deps);
+      const result = await runMergeReady(prArgs ?? [], opts);
       if (opts.json) console.log(JSON.stringify(result, null, 2));
       else renderSweep(result);
       if (result.error || result.outcomes.some((o) => o.status === "error")) process.exitCode = 1;

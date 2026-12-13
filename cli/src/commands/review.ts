@@ -2,12 +2,12 @@ import { Command } from 'commander';
 import kleur from 'kleur';
 import { prepareReview } from '../core/review-prepare/prepare.js';
 import { ReviewInputError } from '../core/review-prepare/types.js';
-import { spawnRunner } from '../core/review-prepare/runner.js';
+import { spawnRunner, type Runner } from '../core/review-prepare/runner.js';
 import { DEFAULT_API_BASE, GitHubAppError, mintInstallationToken, repoOwner } from '../core/github-apps.js';
-import { appSlugForRole, explainAgentRole, loadRoleMap } from '../core/identity-roles.js';
+import { appSlugForRole, explainAgentRole, loadRoleMap, type RoleMap } from '../core/identity-roles.js';
 import { findRealGh } from '../core/gh-shim.js';
 import { mergeGuardEnabled } from '../core/merge-guard.js';
-import { mergeReadySweep, readHostMemory, type MergeReadyDeps, type SweepResult } from '../core/merge-ready.js';
+import { mergeReadySweep, readHostMemory, type MemoryReading, type MergeReadyDeps, type OutcomeStatus, type SweepResult } from '../core/merge-ready.js';
 import type { RiskClass } from '../core/review-classify.js';
 
 interface PrepareCliOptions {
@@ -25,7 +25,7 @@ function parsePr(raw: string | undefined): number | undefined {
     return Number(cleaned);
 }
 
-interface MergeReadyCliOptions {
+export interface MergeReadyCliOptions {
     repo?: string;
     dryRun?: boolean;
     method: string;
@@ -50,13 +50,88 @@ function parseClasses(raw: string): RiskClass[] {
     return classes as RiskClass[];
 }
 
+/** The parts of the environment `runMergeReady` touches, replaceable in tests. */
+export interface MergeReadyIo {
+    run: Runner;
+    env: NodeJS.ProcessEnv;
+    cwd: string;
+    loadMap: () => RoleMap | null;
+    mintToken: (input: { slug: string; account: string }) => Promise<string>;
+    readMemory: () => MemoryReading;
+    ghBinary: () => string;
+}
+
+const DEFAULT_IO: MergeReadyIo = {
+    run: spawnRunner,
+    env: process.env,
+    cwd: process.cwd(),
+    loadMap: () => loadRoleMap(),
+    mintToken: async (input) => (await mintInstallationToken(input, { apiBase: DEFAULT_API_BASE })).token,
+    readMemory: readHostMemory,
+    ghBinary: () => findRealGh() ?? 'gh',
+};
+
+/**
+ * Validate the caller, mint the reviewer token and run the sweep. Every refusal
+ * before the sweep is a ReviewInputError, so no path reaches a merge without the
+ * role check and a token for the guard's reads.
+ */
+export async function runMergeReady(prArgs: string[], opts: MergeReadyCliOptions, overrides: Partial<MergeReadyIo> = {}): Promise<SweepResult> {
+    const io: MergeReadyIo = { ...DEFAULT_IO, cwd: process.cwd(), env: process.env, ...overrides };
+    if (!['merge', 'squash', 'rebase'].includes(opts.method)) throw new ReviewInputError(`unknown merge method: ${opts.method}`);
+    const classes = parseClasses(opts.classes);
+    const prs = parsePrList(prArgs);
+    let repo = (opts.repo ?? '').trim();
+    if (!repo) {
+        const inferred = io.run('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { cwd: io.cwd, timeoutMs: 30_000 });
+        repo = inferred.status === 0 ? inferred.stdout.trim() : '';
+    }
+    const account = repoOwner(repo);
+    if (!account) throw new ReviewInputError('pass --repo <owner/repo>; it could not be inferred');
+
+    const map = io.loadMap();
+    if (!map) throw new ReviewInputError('the role map is invalid; the guard fails closed');
+    // The reviewer role may not merge, and an unresolved role is treated like it.
+    const { role, source } = explainAgentRole(io.env, map);
+    if (role === 'reviewer' || source === 'unknown') {
+        throw new ReviewInputError(`the ${role ?? 'unresolved'} role may not merge`);
+    }
+
+    const slug = appSlugForRole('reviewer', map);
+    let token = '';
+    if (mergeGuardEnabled(io.env)) {
+        try {
+            token = await io.mintToken({ slug, account });
+        } catch (error) {
+            const detail = error instanceof GitHubAppError ? error.message : (error as Error).message;
+            throw new ReviewInputError(`cannot mint the reviewer token: ${detail}; the guard fails closed`);
+        }
+    }
+    const deps: MergeReadyDeps = {
+        run: io.run,
+        cwd: io.cwd,
+        ghBinary: io.ghBinary(),
+        env: io.env,
+        readMemory: io.readMemory,
+        guard: { token, apiBase: DEFAULT_API_BASE, reviewerSlug: slug, roleMap: map, env: io.env, cwd: io.cwd },
+    };
+    return mergeReadySweep({ repo, prs, dryRun: opts.dryRun === true, method: opts.method as 'merge' | 'squash' | 'rebase', classes }, deps);
+}
+
+const OUTCOME_MARK: Record<OutcomeStatus, () => string> = {
+    merged: () => kleur.green('✓'),
+    would_merge: () => kleur.cyan('→'),
+    error: () => kleur.red('✗'),
+    refused: () => kleur.yellow('○'),
+    skipped: () => kleur.yellow('○'),
+};
+
 function renderSweep(result: SweepResult): void {
     console.log(kleur.bold(`xt review merge-ready ${result.repo}`));
     if (result.error) console.log(`  ${kleur.red('✗')} ${result.error}`);
+    for (const warning of result.warnings) console.log(`  ${kleur.yellow('!')} ${warning}`);
     for (const o of result.outcomes) {
-        const mark = o.status === 'merged' ? kleur.green('✓')
-            : o.status === 'would_merge' ? kleur.cyan('→')
-                : o.status === 'error' ? kleur.red('✗') : kleur.yellow('○');
+        const mark = OUTCOME_MARK[o.status]();
         console.log(`  ${mark} #${o.pr} ${o.code}: ${o.detail}`);
         if (o.receiptError) console.log(`    ${kleur.yellow('warning')}: merged, but the Journal receipt failed: ${o.receiptError}`);
     }
@@ -115,52 +190,7 @@ export function createReviewCommand(version: string | null = null): Command {
         .option('--json', 'Print the result as JSON', false)
         .action(async (prArgs: string[], opts: MergeReadyCliOptions) => {
             try {
-                if (!['merge', 'squash', 'rebase'].includes(opts.method)) throw new ReviewInputError(`unknown merge method: ${opts.method}`);
-                const classes = parseClasses(opts.classes);
-                const prs = parsePrList(prArgs ?? []);
-                const run = spawnRunner;
-                const env = process.env;
-                let repo = (opts.repo ?? '').trim();
-                if (!repo) {
-                    const inferred = run('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { cwd: process.cwd(), timeoutMs: 30_000 });
-                    repo = inferred.status === 0 ? inferred.stdout.trim() : '';
-                }
-                if (!repoOwner(repo)) throw new ReviewInputError('pass --repo <owner/repo>; it could not be inferred');
-
-                const map = loadRoleMap();
-                if (!map) throw new ReviewInputError('the role map is invalid; the guard fails closed');
-                // The reviewer role may not merge, and an unresolved role is treated like it.
-                const { role, source } = explainAgentRole(env, map);
-                if (role === 'reviewer' || source === 'unknown') {
-                    throw new ReviewInputError(`the ${role ?? 'unresolved'} role may not merge`);
-                }
-
-                let token = '';
-                if (mergeGuardEnabled(env)) {
-                    try {
-                        const account = repoOwner(repo) as string;
-                        token = (await mintInstallationToken({ slug: appSlugForRole('reviewer', map), account }, { apiBase: DEFAULT_API_BASE })).token;
-                    } catch (error) {
-                        const detail = error instanceof GitHubAppError ? error.message : (error as Error).message;
-                        throw new ReviewInputError(`cannot mint the reviewer token: ${detail}; the guard fails closed`);
-                    }
-                }
-                const deps: MergeReadyDeps = {
-                    run,
-                    cwd: process.cwd(),
-                    ghBinary: findRealGh() ?? 'gh',
-                    env,
-                    readMemory: readHostMemory,
-                    guard: {
-                        token,
-                        apiBase: DEFAULT_API_BASE,
-                        reviewerSlug: appSlugForRole('reviewer', map),
-                        roleMap: map,
-                        env,
-                        cwd: process.cwd(),
-                    },
-                };
-                const result = await mergeReadySweep({ repo, prs, dryRun: opts.dryRun === true, method: opts.method as 'merge' | 'squash' | 'rebase', classes }, deps);
+                const result = await runMergeReady(prArgs ?? [], opts);
                 if (opts.json) console.log(JSON.stringify(result, null, 2));
                 else renderSweep(result);
                 if (result.error || result.outcomes.some((o) => o.status === 'error')) process.exitCode = 1;

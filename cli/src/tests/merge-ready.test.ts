@@ -26,7 +26,15 @@ interface Scenario {
     headOnReread?: string;
     labels?: string[];
     body?: string;
-    files?: Array<{ path: string; additions: number; deletions: number }>;
+    files?: Array<{ path: string; previousPath?: string; additions: number; deletions: number }>;
+    /** Body returned to the sweep's `gh pr view`; the guard reads `body`. */
+    viewBody?: string;
+    reviewDecision?: string;
+    latestReviews?: unknown[];
+    /** `sb journal append` (the merge receipt) fails. */
+    receiptFails?: boolean;
+    openPrCount?: number;
+    filesFail?: boolean;
     rollup?: unknown[];
     required?: string[] | 'unknown';
     scrutiny?: string;
@@ -84,7 +92,15 @@ function build(s: Scenario = {}) {
         }
         ghCalls.push(args);
         if (args[0] === 'repo' && args[1] === 'view') return ok('master\n');
-        if (args[0] === 'pr' && args[1] === 'list') return ok(JSON.stringify((s.openPrs ?? [42]).map((number) => ({ number }))));
+        if (args[0] === 'pr' && args[1] === 'list') {
+            const numbers = s.openPrCount ? Array.from({ length: s.openPrCount }, (_, i) => i + 1) : (s.openPrs ?? [42]);
+            return ok(JSON.stringify(numbers.map((number) => ({ number }))));
+        }
+        if (args[0] === 'api' && args[2]?.includes('/files')) {
+            if (s.filesFail) return fail('rate limited');
+            const files = s.files ?? [{ path: 'cli/src/core/thing.ts', additions: 20, deletions: 5 }];
+            return ok(files.map((f) => JSON.stringify({ filename: f.path, previous_filename: f.previousPath, additions: f.additions, deletions: f.deletions })).join('\n'));
+        }
         if (args[0] === 'pr' && args[1] === 'checks') {
             if (s.required === 'unknown') return fail('boom');
             return ok(JSON.stringify((s.required ?? ['ci']).map((name) => ({ name }))));
@@ -98,9 +114,10 @@ function build(s: Scenario = {}) {
                 baseRefName: s.base ?? 'master',
                 headRefOid: viewCount > 1 ? (s.headOnReread ?? head) : head,
                 labels: (s.labels ?? []).map((name) => ({ name })),
-                body,
+                body: s.viewBody ?? body,
                 statusCheckRollup: s.rollup ?? [SUCCESS_CHECK],
-                files: s.files ?? [{ path: 'cli/src/core/thing.ts', additions: 20, deletions: 5 }],
+                reviewDecision: s.reviewDecision ?? '',
+                latestReviews: s.latestReviews ?? [],
             }));
         }
         return fail(`unexpected gh call ${args.join(' ')}`);
@@ -117,7 +134,9 @@ function build(s: Scenario = {}) {
         }
         if (args[0] === 'journal' && args[1] === 'show') return { status: 0, stdout: JSON.stringify({ ok: true, data: s.journal ?? [] }), stderr: '' };
         if (args[0] === 'project' && args[1] === 'list') return { status: 0, stdout: JSON.stringify({ ok: true, data: [] }), stderr: '' };
-        if (args[0] === 'journal' && args[1] === 'append') return { status: 0, stdout: '{"ok":true}', stderr: '' };
+        if (args[0] === 'journal' && args[1] === 'append') {
+            return s.receiptFails ? { status: 1, stdout: '', stderr: 'journal locked' } : { status: 0, stdout: '{"ok":true}', stderr: '' };
+        }
         return { status: 1, stdout: '', stderr: 'unexpected' };
     };
 
@@ -270,12 +289,15 @@ describe('merge-ready: refusals that never merge', () => {
         expect(mergeCalls).toHaveLength(0);
     });
 
-    it.each([
-        ['an Issue that Substrate cannot confirm', 'absent'],
-        ['an Issue that does not exist', 'missing'],
-    ] as const)('refuses %s', async (_name, issueLookup) => {
-        const { outcome, mergeCalls } = await sweep({ issueLookup });
-        expect(['issue_unverified', 'guard_refused']).toContain(outcome.code);
+    it('refuses an Issue that Substrate cannot confirm at the sweep gate (the guard only warns)', async () => {
+        const { outcome, mergeCalls } = await sweep({ issueLookup: 'absent' });
+        expect(outcome.code).toBe('issue_unverified');
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('refuses an Issue that does not exist at the guard', async () => {
+        const { outcome, mergeCalls } = await sweep({ issueLookup: 'missing' });
+        expect(outcome.code).toBe('guard_refused');
         expect(mergeCalls).toHaveLength(0);
     });
 
@@ -298,9 +320,77 @@ describe('merge-ready: refusals that never merge', () => {
         expect(mergeCalls).toHaveLength(0);
     });
 
-    it('still merges on green checks when the required set cannot be read', async () => {
-        const { outcome } = await sweep({ required: 'unknown' });
+    it('refuses when the required checks cannot be read (a missing required job would go unseen)', async () => {
+        const { outcome, mergeCalls } = await sweep({ required: 'unknown' });
+        expect(outcome.code).toBe('ci_not_green');
+        expect(outcome.detail).toMatch(/could not be read/);
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('refuses a skipped check even when another check succeeded and nothing is required', async () => {
+        const { outcome, mergeCalls } = await sweep({
+            required: [],
+            rollup: [
+                { __typename: 'CheckRun', name: 'test (24.x, 3.11)', status: 'COMPLETED', conclusion: 'SKIPPED' },
+                { __typename: 'CheckRun', name: 'Semgrep scan', status: 'COMPLETED', conclusion: 'SUCCESS' },
+            ],
+        });
+        expect(outcome.code).toBe('ci_not_green');
+        expect(outcome.detail).toMatch(/test \(24\.x, 3\.11\) skipped/);
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it.each([
+        ['a human CHANGES_REQUESTED at the head', { latestReviews: [{ author: { login: 'operator' }, state: 'CHANGES_REQUESTED' }] }],
+        ['a CHANGES_REQUESTED review decision', { reviewDecision: 'CHANGES_REQUESTED' }],
+    ] as Array<[string, Scenario]>)('refuses on %s that the bot-only guard cannot see', async (_name, scenario) => {
+        const { outcome, mergeCalls } = await sweep(scenario);
+        expect(outcome.code).toBe('changes_requested');
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('merges when other reviewers only approved or commented', async () => {
+        const { outcome } = await sweep({ latestReviews: [{ author: { login: 'operator' }, state: 'APPROVED' }, { author: { login: 'x' }, state: 'COMMENTED' }], reviewDecision: 'APPROVED' });
         expect(outcome.code).toBe('merged');
+    });
+
+    it('classifies a rename by its old path: moving hooks/x.mjs to lib/x.mjs is high and does not merge', async () => {
+        const { outcome, mergeCalls } = await sweep({ files: [{ path: 'lib/x.mjs', previousPath: 'hooks/x.mjs', additions: 3, deletions: 1 }] });
+        expect(outcome.code).toBe('class_not_allowed');
+        expect(outcome.class).toBe('high');
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('does not merge when the file list cannot be read', async () => {
+        const { outcome, mergeCalls } = await sweep({ filesFail: true });
+        expect(outcome.code).toBe('view_failed');
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('does not merge a PR that changes the auto-merge sweep itself, under a MEDIUM Issue', async () => {
+        const { outcome, mergeCalls } = await sweep({ files: [{ path: 'cli/src/core/merge-ready.ts', additions: 3, deletions: 1 }], scrutiny: 'MEDIUM' });
+        expect(outcome.code).toBe('class_not_allowed');
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('does not merge when the body marker names a different Issue than the guard resolved', async () => {
+        const { outcome, mergeCalls } = await sweep({ viewBody: '<!-- xtrm issue=CORE-1111 holder=w run=r -->' });
+        expect(outcome.code).toBe('issue_unverified');
+        expect(outcome.detail).toMatch(/CORE-1111 but the guard resolved CORE-9999/);
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('reports a merged PR whose Journal receipt failed, without hiding the merge', async () => {
+        const { outcome, mergeCalls } = await sweep({ receiptFails: true });
+        expect(outcome.code).toBe('merged');
+        expect(outcome.receiptError).toMatch(/journal locked|sb/);
+        expect(mergeCalls).toHaveLength(1);
+    });
+
+    it('says so when more open PRs exist than one sweep lists', async () => {
+        const { result } = await sweep({ openPrCount: 101 }, { prs: [] });
+        expect(result.warnings.join(' ')).toMatch(/more than 100 open pull requests/);
+        expect(result.outcomes).toHaveLength(100);
     });
 
     it.each([
@@ -385,12 +475,11 @@ describe('merge-ready: pure checks', () => {
         expect(evaluateMemoryGate(parseMemoryReading('garbage', 'garbage')).holds).toBe(false);
     });
 
-    it('evaluateCi accepts neutral and skipped extras next to a success', () => {
-        const verdict = evaluateCi([
-            SUCCESS_CHECK,
-            { __typename: 'CheckRun', name: 'x', status: 'COMPLETED', conclusion: 'NEUTRAL' },
-            { __typename: 'CheckRun', name: 'y', status: 'COMPLETED', conclusion: 'SKIPPED' },
-        ], new Set(['ci']));
-        expect(verdict.green).toBe(true);
+    it('evaluateCi accepts a neutral extra next to a success and refuses a skipped one', () => {
+        const neutral = { __typename: 'CheckRun', name: 'x', status: 'COMPLETED', conclusion: 'NEUTRAL' };
+        const skipped = { __typename: 'CheckRun', name: 'y', status: 'COMPLETED', conclusion: 'SKIPPED' };
+        expect(evaluateCi([SUCCESS_CHECK, neutral], new Set(['ci'])).green).toBe(true);
+        expect(evaluateCi([SUCCESS_CHECK, skipped], new Set(['ci'])).green).toBe(false);
+        expect(evaluateCi([SUCCESS_CHECK], null).green).toBe(false);
     });
 });

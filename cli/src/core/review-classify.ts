@@ -17,6 +17,8 @@ export type Scrutiny = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 export interface ChangedFile {
     path: string;
+    /** The old path of a renamed file. A rename is classified by BOTH paths. */
+    previousPath?: string;
     additions: number;
     deletions: number;
 }
@@ -36,8 +38,8 @@ export interface Classification {
 /** A standard PR above either bound is `high`: it is too large to wave through on green signals. */
 export const STANDARD_MAX_CHANGED_LINES = 400;
 export const STANDARD_MAX_FILES = 25;
-/** `gh pr view --json files` returns at most 100 files; a list at the cap may be cut short. */
-export const FILE_LIST_CAP = 100;
+/** The REST files endpoint lists at most 3000 files; a list at the cap may be cut short. */
+export const FILE_LIST_CAP = 3000;
 
 interface PathRule {
     reason: string;
@@ -60,22 +62,20 @@ export const HIGH_PATH_RULES: readonly PathRule[] = [
     { reason: 'migrations or schema', test: /(migrat|schema|\.sql$|(^|\/)db\/)/i },
     { reason: 'specialist configuration', test: /(^|\/)\.specialists\/|\.specialist\.|(^|\/)specialists?\//i },
     { reason: 'managed configuration', test: /(^|\/)\.xtrm\/(config|registry)|(^|\/)config\/|(^|\/)policies\//i },
-    { reason: 'release or install path', test: /(^|[/._-])(release|releases|publish|install|installer|bootstrap|updater?)([/._-]|$)|(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i },
+    { reason: 'merge-permission path (the auto-merge sweep, its classifier, the review and Issue-link modules the guard trusts)', test: /(merge-ready|review-classify|review-posting|review-command|pr-issue-link|sb-receipt|gh-pr-link|gh-argv|reviewer-routing|(^|\/)commands\/(review|identity)\.)/i },
+    { reason: 'release or install path', test: /(^|\/)cliff\.toml$|(^|[/._-])(release|releases|publish|install|installer|bootstrap|updater?)([/._-]|$)|(^|\/)(package(-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i },
 ];
 
-const DOC_EXTENSIONS = /\.(md|mdx|txt|rst|adoc|png|jpg|jpeg|gif|svg)$/i;
-const DOC_DIRS = /(^|\/)(docs?|changelog|plans?|references)\//i;
-const SKILL_FILE = /(^|\/)(SKILL\.md|skills\/.+\.(md|mdx|txt))$/i;
-const TEST_PATH = /(^|\/)(tests?|__tests__|__mocks__|fixtures)\/|\.(test|spec)\.[a-z0-9]+$/i;
+/**
+ * Documentation is an ALLOWLIST of extensions. Everything else, including a file
+ * of an unknown type under a docs directory, counts as executable: a path the
+ * classifier does not recognise must never come out `low`.
+ */
+const DOC_EXTENSIONS = /\.(md|mdx|rst|adoc|png|jpg|jpeg|gif|svg)$/i;
 
 /** A documentation, skill-text or plan file: no executable change. */
 export function isDocPath(file: string): boolean {
-    return SKILL_FILE.test(file) || DOC_EXTENSIONS.test(file) || (DOC_DIRS.test(file) && !/\.(ts|tsx|js|mjs|cjs|py|sh|json|ya?ml)$/i.test(file));
-}
-
-/** A test-only file. */
-export function isTestPath(file: string): boolean {
-    return TEST_PATH.test(file);
+    return DOC_EXTENSIONS.test(file);
 }
 
 function highReason(file: string): string | null {
@@ -98,23 +98,18 @@ export function classifyPullRequest(input: ClassifyInput): Classification {
         return { class: 'high', reasons: [`${files.length} files: the file list may be truncated`] };
     }
 
-    const highs = files.map((f) => highReason(f.path)).filter((r): r is string => r !== null);
+    const highs = files
+        .flatMap((f) => [highReason(f.path), f.previousPath ? highReason(f.previousPath) : null])
+        .filter((r): r is string => r !== null);
     if (highs.length > 0) return { class: 'high', reasons: highs.slice(0, 5) };
 
-    const nonLow = files.filter((f) => !isDocPath(f.path) && !isTestPath(f.path));
-    const docOrTestOnly = nonLow.length === 0;
-    const executable = files.filter((f) => !isDocPath(f.path));
+    // A file is documentation only when its new AND old path are documentation.
+    const isDocFile = (f: ChangedFile) => isDocPath(f.path) && (!f.previousPath || isDocPath(f.previousPath));
     const changed = files.reduce((sum, f) => sum + Math.max(0, f.additions) + Math.max(0, f.deletions), 0);
 
-    if (docOrTestOnly) {
-        // Tests are executable code, so a test-only PR under HIGH or CRITICAL
-        // scrutiny still gets the full pipeline; docs and skills do not.
-        const testsTouched = executable.length > 0;
-        if (testsTouched && (input.scrutiny === null || input.scrutiny === 'HIGH' || input.scrutiny === 'CRITICAL')) {
-            return { class: 'high', reasons: [`tests-only change under ${input.scrutiny ?? 'unknown'} Issue scrutiny`] };
-        }
-        return { class: 'low', reasons: [testsTouched ? 'tests and docs only' : 'docs, skills or plans only'] };
-    }
+    // Low means no executable change (CORE-2908 seq 3). A tests-only PR changes
+    // executable code, so it is at best standard and follows the Issue scrutiny.
+    if (files.every(isDocFile)) return { class: 'low', reasons: ['docs, skills or plans only'] };
 
     if (input.scrutiny === null) return { class: 'high', reasons: ['the Issue scrutiny is unknown and the change is executable'] };
     if (input.scrutiny === 'HIGH' || input.scrutiny === 'CRITICAL') {

@@ -57,14 +57,18 @@ scope; each is its own Substrate issue, filed 2026-12-12 and discovered from COR
      line, the lint (T2) and the pack rule numbers (T6).
   6. *Measure.* Per PR: class, rounds, time to merge, and a revert or fix-forward within 7 days. The manager reviews the numbers monthly and
      tunes the classifier on them.
-  7. *Merge on green (CORE-2916).* `xt review merge-ready [pr...]` merges a master-only PR of class `low` or `standard` through the same merge guard
-     as a manual merge, with `--match-head-commit`, once `xtrm-reviewer[bot]` has an APPROVED review at the exact head, the PR names a verified
-     Issue, every check is green (a failing or pending check blocks, required or not) and the host memory gate holds (I4: PSI full avg10 <= 10,
-     MemAvailable >= 4 GB, read per PR, fail closed). It never merges: a `high` PR; a PR labelled `deploy`, `promotion`, `cross-workstream` or
-     `no-auto-merge`; a PR that does not target the default branch; a PARTIAL review accepted by a coordinator decision; or any run with
-     `XTRM_MERGE_GUARD` off (the guard allows every merge unchecked when off, so the sweep refuses instead). It has no override path. Each merge is
-     journaled on the Issue as a `github-merge` result. `--dry-run` reports what would merge. Run it from a scheduler or after each review; the
-     classifier is `cli/src/core/review-classify.ts` and every doubt there resolves toward `high`.
+  7. *Merge on green (CORE-2916).* `xt review merge-ready [pr...]` merges a default-branch PR of class `low` or `standard` through the same merge
+     guard as a manual merge, with `--match-head-commit`, once `xtrm-reviewer[bot]` has an APPROVED review at the exact head, the PR names a
+     verified Issue, no reviewer has an active CHANGES_REQUESTED, every check is green and the host memory gate holds (I4: PSI full avg10 <= 10,
+     MemAvailable >= 4 GB, read per PR, fail closed). Green means no check failed, is pending or was skipped, every required check succeeded and
+     the required set could be read. It never merges: a `high` PR; a PR labelled `deploy`, `promotion`, `cross-workstream` or `no-auto-merge`; a
+     PR that does not target the default branch; a PARTIAL review accepted by a coordinator decision; or any run with `XTRM_MERGE_GUARD` off (the
+     guard allows every merge unchecked when off, so the sweep refuses instead). It has no override path. Each merge is journaled on the Issue as
+     a `github-merge` result. `--dry-run` reports what would merge. Run it from a scheduler or after each review. The classifier is
+     `cli/src/core/review-classify.ts`: documentation is an allowlist of extensions (anything else is executable), a rename is classified by its
+     old and new path, the merge-permission modules (the sweep, the classifier, review posting, Issue linking) are `high`, and every doubt
+     resolves toward `high`. Known limit: SCRUTINY is read from the Issue the PR marker names, and the guard checks only that the Issue exists, so
+     an author can point a high-risk change at a low-scrutiny Issue; the bot approval and the path rules are the mitigation.
 - **Claude Approvals: excluded** (operator 2026-12-12: plan-gated beta, and the fleet is not Claude-only). The evidence bundle with dead code
   introduced by the diff is CORE-2915, `xt review prepare`, built as a CLI command with its tools in `machine-bootstrap`.
 - **Check.** On ten closed PRs replayed through `classify`, every PR that touched a `high` path comes out `high`; the median review prompt

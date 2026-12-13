@@ -13,6 +13,9 @@
  *   - the PR must be classified `low` or `standard` (`review-classify.ts`); `high`
  *     and anything labelled deploy, promotion or cross-workstream never merge here;
  *   - the host memory gate (I4) must hold, read per PR, and fails closed;
+ *   - every check is green: a failing, pending or SKIPPED check blocks, and so does
+ *     a required-check set that cannot be read; any reviewer's CHANGES_REQUESTED
+ *     (not only the bot's) blocks;
  *   - the merge pins `--match-head-commit <head>` and journals a `github-merge`
  *     result on the PR's Issue (`recordMerge`).
  * Every refusal is a returned outcome with a stable code. Nothing here throws on a
@@ -49,6 +52,7 @@ export type OutcomeCode =
     | 'manual_label'
     | 'memory_gate'
     | 'ci_not_green'
+    | 'changes_requested'
     | 'guard_refused'
     | 'not_approved'
     | 'issue_unverified'
@@ -111,28 +115,27 @@ export function readHostMemory(): MemoryReading {
 export interface CiVerdict { green: boolean; detail: string }
 
 /**
- * Green means: no check failed or is still running, and at least one check
- * succeeded. Required checks must have SUCCEEDED (a skipped required check is not
- * green). Optional checks that fail also block: a lead would not merge over them
- * either, and the sweep must not be the lenient path. Unknown required set is not
- * a reason to refuse, because the all-checks rule is already the stricter one.
+ * Green means: at least one check succeeded, every required check succeeded, and
+ * nothing failed, is pending or was SKIPPED. A skipped job is a job that did not
+ * test the head (a job `if:`, a concurrency skip), so it must not count as a pass.
+ * NEUTRAL passes, as it does on GitHub. An unreadable required-check set refuses:
+ * without it the sweep cannot tell that a required job went missing.
  */
 export function evaluateCi(rollup: RollupItem[], required: Set<string> | null): CiVerdict {
+    if (required === null) return { green: false, detail: 'the required checks of this branch could not be read' };
     if (rollup.length === 0) return { green: false, detail: 'no checks are reported for this head' };
     const rows = rollup.map((item) => {
         const c = classifyRollupItem(item);
         return { name: item.name ?? item.context ?? 'unknown', state: c.state };
     });
-    const bad = rows.filter((r) => r.state === 'failure' || r.state === 'pending');
+    const bad = rows.filter((r) => r.state === 'failure' || r.state === 'pending' || r.state === 'skipped');
     if (bad.length > 0) {
         return { green: false, detail: `${bad.length} check(s) not green: ${bad.slice(0, 4).map((r) => `${r.name} ${r.state}`).join(', ')}` };
     }
-    if (required) {
-        const notSuccess = [...required].filter((name) => !rows.some((r) => r.name === name && r.state === 'success'));
-        if (notSuccess.length > 0) return { green: false, detail: `required check(s) without success: ${notSuccess.slice(0, 4).join(', ')}` };
-    }
+    const notSuccess = [...required].filter((name) => !rows.some((r) => r.name === name && r.state === 'success'));
+    if (notSuccess.length > 0) return { green: false, detail: `required check(s) without success: ${notSuccess.slice(0, 4).join(', ')}` };
     if (!rows.some((r) => r.state === 'success')) return { green: false, detail: 'no check succeeded' };
-    return { green: true, detail: `${rows.length} checks, none failing or pending` };
+    return { green: true, detail: `${rows.length} checks, none failing, pending or skipped` };
 }
 
 interface PullView {
@@ -145,6 +148,8 @@ interface PullView {
     body: string;
     rollup: RollupItem[];
     files: ChangedFile[];
+    /** Reviewers (any author) whose latest review is CHANGES_REQUESTED, plus the PR-level decision. */
+    changesRequestedBy: string[];
 }
 
 export interface MergeReadyDeps {
@@ -170,8 +175,36 @@ export interface MergeReadyOptions {
 
 const GH_TIMEOUT_MS = 45_000;
 
+/**
+ * The changed files with their OLD paths. `gh pr view --json files` lists only the
+ * new path of a rename, so a PR that renames `hooks/x.mjs` to `lib/x.mjs` would
+ * look neutral. The REST list carries `previous_filename`.
+ */
+function readFiles(deps: MergeReadyDeps, repo: string, pr: number): ChangedFile[] | string {
+    const jq = '.[] | {filename, previous_filename, additions, deletions} | tojson';
+    const r = deps.run('gh', ['api', '--paginate', `repos/${repo}/pulls/${pr}/files?per_page=100`, '--jq', jq], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
+    if (r.status !== 0) return failureReason(r, `gh api pulls/${pr}/files`);
+    const files: ChangedFile[] = [];
+    for (const line of r.stdout.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+            const row = JSON.parse(line) as { filename?: unknown; previous_filename?: unknown; additions?: unknown; deletions?: unknown };
+            if (typeof row.filename !== 'string' || row.filename === '') return `gh api pulls/${pr}/files: a row has no filename`;
+            files.push({
+                path: row.filename,
+                ...(typeof row.previous_filename === 'string' && row.previous_filename ? { previousPath: row.previous_filename } : {}),
+                additions: Number(row.additions ?? 0),
+                deletions: Number(row.deletions ?? 0),
+            });
+        } catch {
+            return `gh api pulls/${pr}/files: output is not JSON`;
+        }
+    }
+    return files;
+}
+
 function viewPull(deps: MergeReadyDeps, repo: string, pr: number): PullView | string {
-    const fields = 'number,state,isDraft,baseRefName,headRefOid,labels,body,statusCheckRollup,files';
+    const fields = 'number,state,isDraft,baseRefName,headRefOid,labels,body,statusCheckRollup,reviewDecision,latestReviews';
     const r = deps.run('gh', ['pr', 'view', String(pr), '--repo', repo, '--json', fields], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
     if (r.status !== 0) return failureReason(r, `gh pr view ${pr}`);
     let data: Record<string, unknown>;
@@ -185,13 +218,15 @@ function viewPull(deps: MergeReadyDeps, repo: string, pr: number): PullView | st
     const labels = Array.isArray(data.labels)
         ? data.labels.map((l) => (l && typeof l === 'object' ? String((l as { name?: unknown }).name ?? '') : String(l)))
         : [];
-    const files = Array.isArray(data.files)
-        ? (data.files as Array<Record<string, unknown>>).map((f) => ({
-            path: String(f.path ?? ''),
-            additions: Number(f.additions ?? 0),
-            deletions: Number(f.deletions ?? 0),
-        }))
-        : [];
+    const files = readFiles(deps, repo, pr);
+    if (typeof files === 'string') return files;
+    const changesRequestedBy: string[] = [];
+    if (data.reviewDecision === 'CHANGES_REQUESTED') changesRequestedBy.push('(PR review decision)');
+    if (Array.isArray(data.latestReviews)) {
+        for (const review of data.latestReviews as Array<{ state?: unknown; author?: { login?: unknown } }>) {
+            if (review?.state === 'CHANGES_REQUESTED') changesRequestedBy.push(String(review.author?.login ?? 'unknown'));
+        }
+    }
     return {
         number: Number(data.number ?? pr),
         state: String(data.state ?? ''),
@@ -202,6 +237,7 @@ function viewPull(deps: MergeReadyDeps, repo: string, pr: number): PullView | st
         body: typeof data.body === 'string' ? data.body : '',
         rollup: Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup as RollupItem[] : [],
         files,
+        changesRequestedBy,
     };
 }
 
@@ -251,6 +287,12 @@ export async function mergeReadyOne(pr: number, opts: MergeReadyOptions, deps: M
 
     const ci = evaluateCi(view.rollup, readRequiredCheckNames(deps.run, deps.cwd, pr, opts.repo, GH_TIMEOUT_MS));
     if (!ci.green) return out(pr, 'refused', 'ci_not_green', ci.detail, at);
+
+    // A manual merge shows a human's CHANGES_REQUESTED; the guard reads only the
+    // bot's reviews, so the sweep must read everyone's.
+    if (view.changesRequestedBy.length > 0) {
+        return out(pr, 'refused', 'changes_requested', `changes requested by ${[...new Set(view.changesRequestedBy)].join(', ')}`, at);
+    }
 
     // The same guard as a manual merge. No override path exists in this command.
     const decision: MergeDecision = await mergeCheck({ repo: opts.repo, pr }, deps.guard);
@@ -303,12 +345,16 @@ export async function mergeReadyOne(pr: number, opts: MergeReadyOptions, deps: M
     });
 }
 
-export function listOpenPulls(deps: MergeReadyDeps, repo: string): number[] | string {
-    const r = deps.run('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number'], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
+/** More open PRs than this are not listed in one sweep; the sweep says so. */
+export const OPEN_PR_LIMIT = 100;
+
+export function listOpenPulls(deps: MergeReadyDeps, repo: string): { prs: number[]; truncated: boolean } | string {
+    const r = deps.run('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(OPEN_PR_LIMIT + 1), '--json', 'number'], { cwd: deps.cwd, timeoutMs: GH_TIMEOUT_MS });
     if (r.status !== 0) return failureReason(r, 'gh pr list');
     try {
         const rows = JSON.parse(r.stdout) as Array<{ number?: number }>;
-        return rows.map((row) => Number(row.number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+        const prs = rows.map((row) => Number(row.number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+        return { prs: prs.slice(0, OPEN_PR_LIMIT), truncated: prs.length > OPEN_PR_LIMIT };
     } catch {
         return 'gh pr list: output is not JSON';
     }
@@ -318,12 +364,14 @@ export interface SweepResult {
     repo: string;
     guardOn: boolean;
     outcomes: Outcome[];
+    /** Non-fatal notes, e.g. a truncated PR list. */
+    warnings: string[];
     /** A sweep-level refusal (guard off, default branch unknown, list failed). */
     error?: string;
 }
 
 export async function mergeReadySweep(opts: MergeReadyOptions, deps: MergeReadyDeps): Promise<SweepResult> {
-    const result: SweepResult = { repo: opts.repo, guardOn: mergeGuardEnabled(deps.env), outcomes: [] };
+    const result: SweepResult = { repo: opts.repo, guardOn: mergeGuardEnabled(deps.env), outcomes: [], warnings: [] };
     if (!repoOwner(opts.repo) || opts.repo !== opts.repo.trim()) {
         result.error = `'${opts.repo}' is not an owner/name repository slug`;
         return result;
@@ -348,7 +396,8 @@ export async function mergeReadySweep(opts: MergeReadyOptions, deps: MergeReadyD
             result.error = listed;
             return result;
         }
-        prs = listed;
+        prs = listed.prs;
+        if (listed.truncated) result.warnings.push(`more than ${OPEN_PR_LIMIT} open pull requests: only ${OPEN_PR_LIMIT} were listed; name the others explicitly`);
     }
     for (const pr of prs) {
         let outcome: Outcome;
