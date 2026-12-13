@@ -81,7 +81,7 @@ describe('pane listing legacy fallback', () => {
 describe('topology pane rows', () => {
     const SEP = '|';
     const row = (cmd: string, state: string, issue: string, legacy: string) =>
-        ['%1', '$1', 's', '@1', cmd, '/r', state, 'worker', 't', issue, legacy, '', '', '', '', '', '0', '0', '1', '1', 'w'].join(SEP);
+        ['%1', '$1', 's', '@1', cmd, '/r', state, 'worker', 't', issue, legacy, '', '', '', '', '', '', '', '', '0', '0', '1', '1', 'w'].join(SEP);
     it('reads the legacy bead column when @agent_issue is empty', () => {
         expect(parsePanes(row('claude', 'running', '', 'XTRM-9'))[0]?.agent?.bead_id).toBe('XTRM-9');
         expect(parsePanes(row('claude', 'running', 'CORE-2', 'XTRM-9'))[0]?.agent?.bead_id).toBe('CORE-2');

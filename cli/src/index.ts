@@ -36,6 +36,7 @@ import { createMigrateCommand } from './commands/migrate.js';
 import { createHooksCommand } from './commands/hooks.js';
 import { createVersionCommand } from './commands/version.js';
 import { createTopologyCommand } from './commands/topology.js';
+import { createReapCommand } from './commands/reap.js';
 import { createHostCommand } from './commands/host.js';
 import { printBanner } from './utils/banner.js';
 
@@ -78,6 +79,7 @@ program.addCommand(createCleanCommand());
 program.addCommand(createEndCommand());
 program.addCommand(createWorktreeCommand());
 program.addCommand(createTopologyCommand());
+program.addCommand(createReapCommand());
 program.addCommand(createHostCommand(version));
 program.addCommand(createAttachCommand());
 program.addCommand(createJiraCommand());
