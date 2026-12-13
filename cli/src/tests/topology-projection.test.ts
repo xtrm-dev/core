@@ -37,6 +37,9 @@ const paneLine = (fields: Partial<Record<string, string>>) =>
         fields.parent_session ?? '',
         fields.parent_pane ?? '',
         fields.instance ?? '',
+        fields.holder ?? '',
+        fields.dispatcher ?? '',
+        fields.last_transition ?? '',
         fields.window_index ?? '0',
         fields.pane_index ?? '0',
         fields.window_active ?? '1',
@@ -161,6 +164,7 @@ describe('parsers', () => {
         const [pane] = parsePanes([
             '%7', '$3', 's\\|1', '@2', 'claude', '/repo/a\\|b', 'running', 'worker', 'task\\|x',
             'CORE-1', '', '/repo/a\\|b/.xtrm/worktrees/w\\|1', 'xt/a\\|b', '$2', '%4', 'inst-a',
+            'w\\|1', 'lead\\|a', '2026-12-13T04:56:26+01:00',
             '1', '0', '1', '0', 'zsh\\|z',
         ].join(SEP));
         expect(pane).toMatchObject({
@@ -174,8 +178,20 @@ describe('parsers', () => {
                 worktree: '/repo/a|b/.xtrm/worktrees/w|1',
                 branch: 'xt/a|b',
                 instance_id: 'inst-a',
+                holder: 'w|1',
+                dispatcher: 'lead|a',
+                last_transition_ms: Date.parse('2026-12-13T03:56:26Z'),
             },
         });
+    });
+
+    it('reads holder, dispatcher and last transition, and treats an unreadable stamp as none (CORE-2910)', () => {
+        const [launched] = parsePanes(paneLine({
+            state: 'done', role: 'worker', holder: 'w1', dispatcher: 'lead-a', last_transition: '2026-12-13T04:56:26+01:00',
+        }));
+        expect(launched.agent).toMatchObject({ holder: 'w1', dispatcher: 'lead-a', last_transition_ms: Date.parse('2026-12-13T03:56:26Z') });
+        const [operator] = parsePanes(paneLine({ state: 'idle', last_transition: 'not-a-date' }));
+        expect(operator.agent).toMatchObject({ holder: null, dispatcher: null, last_transition_ms: null });
     });
 
     it('maps a Substrate issue envelope onto the bead fields', () => {

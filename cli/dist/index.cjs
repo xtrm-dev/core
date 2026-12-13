@@ -5524,7 +5524,7 @@ var require_jsonfile = __commonJS({
       return obj;
     }
     var readFile2 = universalify.fromPromise(_readFile);
-    function readFileSync31(file2, options = {}) {
+    function readFileSync32(file2, options = {}) {
       if (typeof options === "string") {
         options = { encoding: options };
       }
@@ -5549,16 +5549,16 @@ var require_jsonfile = __commonJS({
       await universalify.fromCallback(fs69.writeFile)(file2, str2, options);
     }
     var writeFile2 = universalify.fromPromise(_writeFile);
-    function writeFileSync16(file2, obj, options = {}) {
+    function writeFileSync17(file2, obj, options = {}) {
       const fs69 = options.fs || _fs;
       const str2 = stringify2(obj, options);
       return fs69.writeFileSync(file2, str2, options);
     }
     module2.exports = {
       readFile: readFile2,
-      readFileSync: readFileSync31,
+      readFileSync: readFileSync32,
       writeFile: writeFile2,
-      writeFileSync: writeFileSync16
+      writeFileSync: writeFileSync17
     };
   }
 });
@@ -51218,7 +51218,7 @@ var require_stringify = __commonJS({
       replacer = null;
       indent = EMPTY;
     };
-    var join15 = (one, two, gap) => one ? two ? one + two.trim() + LF + gap : one.trimRight() + repeat_line_breaks(
+    var join17 = (one, two, gap) => one ? two ? one + two.trim() + LF + gap : one.trimRight() + repeat_line_breaks(
       Math.max(1, count_trailing_line_breaks(one, gap)),
       gap
     ) : two ? two.trimRight() + repeat_line_breaks(
@@ -51227,7 +51227,7 @@ var require_stringify = __commonJS({
     ) : EMPTY;
     var join_content = (inside, value, gap) => {
       const comment = process_comments(value, PREFIX_BEFORE, gap + indent, true);
-      return join15(comment, inside, gap);
+      return join17(comment, inside, gap);
     };
     var stringify_string = (holder, key, value) => {
       const raw = get_raw_string_literal(holder, key);
@@ -51250,7 +51250,7 @@ var require_stringify = __commonJS({
         if (i !== 0) {
           inside += COMMA;
         }
-        const before = join15(
+        const before = join17(
           after_comma,
           process_comments(value, BEFORE(i), deeper_gap),
           deeper_gap
@@ -51260,7 +51260,7 @@ var require_stringify = __commonJS({
         inside += process_comments(value, AFTER_VALUE(i), deeper_gap);
         after_comma = process_comments(value, AFTER(i), deeper_gap);
       }
-      inside += join15(
+      inside += join17(
         after_comma,
         process_comments(value, PREFIX_AFTER, deeper_gap),
         deeper_gap
@@ -51285,7 +51285,7 @@ var require_stringify = __commonJS({
           inside += COMMA;
         }
         first = false;
-        const before = join15(
+        const before = join17(
           after_comma,
           process_comments(value, BEFORE(key), deeper_gap),
           deeper_gap
@@ -51295,7 +51295,7 @@ var require_stringify = __commonJS({
         after_comma = process_comments(value, AFTER(key), deeper_gap);
       };
       keys.forEach(iteratee);
-      inside += join15(
+      inside += join17(
         after_comma,
         process_comments(value, PREFIX_AFTER, deeper_gap),
         deeper_gap
@@ -62786,8 +62786,8 @@ var init_handoff = __esm({
 });
 
 // src/index.ts
-var import_node_fs48 = require("fs");
-var import_node_path91 = require("path");
+var import_node_fs50 = require("fs");
+var import_node_path93 = require("path");
 
 // ../node_modules/commander/esm.mjs
 var import_index = __toESM(require_commander(), 1);
@@ -69663,17 +69663,17 @@ function describeSkillRequest(mainRepoRoot, skill) {
   const relative2 = import_node_path26.default.relative(mainRepoRoot, skill);
   return sanitizeDiagnosticName(isPathInside(skill, mainRepoRoot) ? relative2 : import_node_path26.default.basename(skill));
 }
-function probePackSkillDir(skillDir, skillFile, canonicalSkillsRoot, describe3) {
+function probePackSkillDir(skillDir, skillFile, canonicalSkillsRoot, describe4) {
   let dirStat;
   try {
     dirStat = (0, import_node_fs12.lstatSync)(skillDir);
   } catch (error62) {
     if (isEnoent(error62)) return null;
-    throw new Error(`cannot probe project-pack skill '${sanitizeDiagnosticName(describe3)}': ${errnoCode(error62) ?? "UnknownError"}`);
+    throw new Error(`cannot probe project-pack skill '${sanitizeDiagnosticName(describe4)}': ${errnoCode(error62) ?? "UnknownError"}`);
   }
   if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
     throw new Error(
-      `project-pack skill '${sanitizeDiagnosticName(describe3)}' slot is not a real directory.`
+      `project-pack skill '${sanitizeDiagnosticName(describe4)}' slot is not a real directory.`
     );
   }
   let fileStat;
@@ -69681,57 +69681,57 @@ function probePackSkillDir(skillDir, skillFile, canonicalSkillsRoot, describe3) 
     fileStat = (0, import_node_fs12.lstatSync)(skillFile);
   } catch (error62) {
     if (isEnoent(error62)) {
-      throw new Error(`project-pack skill '${sanitizeDiagnosticName(describe3)}' has no ${SKILL_FILE_NAME}.`);
+      throw new Error(`project-pack skill '${sanitizeDiagnosticName(describe4)}' has no ${SKILL_FILE_NAME}.`);
     }
-    throw new Error(`cannot probe ${SKILL_FILE_NAME} for project-pack skill '${sanitizeDiagnosticName(describe3)}': ${errnoCode(error62) ?? "UnknownError"}`);
+    throw new Error(`cannot probe ${SKILL_FILE_NAME} for project-pack skill '${sanitizeDiagnosticName(describe4)}': ${errnoCode(error62) ?? "UnknownError"}`);
   }
   if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
     throw new Error(
-      `project-pack skill '${sanitizeDiagnosticName(describe3)}' ${SKILL_FILE_NAME} is not a regular file.`
+      `project-pack skill '${sanitizeDiagnosticName(describe4)}' ${SKILL_FILE_NAME} is not a regular file.`
     );
   }
   let canonicalFile;
   try {
     canonicalFile = (0, import_node_fs12.realpathSync)(skillFile);
   } catch (error62) {
-    throw new Error(`cannot canonicalize project-pack skill '${sanitizeDiagnosticName(describe3)}': ${errnoCode(error62) ?? "UnknownError"}`);
+    throw new Error(`cannot canonicalize project-pack skill '${sanitizeDiagnosticName(describe4)}': ${errnoCode(error62) ?? "UnknownError"}`);
   }
   if (!isPathInside(canonicalFile, canonicalSkillsRoot)) {
-    throw new Error(`project-pack skill '${sanitizeDiagnosticName(describe3)}' escapes the skills root.`);
+    throw new Error(`project-pack skill '${sanitizeDiagnosticName(describe4)}' escapes the skills root.`);
   }
   try {
     (0, import_node_fs12.accessSync)(skillFile, import_node_fs12.constants.R_OK);
   } catch (error62) {
-    throw new Error(`cannot read project-pack skill '${sanitizeDiagnosticName(describe3)}': ${errnoCode(error62) ?? "UnknownError"}`);
+    throw new Error(`cannot read project-pack skill '${sanitizeDiagnosticName(describe4)}': ${errnoCode(error62) ?? "UnknownError"}`);
   }
   return skillFile;
 }
-function probeOptionalPackSkillFile(skillFile, canonicalSkillsRoot, describe3) {
+function probeOptionalPackSkillFile(skillFile, canonicalSkillsRoot, describe4) {
   let stat3;
   try {
     stat3 = (0, import_node_fs12.lstatSync)(skillFile);
   } catch (error62) {
     if (isEnoent(error62)) return null;
-    throw new Error(`cannot probe project-pack skill '${sanitizeDiagnosticName(describe3)}': ${errnoCode(error62) ?? "UnknownError"}`);
+    throw new Error(`cannot probe project-pack skill '${sanitizeDiagnosticName(describe4)}': ${errnoCode(error62) ?? "UnknownError"}`);
   }
   if (stat3.isSymbolicLink() || !stat3.isFile()) {
     throw new Error(
-      `project-pack skill '${sanitizeDiagnosticName(describe3)}' ${SKILL_FILE_NAME} is not a regular file.`
+      `project-pack skill '${sanitizeDiagnosticName(describe4)}' ${SKILL_FILE_NAME} is not a regular file.`
     );
   }
   let canonicalFile;
   try {
     canonicalFile = (0, import_node_fs12.realpathSync)(skillFile);
   } catch (error62) {
-    throw new Error(`cannot canonicalize project-pack skill '${sanitizeDiagnosticName(describe3)}': ${errnoCode(error62) ?? "UnknownError"}`);
+    throw new Error(`cannot canonicalize project-pack skill '${sanitizeDiagnosticName(describe4)}': ${errnoCode(error62) ?? "UnknownError"}`);
   }
   if (!isPathInside(canonicalFile, canonicalSkillsRoot)) {
-    throw new Error(`project-pack skill '${sanitizeDiagnosticName(describe3)}' escapes the skills root.`);
+    throw new Error(`project-pack skill '${sanitizeDiagnosticName(describe4)}' escapes the skills root.`);
   }
   try {
     (0, import_node_fs12.accessSync)(skillFile, import_node_fs12.constants.R_OK);
   } catch (error62) {
-    throw new Error(`cannot read project-pack skill '${sanitizeDiagnosticName(describe3)}': ${errnoCode(error62) ?? "UnknownError"}`);
+    throw new Error(`cannot read project-pack skill '${sanitizeDiagnosticName(describe4)}': ${errnoCode(error62) ?? "UnknownError"}`);
   }
   return skillFile;
 }
@@ -69831,11 +69831,11 @@ function resolveRepoPackSkill(mainRepoRoot, skillName) {
           `project-pack skill '${sanitizeDiagnosticName(child.name)}' slot in pack '${sanitizeDiagnosticName(entry.name)}' ${SKILL_FILE_NAME} is not a regular file.`
         );
       }
-      const describe3 = `${sanitizeDiagnosticName(entry.name)}/${sanitizeDiagnosticName(child.name)}/${SKILL_FILE_NAME}`;
-      const probed = probePackSkillDir(slotDir, slotFile, canonicalSkillsRoot, describe3);
+      const describe4 = `${sanitizeDiagnosticName(entry.name)}/${sanitizeDiagnosticName(child.name)}/${SKILL_FILE_NAME}`;
+      const probed = probePackSkillDir(slotDir, slotFile, canonicalSkillsRoot, describe4);
       if (!probed) continue;
       const runtimeName = readSkillRuntimeNameSync(slotFile, child.name);
-      assertSafeRuntimeIdentity(runtimeName, describe3);
+      assertSafeRuntimeIdentity(runtimeName, describe4);
       if (runtimeName !== skillName && child.name !== skillName) continue;
       matches.push({
         runtimeName,
@@ -69953,10 +69953,10 @@ function readSkillFrontmatterNameSync(skillFile) {
 function readSkillRuntimeNameSync(skillFile, fallbackName) {
   return readSkillFrontmatterNameSync(skillFile) ?? fallbackName;
 }
-function assertSafeRuntimeIdentity(runtimeName, describe3) {
+function assertSafeRuntimeIdentity(runtimeName, describe4) {
   if (!isSafeRuntimeName(runtimeName) || !isSafeRuntimeLinkName(runtimeName)) {
     throw new Error(
-      `project-pack skill '${sanitizeDiagnosticName(describe3)}' declares unsafe runtime name '${sanitizeDiagnosticName(runtimeName)}'.`
+      `project-pack skill '${sanitizeDiagnosticName(describe4)}' declares unsafe runtime name '${sanitizeDiagnosticName(runtimeName)}'.`
     );
   }
 }
@@ -69972,8 +69972,8 @@ function resolveProjectPackEntry(mainRepoRoot, resolvedPath) {
   if (!(0, import_node_fs12.existsSync)(skillFile)) return null;
   const fallback = isRootForm ? packName : rel[3];
   const runtimeName = readSkillRuntimeNameSync(skillFile, fallback);
-  const describe3 = isRootForm ? import_node_path26.default.join(".xtrm", "skills", packName, SKILL_FILE_NAME) : import_node_path26.default.join(".xtrm", "skills", packName, rel[3], SKILL_FILE_NAME);
-  assertSafeRuntimeIdentity(runtimeName, describe3);
+  const describe4 = isRootForm ? import_node_path26.default.join(".xtrm", "skills", packName, SKILL_FILE_NAME) : import_node_path26.default.join(".xtrm", "skills", packName, rel[3], SKILL_FILE_NAME);
+  assertSafeRuntimeIdentity(runtimeName, describe4);
   return {
     runtimeName,
     canonicalPath: (0, import_node_fs12.realpathSync)(skillFile),
@@ -70201,17 +70201,17 @@ function ensureClaudePackSkillLinks(worktreePath, mainRepoRoot, resolvedPaths) {
           `cannot link pack skill '${sanitizeDiagnosticName(name)}': the worktree skills root escapes the worktree root.`
         );
       }
-      const describe3 = `${sanitizeDiagnosticName(entry.repoRelativeDir)}/${SKILL_FILE_NAME}`;
-      const probed = probePackSkillDir(wtSkillDir, wtSkillFile, canonicalWtSkillsRoot, describe3);
+      const describe4 = `${sanitizeDiagnosticName(entry.repoRelativeDir)}/${SKILL_FILE_NAME}`;
+      const probed = probePackSkillDir(wtSkillDir, wtSkillFile, canonicalWtSkillsRoot, describe4);
       if (!probed) {
         throw new Error(
-          `cannot link pack skill '${sanitizeDiagnosticName(name)}': ${describe3} is absent from the worktree. Pack skills must be tracked so worktrees receive them.`
+          `cannot link pack skill '${sanitizeDiagnosticName(name)}': ${describe4} is absent from the worktree. Pack skills must be tracked so worktrees receive them.`
         );
       }
       const wtRuntimeName = readSkillRuntimeNameSync(wtSkillFile, import_node_path26.default.basename(wtSkillDir));
       if (wtRuntimeName !== entry.runtimeName) {
         throw new Error(
-          `cannot link pack skill '${sanitizeDiagnosticName(name)}': the worktree copy at '${describe3}' declares runtime name '${sanitizeDiagnosticName(wtRuntimeName)}'.`
+          `cannot link pack skill '${sanitizeDiagnosticName(name)}': the worktree copy at '${describe4}' declares runtime name '${sanitizeDiagnosticName(wtRuntimeName)}'.`
         );
       }
       const linkPath = import_node_path26.default.join(worktreePath, ".claude", "skills", name);
@@ -74783,15 +74783,15 @@ function parseCodexSessionMeta(line, expected) {
   if (event.type !== "session_meta" || !event.payload || typeof event.payload !== "object") return null;
   const payload = event.payload;
   const threadId = typeof payload.session_id === "string" ? payload.session_id : payload.id;
-  const timestampMs = typeof payload.timestamp === "string" ? Date.parse(payload.timestamp) : Number.NaN;
+  const timestampMs2 = typeof payload.timestamp === "string" ? Date.parse(payload.timestamp) : Number.NaN;
   if (typeof threadId !== "string" || !UUID.test(threadId)) return null;
-  if (payload.cwd !== expected.cwd || !Number.isFinite(timestampMs) || timestampMs < expected.launchedAfterMs) {
+  if (payload.cwd !== expected.cwd || !Number.isFinite(timestampMs2) || timestampMs2 < expected.launchedAfterMs) {
     return null;
   }
   return {
     threadId,
     cliVersion: typeof payload.cli_version === "string" ? payload.cli_version : null,
-    timestampMs
+    timestampMs: timestampMs2
   };
 }
 function outcomeAction(kind, argv, cwd, why) {
@@ -79861,11 +79861,11 @@ function formatTargetLabel(target) {
 function formatRelativeTime(timestamp) {
   const now = Date.now();
   const diff = now - timestamp;
-  const minutes = Math.floor(diff / 6e4);
+  const minutes2 = Math.floor(diff / 6e4);
   const hours = Math.floor(diff / 36e5);
   const days = Math.floor(diff / 864e5);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} minute${minutes > 1 ? "s" : ""} ago`;
+  if (minutes2 < 1) return "just now";
+  if (minutes2 < 60) return `${minutes2} minute${minutes2 > 1 ? "s" : ""} ago`;
   if (hours < 24) return `${hours} hour${hours > 1 ? "s" : ""} ago`;
   return `${days} day${days > 1 ? "s" : ""} ago`;
 }
@@ -80126,7 +80126,13 @@ function createHelpCommand() {
       "  xt worktree clean [--orphans] [--dry-run] [--yes/-y]",
       "    Remove merged worktrees; with --orphans also prune stale metadata and orphan dirs.",
       "  xt worktree remove <name> [--yes/-y]",
-      "    Remove a specific xt worktree by name or path."
+      "    Remove a specific xt worktree by name or path.",
+      "  xt reap --sessions [--apply] [--idle <age>] [--operator <names>] [--json]",
+      "    Close the pane of a finished xt worker: its Issue is terminal with a result entry, the agent",
+      "    has been idle for --idle (default 15m), and the pane has a recorded launcher that is not",
+      "    an operator. Dry run unless --apply. Kills by pane id, then releases the worktree.",
+      "  xt reap install-timer [--interval <age>] [--dry-run]",
+      "    Install the systemd user timer that runs xt reap --sessions --apply every 5 minutes."
     ]));
     blocks.push(section("JIRA AGENT IDENTITY", [
       "  xt jira setup [--email <email>] [--site <site>] [--token-file <path>]",
@@ -81157,8 +81163,8 @@ function acquireReleaseLock(repoRoot, worktree) {
         if (error62.code !== "EEXIST") throw error62;
       }
       if (fd !== void 0) return { ok: true, lock: { lockPath } };
-      const age = lockAge(lockPath);
-      if (age === void 0 || age > RELEASE_LOCK_STALE_MS) {
+      const age2 = lockAge(lockPath);
+      if (age2 === void 0 || age2 > RELEASE_LOCK_STALE_MS) {
         try {
           (0, import_node_fs23.rmSync)(lockPath, { force: true });
         } catch {
@@ -85242,9 +85248,9 @@ function markerGuidance(ref) {
   ];
 }
 function defaultRunSb() {
-  const { spawnSync: spawnSync53 } = require("child_process");
+  const { spawnSync: spawnSync55 } = require("child_process");
   return (cmd, args, opts) => {
-    const result = spawnSync53(cmd, args, {
+    const result = spawnSync55(cmd, args, {
       encoding: "utf8",
       input: opts.input ?? void 0,
       cwd: opts.cwd,
@@ -87466,9 +87472,9 @@ function renderFileRows(lines, files) {
 function formatDuration(seconds) {
   if (seconds === null || Number.isNaN(seconds) || seconds < 0) return "?";
   if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
+  const minutes2 = Math.floor(seconds / 60);
   const remSeconds = seconds % 60;
-  return `${minutes}m ${remSeconds}s`;
+  return `${minutes2}m ${remSeconds}s`;
 }
 function extractIssueIds2(commitLog) {
   const CONVENTIONAL_SCOPES2 = /* @__PURE__ */ new Set([
@@ -89088,10 +89094,10 @@ function newest(files) {
 function humanLag(ms) {
   if (ms < 1e3) return `${Math.round(ms)}ms`;
   if (ms < 6e4) return `${Math.round(ms / 1e3)}s`;
-  const minutes = Math.round(ms / 6e4);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
+  const minutes2 = Math.round(ms / 6e4);
+  if (minutes2 < 60) return `${minutes2}m`;
+  const hours = Math.floor(minutes2 / 60);
+  const rest = minutes2 % 60;
   if (hours < 24) return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
   const days = Math.floor(hours / 24);
   return `${days}d ${hours % 24}h`;
@@ -93812,6 +93818,10 @@ var PANE_FIELDS = [
   "@agent_parent_session",
   "@agent_parent_pane",
   "@agent_instance_id",
+  // CORE-2910: launcher identity and the last state change, read by `xt reap --sessions`.
+  "@agent_holder",
+  "@agent_dispatcher",
+  "@agent_last_transition",
   "window_index",
   "pane_index",
   "window_active",
@@ -93923,6 +93933,9 @@ function parsePanes(stdout) {
       parent_session_id,
       parent_pane_id,
       instance_id,
+      holder,
+      dispatcher,
+      last_transition,
       window_index,
       pane_index,
       window_active,
@@ -93940,7 +93953,10 @@ function parsePanes(stdout) {
       branch: blankToNull(branch),
       parent_session_id: blankToNull(parent_session_id),
       parent_pane_id: blankToNull(parent_pane_id),
-      instance_id: blankToNull(instance_id)
+      instance_id: blankToNull(instance_id),
+      holder: blankToNull(holder),
+      dispatcher: blankToNull(dispatcher),
+      last_transition_ms: timestampMs(last_transition)
     } : null;
     panes.push({
       pane_id,
@@ -93961,6 +93977,11 @@ function parsePanes(stdout) {
 }
 var blankToNull = (v) => v && v.length > 0 ? v : null;
 var intOrNull = (v) => v && /^\d+$/.test(v) ? Number(v) : null;
+var timestampMs = (v) => {
+  if (!v) return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
+};
 var flagOrNull = (v) => v === "1" ? true : v === "0" ? false : null;
 function parseXtmuxHost(stdout) {
   const parsed = JSON.parse(stdout);
@@ -94528,16 +94549,393 @@ terminal content, so it can never reach the durable event journal.`).action(asyn
   return cmd;
 }
 
+// src/commands/reap.ts
+init_kleur();
+var import_node_child_process52 = require("child_process");
+var import_node_fs41 = require("fs");
+var import_node_os42 = require("os");
+var import_node_path85 = require("path");
+
+// src/core/session-reap.ts
+var import_node_child_process51 = require("child_process");
+var import_node_fs40 = require("fs");
+var import_node_path84 = require("path");
+var DEFAULT_SESSION_IDLE_MS = 15 * 6e4;
+var SESSION_REAP_ACTOR = "xt-reap-sessions";
+var FINISHED_STATES = /* @__PURE__ */ new Set(["idle", "done", "exited"]);
+var XT_WORKTREE_SEGMENT = "/.xtrm/worktrees/";
+var minutes = (ms) => `${Math.floor(ms / 6e4)}m`;
+async function classifyPane(pane, options, deps) {
+  const agent = pane.agent;
+  const idleMs = agent?.last_transition_ms != null ? Math.max(0, deps.now() - agent.last_transition_ms) : null;
+  const base = {
+    pane_id: pane.pane_id,
+    session_name: pane.session_name,
+    window_name: pane.window_name ?? null,
+    worktree: agent?.worktree ?? null,
+    branch: agent?.branch ?? null,
+    holder: agent?.holder ?? null,
+    dispatcher: agent?.dispatcher ?? null,
+    instance_id: agent?.instance_id ?? null,
+    state: agent?.state ?? null,
+    idle_ms: idleMs
+  };
+  const keep = (reason, issue3 = null) => ({ ...base, issue: issue3, action: "keep", reason });
+  if (!agent) return keep("not an agent pane");
+  if (options.ownPaneId && pane.pane_id === options.ownPaneId) return keep("the pane this command runs in");
+  if (!agent.dispatcher) return keep("no recorded launcher (@agent_dispatcher is empty): an operator launch");
+  if (!agent.holder) return keep("no recorded holder (@agent_holder is empty)");
+  for (const participant of [agent.holder, agent.dispatcher]) {
+    if (options.operatorParticipants.has(participant)) return keep(`operator-owned: ${participant} is an operator participant`);
+  }
+  const worktree = agent.worktree;
+  if (!worktree || !worktree.includes(XT_WORKTREE_SEGMENT)) return keep("not an xt worktree pane");
+  if (!agent.state || !FINISHED_STATES.has(agent.state)) return keep(`agent state is ${agent.state ?? "unknown"}, not idle, done or exited`);
+  if (idleMs === null) return keep("no state-change stamp (@agent_last_transition)");
+  if (idleMs < options.idleMs) return keep(`idle ${minutes(idleMs)}, under ${minutes(options.idleMs)}`);
+  const ref = agent.bead_id ?? deps.metaIssue(worktree);
+  if (!ref) return keep("no Issue recorded on the pane or in the worktree session record");
+  if (!ISSUE_REF_PATTERN2.test(ref)) return keep(`Issue ref ${JSON.stringify(ref)} is not a valid ref`);
+  const issue2 = await deps.readIssue(ref);
+  if (!issue2) return keep(`Issue ${ref} could not be read from Substrate`, ref);
+  if (!issue2.terminal) return keep(`Issue ${ref} is ${issue2.lifecycle}, not terminal`, ref);
+  if (issue2.resultEntries < 1) return keep(`Issue ${ref} is ${issue2.lifecycle} but has no result journal entry`, ref);
+  return {
+    ...base,
+    issue: ref,
+    action: "close",
+    reason: `Issue ${ref} is ${issue2.lifecycle} with ${issue2.resultEntries} result entr${issue2.resultEntries === 1 ? "y" : "ies"}; agent ${agent.state} for ${minutes(idleMs)}`
+  };
+}
+function readMetaIssue(worktree) {
+  try {
+    const raw = JSON.parse((0, import_node_fs40.readFileSync)((0, import_node_path84.join)(worktree, ".xtrm", "session-meta.json"), "utf8"));
+    const pick2 = (value) => typeof value === "string" ? value.trim() : "";
+    return pick2(raw.issue) || pick2(raw.bead) || null;
+  } catch {
+    return null;
+  }
+}
+function parseIssueFacts(ref, stdout) {
+  let envelope;
+  try {
+    envelope = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (envelope.ok !== true || !envelope.data) return null;
+  const data = envelope.data;
+  const context = data.operationalContext;
+  const results = context?.countsByKind?.result;
+  return {
+    ref,
+    lifecycle: typeof data.lifecycleState === "string" ? data.lifecycleState : "unknown",
+    // `readinessState: terminal` is Substrate's own word for done, cancelled and archived.
+    terminal: data.readinessState === "terminal",
+    resultEntries: typeof results === "number" ? results : 0
+  };
+}
+async function buildSessionPlan(deps, options, mode) {
+  const projection = await deps.collect();
+  const reads = /* @__PURE__ */ new Map();
+  const memo2 = {
+    ...deps,
+    readIssue: (ref) => {
+      const known = reads.get(ref);
+      if (known) return known;
+      const read = deps.readIssue(ref);
+      reads.set(ref, read);
+      return read;
+    }
+  };
+  const candidates = [];
+  let ignored = 0;
+  for (const pane of projection.panes) {
+    if (!pane.agent) {
+      ignored += 1;
+      continue;
+    }
+    candidates.push(await classifyPane(pane, options, memo2));
+  }
+  const close = candidates.filter((c) => c.action === "close").length;
+  return {
+    mode,
+    generated_at_ms: deps.now(),
+    idle_threshold_ms: options.idleMs,
+    ignored_panes: ignored,
+    candidates,
+    summary: { agent_panes: candidates.length, close, keep: candidates.length - close },
+    degraded_sources: projection.sources.filter((s) => s.status !== "ok").map((s) => `${s.name}: ${s.status}`)
+  };
+}
+async function applySessionReap(plan, deps, options = {}) {
+  const attempts = options.releaseAttempts ?? 6;
+  const waitMs = options.releaseWaitMs ?? 1e3;
+  const outcomes = [];
+  for (const candidate of plan.candidates.filter((c) => c.action === "close")) {
+    const outcome = {
+      pane_id: candidate.pane_id,
+      issue: candidate.issue,
+      status: "skipped",
+      detail: "",
+      worktree: null,
+      journaled: false
+    };
+    outcomes.push(outcome);
+    const live = await deps.livePane(candidate.pane_id);
+    if (!live) {
+      outcome.detail = "pane is already gone";
+      continue;
+    }
+    const same2 = FINISHED_STATES.has(live.state) && live.holder === (candidate.holder ?? "") && live.dispatcher === (candidate.dispatcher ?? "") && live.instanceId === (candidate.instance_id ?? "");
+    if (!same2) {
+      outcome.detail = `the pane changed since the plan (state ${live.state || "none"}); kept`;
+      continue;
+    }
+    const stamp = Date.parse(live.lastTransition);
+    if (!Number.isFinite(stamp) || deps.now() - stamp < plan.idle_threshold_ms) {
+      outcome.detail = "the agent changed state since the plan; kept";
+      continue;
+    }
+    const killed = await deps.killPane(candidate.pane_id);
+    if (!killed.ok) {
+      outcome.status = "failed";
+      outcome.detail = `kill-pane failed: ${killed.detail}`;
+      continue;
+    }
+    outcome.status = "closed";
+    outcome.detail = "pane closed";
+    if (candidate.worktree) {
+      let release = null;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        release = await deps.releaseWorktree(candidate.worktree);
+        const waiting = release.action === "refused" && release.blockers.some((b) => b.kind === "held-by-process");
+        if (!waiting) break;
+        await deps.sleep(waitMs);
+      }
+      if (release) outcome.worktree = { action: release.action, detail: release.detail };
+    }
+    if (candidate.issue) {
+      const text = [
+        `xt reap --sessions closed pane ${candidate.pane_id} (${candidate.session_name}:${candidate.window_name ?? "?"}, holder ${candidate.holder ?? "-"}).`,
+        `Reason: ${candidate.reason}.`,
+        outcome.worktree ? `Worktree ${candidate.worktree}: ${outcome.worktree.action} (${outcome.worktree.detail}).` : "No worktree recorded on the pane."
+      ].join("\n");
+      const journal = await deps.journal(candidate.issue, text);
+      outcome.journaled = journal.ok;
+      if (!journal.ok) outcome.detail += `; journal entry failed: ${journal.detail}`;
+    }
+  }
+  return outcomes;
+}
+var LIVE_PANE_FIELDS = ["@agent_state", "@agent_holder", "@agent_dispatcher", "@agent_instance_id", "@agent_last_transition"];
+var LIVE_PANE_FORMAT = LIVE_PANE_FIELDS.map((f) => tmuxField(f)).join(TMUX_FIELD_SEP);
+var firstLine2 = (text) => text.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 200) ?? "";
+function withTmuxArgs(runner, tmuxArgs) {
+  if (tmuxArgs.length === 0) return runner;
+  return (bin, args, opts) => runner(bin, bin === "tmux" ? [...tmuxArgs, ...args] : args, opts);
+}
+function productionDeps(options = {}) {
+  const tmuxArgs = options.tmuxArgs ?? [];
+  const env3 = { ...options.env ?? process.env };
+  env3.SUBSTRATE_HOLDER ||= SESSION_REAP_ACTOR;
+  const runner = withTmuxArgs(options.runner ?? defaultRunner, tmuxArgs);
+  const run5 = (bin, args, input2) => (0, import_node_child_process51.spawnSync)(bin, args, { encoding: "utf8", stdio: "pipe", env: env3, input: input2, timeout: 2e4 });
+  return {
+    // No condition depends on a pull request, so GitHub is never queried.
+    collect: () => collectProjection({ includeGithub: false, runner, githubSkipReason: "not needed by xt reap --sessions" }),
+    metaIssue: readMetaIssue,
+    async readIssue(ref) {
+      const result = run5("sb", ["--json", "issue", "show", ref]);
+      if (result.error || !result.stdout) return null;
+      return parseIssueFacts(ref, result.stdout);
+    },
+    async livePane(paneId) {
+      const result = run5("tmux", [...tmuxArgs, "display-message", "-p", "-t", paneId, LIVE_PANE_FORMAT]);
+      if (result.status !== 0) return null;
+      const { fields, ok: ok2 } = splitTmuxFields(result.stdout.replace(/\n$/, ""), TMUX_FIELD_SEP);
+      if (!ok2 || fields.length !== LIVE_PANE_FIELDS.length) return null;
+      const [state = "", holder = "", dispatcher = "", instanceId = "", lastTransition = ""] = fields;
+      return { state, holder, dispatcher, instanceId, lastTransition };
+    },
+    async killPane(paneId) {
+      const result = run5("tmux", [...tmuxArgs, "kill-pane", "-t", paneId]);
+      return { ok: result.status === 0, detail: firstLine2(result.stderr ?? "") || `exit ${result.status}` };
+    },
+    releaseWorktree: options.release ?? ((worktree) => releaseWorktree({ worktree, confirmedBy: SESSION_REAP_ACTOR })),
+    async journal(ref, text) {
+      const result = run5("sb", ["journal", "append", ref, "--kind", "note", "--summary-file", "-"], text);
+      return { ok: result.status === 0, detail: firstLine2(`${result.stderr ?? ""}${result.stdout ?? ""}`) || `exit ${result.status}` };
+    },
+    sleep: (ms) => new Promise((resolve11) => setTimeout(resolve11, ms)),
+    now: () => Date.now()
+  };
+}
+
+// src/commands/reap.ts
+init_confirmation();
+init_theme();
+function parseDurationMs(value, fallbackMs) {
+  const match = /^(\d+(?:\.\d+)?)\s*([smhd]?)$/i.exec(value.trim());
+  if (!match) return fallbackMs;
+  const unit = (match[2] || "m").toLowerCase();
+  const factor = unit === "s" ? 1e3 : unit === "m" ? 6e4 : unit === "h" ? 36e5 : 864e5;
+  return Math.round(Number(match[1]) * factor);
+}
+function parseParticipants(value) {
+  return new Set((value ?? "").split(",").map((name) => name.trim()).filter(Boolean));
+}
+var age = (ms) => {
+  if (ms === null) return "no stamp";
+  const minutes2 = Math.floor(ms / 6e4);
+  return minutes2 >= 120 ? `${Math.floor(minutes2 / 60)}h` : `${minutes2}m`;
+};
+function describe3(candidate) {
+  const place = `${candidate.session_name}:${candidate.window_name ?? "?"}`;
+  return `${candidate.pane_id.padEnd(5)} ${place}  ${kleur_default.dim(`holder ${candidate.holder ?? "-"} \xB7 ${candidate.state ?? "no state"} \xB7 idle ${age(candidate.idle_ms)}`)}`;
+}
+function printSessionPlan(plan, outcomes, out = console.log) {
+  out(t.bold("\n  xt reap --sessions\n"));
+  out(kleur_default.dim(`  mode: ${plan.mode} \xB7 idle threshold ${age(plan.idle_threshold_ms)} \xB7 agent panes ${plan.summary.agent_panes} \xB7 other panes ${plan.ignored_panes}`));
+  for (const source of plan.degraded_sources) out(kleur_default.yellow(`  ! source not ok \u2014 ${source}`));
+  const close = plan.candidates.filter((c) => c.action === "close");
+  const keep = plan.candidates.filter((c) => c.action === "keep");
+  const outcomeOf = (paneId) => outcomes?.find((o) => o.pane_id === paneId);
+  out(t.bold(`
+  ${plan.mode === "apply" ? "close" : "would close"} (${close.length})`));
+  for (const candidate of close) {
+    out(`  ${kleur_default.yellow("close")} ${describe3(candidate)}`);
+    out(kleur_default.dim(`    ${candidate.reason}`));
+    const outcome = outcomeOf(candidate.pane_id);
+    if (outcome) {
+      const mark = outcome.status === "closed" ? kleur_default.green("\u2713") : kleur_default.red("\u2717");
+      out(`    ${mark} ${outcome.status}: ${outcome.detail}`);
+      if (outcome.worktree) out(kleur_default.dim(`      worktree ${outcome.worktree.action}: ${outcome.worktree.detail}`));
+      if (outcome.issue) out(kleur_default.dim(`      journal on ${outcome.issue}: ${outcome.journaled ? "written" : "not written"}`));
+    }
+  }
+  out(t.bold(`
+  keep (${keep.length})`));
+  for (const candidate of keep) {
+    out(`  ${kleur_default.dim("keep ")} ${describe3(candidate)}`);
+    out(kleur_default.dim(`    ${candidate.reason}`));
+  }
+  out("");
+}
+async function runSessionsReap(opts, deps = productionDeps({ tmuxArgs: opts.socket ? ["-S", opts.socket] : [] }), env3 = process.env, out = console.log) {
+  const planOptions = {
+    idleMs: parseDurationMs(opts.idle, DEFAULT_SESSION_IDLE_MS),
+    operatorParticipants: parseParticipants([opts.operator, env3.XTRM_OPERATOR_PARTICIPANTS].filter(Boolean).join(",")),
+    ownPaneId: env3.TMUX_PANE
+  };
+  let plan = await buildSessionPlan(deps, planOptions, opts.apply ? "apply" : "dry-run");
+  let outcomes = null;
+  if (opts.apply && plan.summary.close > 0) {
+    const proceed = await confirmDestructiveAction({
+      yes: opts.yes,
+      message: `Close ${plan.summary.close} finished xt pane(s)?`,
+      initial: false
+    });
+    if (proceed) outcomes = await applySessionReap(plan, deps);
+    else plan = { ...plan, mode: "dry-run" };
+  }
+  if (opts.json) out(JSON.stringify({ ...plan, ...outcomes ? { outcomes } : {} }, null, 2));
+  else printSessionPlan(plan, outcomes, out);
+  return outcomes?.some((o) => o.status === "failed") ? 1 : 0;
+}
+function renderSessionReapTimer(opts) {
+  const seconds = Math.max(60, Math.round(opts.intervalMs / 1e3));
+  return [
+    {
+      path: (0, import_node_path85.join)(opts.unitDir, "xt-reap-sessions.service"),
+      content: `[Unit]
+Description=xt reap --sessions: close the panes of finished xt workers
+Documentation=https://github.com/xtrm-dev/core
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+Environment="PATH=${opts.pathEnv}"
+ExecStart=${opts.xtCommand} reap --sessions --apply --yes
+`
+    },
+    {
+      path: (0, import_node_path85.join)(opts.unitDir, "xt-reap-sessions.timer"),
+      content: `[Unit]
+Description=Run xt reap --sessions every ${seconds / 60} minutes
+
+[Timer]
+OnBootSec=${seconds}s
+OnUnitActiveSec=${seconds}s
+
+[Install]
+WantedBy=timers.target
+`
+    }
+  ];
+}
+function createReapCommand() {
+  const cmd = new Command("reap");
+  cmd.description("Close what a finished agent leaves behind; --sessions closes the panes of finished xt workers").option("--sessions", "Close agent-launched xt panes whose Issue is terminal, with a result entry, idle long enough, and not operator-owned", false).option("--apply", "Close the panes (default is a dry run)", false).option("-y, --yes", "Skip confirmation with --apply", false).option("--idle <age>", "Idle time before a finished pane is closed (15m, 2h, 90s)", "15m").option("--operator <names>", "Comma-separated participants the operator owns; their panes are never closed (also XTRM_OPERATOR_PARTICIPANTS)").option("--socket <path>", "tmux socket of the server to act on (default: the caller's own server)").option("--json", "Print the machine-readable plan", false).addHelpText("after", `
+A pane is closed only when every condition holds:
+  - it has a recorded launcher (@agent_dispatcher) and holder, and neither is an --operator participant;
+  - it works in an xt worktree and its agent state is idle, done or exited;
+  - the agent last changed state at least --idle ago;
+  - its Issue is terminal and has a result journal entry.
+The pane is killed by pane id (never the window), its worktree is released through
+\`xt worktree release --worktree\`, and a note is journaled on the Issue.
+A dry run prints every agent pane with the reason it is closed or kept.`).action(async (opts) => {
+    if (!opts.sessions) {
+      console.error(kleur_default.red("\n  \u2717 choose what to reap: xt reap --sessions\n"));
+      process.exitCode = 1;
+      return;
+    }
+    process.exitCode = await runSessionsReap(opts);
+  });
+  cmd.command("install-timer").description("Install the systemd user timer that runs xt reap --sessions --apply").option("--interval <age>", "Period of the timer", "5m").option("--dry-run", "Print the unit files without writing them", false).action((opts) => {
+    const unitDir = (0, import_node_path85.join)((0, import_node_os42.homedir)(), ".config", "systemd", "user");
+    const units = renderSessionReapTimer({
+      intervalMs: parseDurationMs(opts.interval, 5 * 6e4),
+      xtCommand: resolveXtBinary(),
+      pathEnv: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+      unitDir
+    });
+    if (opts.dryRun) {
+      console.log(t.bold("\n  xt reap --sessions timer (dry run)\n"));
+      for (const unit of units) {
+        console.log(kleur_default.dim(`  \u2500\u2500 ${unit.path} (mode 0644)`));
+        console.log(unit.content);
+      }
+      return;
+    }
+    (0, import_node_fs41.mkdirSync)(unitDir, { recursive: true, mode: 493 });
+    (0, import_node_fs41.chmodSync)(unitDir, 493);
+    console.log(t.bold("\n  xt reap --sessions timer\n"));
+    for (const unit of units) {
+      (0, import_node_fs41.writeFileSync)(unit.path, unit.content, "utf8");
+      (0, import_node_fs41.chmodSync)(unit.path, 420);
+      console.log(t.success(`  \u2713 wrote ${unit.path}`));
+    }
+    for (const args of [["--user", "daemon-reload"], ["--user", "enable", "--now", "xt-reap-sessions.timer"]]) {
+      const r = (0, import_node_child_process52.spawnSync)("systemctl", args, { encoding: "utf8", stdio: "pipe" });
+      console.log(kleur_default.dim(r.status === 0 ? `    systemctl ${args.join(" ")} ok` : `    systemctl ${args.join(" ")} failed: ${(r.stderr ?? "").trim() || "unknown error"}`));
+    }
+    console.log("");
+  });
+  return cmd;
+}
+
 // src/commands/host.ts
 var import_node_http3 = __toESM(require("http"), 1);
 init_kleur();
 
 // src/core/agent-host-auth.ts
 var import_node_crypto21 = require("crypto");
-var import_node_fs40 = require("fs");
+var import_node_fs42 = require("fs");
 var import_node_net = __toESM(require("net"), 1);
-var import_node_os42 = __toESM(require("os"), 1);
-var import_node_path84 = __toESM(require("path"), 1);
+var import_node_os43 = __toESM(require("os"), 1);
+var import_node_path86 = __toESM(require("path"), 1);
 
 // ../packages/contracts/dist/index.js
 var import_ajv2 = __toESM(require_ajv(), 1);
@@ -96200,7 +96598,19 @@ var xtrm_topology_projection_v1_default = {
                 },
                 parent_session_id: { type: ["string", "null"] },
                 parent_pane_id: { type: ["string", "null"] },
-                instance_id: { type: ["string", "null"] }
+                instance_id: { type: ["string", "null"] },
+                holder: {
+                  description: "@agent_holder (CORE-2910): the SUBSTRATE_HOLDER the launcher gave the pane's agent.",
+                  type: ["string", "null"]
+                },
+                dispatcher: {
+                  description: "@agent_dispatcher (CORE-2910): the participant that launched the pane. Null for a launch with no recorded dispatcher, such as an operator's own.",
+                  type: ["string", "null"]
+                },
+                last_transition_ms: {
+                  description: "@agent_last_transition as epoch milliseconds (CORE-2910): when the runtime hook last changed state.",
+                  type: ["integer", "null"]
+                }
               }
             }
           ]
@@ -96915,7 +97325,7 @@ var PROXY_HEADERS = [
 ];
 var LOOPBACK_HOSTNAMES = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "[::1]"]);
 function defaultDeviceStorePath() {
-  return import_node_path84.default.join(import_node_os42.default.homedir(), ".xtrm", "agent-host", "devices.json");
+  return import_node_path86.default.join(import_node_os43.default.homedir(), ".xtrm", "agent-host", "devices.json");
 }
 function normalizeDirectHostname(value) {
   const name = value.trim().toLowerCase();
@@ -97045,12 +97455,12 @@ var DeviceAuthority = class {
   load() {
     let text;
     try {
-      text = (0, import_node_fs40.readFileSync)(this.storePath, "utf8");
+      text = (0, import_node_fs42.readFileSync)(this.storePath, "utf8");
     } catch (error62) {
       if (error62.code === "ENOENT") return [];
       throw error62;
     }
-    if (((0, import_node_fs40.statSync)(this.storePath).mode & 63) !== 0) (0, import_node_fs40.chmodSync)(this.storePath, 384);
+    if (((0, import_node_fs42.statSync)(this.storePath).mode & 63) !== 0) (0, import_node_fs42.chmodSync)(this.storePath, 384);
     const parsed = JSON.parse(text);
     if (parsed.schema !== STORE_SCHEMA || !Array.isArray(parsed.devices)) {
       throw new Error(`unrecognized device store ${this.storePath}`);
@@ -97060,12 +97470,12 @@ var DeviceAuthority = class {
     );
   }
   save() {
-    (0, import_node_fs40.mkdirSync)(import_node_path84.default.dirname(this.storePath), { recursive: true, mode: 448 });
+    (0, import_node_fs42.mkdirSync)(import_node_path86.default.dirname(this.storePath), { recursive: true, mode: 448 });
     const tmp = `${this.storePath}.${process.pid}.tmp`;
-    (0, import_node_fs40.writeFileSync)(tmp, `${JSON.stringify({ schema: STORE_SCHEMA, devices: this.devices }, null, 2)}
+    (0, import_node_fs42.writeFileSync)(tmp, `${JSON.stringify({ schema: STORE_SCHEMA, devices: this.devices }, null, 2)}
 `, { mode: 384 });
-    (0, import_node_fs40.chmodSync)(tmp, 384);
-    (0, import_node_fs40.renameSync)(tmp, this.storePath);
+    (0, import_node_fs42.chmodSync)(tmp, 384);
+    (0, import_node_fs42.renameSync)(tmp, this.storePath);
   }
 };
 function summary(device) {
@@ -97090,14 +97500,14 @@ function parsePairRequest(text) {
 }
 
 // src/core/agent-host.ts
-var import_node_fs46 = require("fs");
+var import_node_fs48 = require("fs");
 var import_node_http = __toESM(require("http"), 1);
 var import_node_net2 = __toESM(require("net"), 1);
-var import_node_os44 = __toESM(require("os"), 1);
-var import_node_path89 = __toESM(require("path"), 1);
+var import_node_os45 = __toESM(require("os"), 1);
+var import_node_path91 = __toESM(require("path"), 1);
 
 // src/core/agent-host-history.ts
-var import_node_fs41 = require("fs");
+var import_node_fs43 = require("fs");
 var import_node_readline = __toESM(require("readline"), 1);
 var HISTORY_STRING_MAX = 64 * 1024;
 var HISTORY_TYPES = /* @__PURE__ */ new Set(["message", "compaction"]);
@@ -97133,7 +97543,7 @@ function bound(value, cut) {
 async function readPiHistory(file2, sessionId) {
   const entries = [];
   let header = false;
-  const stream = (0, import_node_fs41.createReadStream)(file2, { encoding: "utf8", flags: "r" });
+  const stream = (0, import_node_fs43.createReadStream)(file2, { encoding: "utf8", flags: "r" });
   const lines = import_node_readline.default.createInterface({ input: stream, crlfDelay: Infinity });
   try {
     for await (const line of lines) {
@@ -97189,9 +97599,9 @@ function activeBranch(entries) {
 
 // src/core/agent-host-launch.ts
 var import_node_crypto22 = require("crypto");
-var import_node_child_process51 = require("child_process");
-var import_node_fs42 = require("fs");
-var import_node_path85 = __toESM(require("path"), 1);
+var import_node_child_process53 = require("child_process");
+var import_node_fs44 = require("fs");
+var import_node_path87 = __toESM(require("path"), 1);
 var LAUNCH_ENV = "XTRM_AGENT_LAUNCH";
 var PANE_SESSION_OPTION = "@xtrm_agent_session_id";
 var OPTION_KEYS = /* @__PURE__ */ new Set([
@@ -97218,7 +97628,7 @@ var LaunchRejection = class extends Error {
   code;
 };
 var runProcess = (file2, args, options) => new Promise((resolve11) => {
-  (0, import_node_child_process51.execFile)(
+  (0, import_node_child_process53.execFile)(
     file2,
     [...args],
     { cwd: options.cwd, env: options.env, timeout: options.timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: "utf8" },
@@ -97251,11 +97661,11 @@ function validateLaunchRequest(request) {
   }
   for (const skill of options.skills ?? []) assertOptionValue("skills", skill);
   if (options.child && !options.parent) throw new LaunchRejection("invalid_option", "child requires parent");
-  if (!import_node_path85.default.isAbsolute(request.cwd)) throw new LaunchRejection("invalid_cwd", "cwd must be an absolute path");
+  if (!import_node_path87.default.isAbsolute(request.cwd)) throw new LaunchRejection("invalid_cwd", "cwd must be an absolute path");
   let cwd;
   try {
-    cwd = (0, import_node_fs42.realpathSync)(request.cwd);
-    if (!(0, import_node_fs42.statSync)(cwd).isDirectory()) throw new Error("not a directory");
+    cwd = (0, import_node_fs44.realpathSync)(request.cwd);
+    if (!(0, import_node_fs44.statSync)(cwd).isDirectory()) throw new Error("not a directory");
   } catch {
     throw new LaunchRejection("invalid_cwd", `cwd ${request.cwd} is not an existing directory`);
   }
@@ -97328,7 +97738,7 @@ var AgentHostLauncher = class {
     const [file2, ...entry] = this.xtCommand;
     if (!file2 || entry.some((arg) => !arg)) return failed("launcher_unavailable", "the agent host cannot locate its own xt entry");
     const result = await this.run(file2, [...entry, ...buildXtPiArgs(options, parent)], { cwd, env: this.env, timeoutMs: this.timeoutMs });
-    if (result.status !== 0) return failed("launch_failed", firstLine2(result.stderr) ?? `xt pi exited with status ${result.status}`);
+    if (result.status !== 0) return failed("launch_failed", firstLine3(result.stderr) ?? `xt pi exited with status ${result.status}`);
     const line = result.stdout.trim().split("\n").pop() ?? "";
     let outcome;
     try {
@@ -97373,7 +97783,7 @@ var AgentHostLauncher = class {
     ], { env: this.env, timeoutMs: 1e4 });
     const [tmuxSessionId, paneId] = created.stdout.trim().split(" ");
     if (created.status !== 0 || !/^\$[0-9]+$/.test(tmuxSessionId ?? "") || !/^%[0-9]+$/.test(paneId ?? "")) {
-      return failed("launch_failed", firstLine2(created.stderr) ?? "tmux new-session failed");
+      return failed("launch_failed", firstLine3(created.stderr) ?? "tmux new-session failed");
     }
     if (parent) {
       await this.run("tmux", ["set-option", "-p", "-t", paneId, "@agent_parent_session", parent], { env: this.env, timeoutMs: 5e3 });
@@ -97420,17 +97830,17 @@ function failed(reasonCode, summary2) {
     }
   };
 }
-function firstLine2(text) {
+function firstLine3(text) {
   const line = text.replace(/\u001B\[[0-9;]*[A-Za-z]/g, "").split("\n").map((l) => l.replace(/[\u0000-\u001F\u007F]/g, "").replace(/^\s*✗\s*/, "").trim()).find(Boolean);
   return line ? line.slice(0, 240) : null;
 }
 
 // src/core/agent-host-references.ts
-var import_node_child_process52 = require("child_process");
+var import_node_child_process54 = require("child_process");
 var import_node_crypto23 = require("crypto");
-var import_node_fs43 = require("fs");
+var import_node_fs45 = require("fs");
 var import_promises = require("fs/promises");
-var import_node_path86 = __toESM(require("path"), 1);
+var import_node_path88 = __toESM(require("path"), 1);
 var KB = 1024;
 var REFERENCE_BUDGET_BYTES = {
   commit: 4 * KB,
@@ -97534,13 +97944,13 @@ async function resolveFile(ref, cwd) {
   } catch {
     throw new Unresolved("cwd_unavailable");
   }
-  const target = import_node_path86.default.resolve(cwd, requested);
-  if (!isInside6(import_node_path86.default.resolve(cwd), target) && !isInside6(root, target)) throw new Unresolved("path_outside_cwd");
+  const target = import_node_path88.default.resolve(cwd, requested);
+  if (!isInside6(import_node_path88.default.resolve(cwd), target) && !isInside6(root, target)) throw new Unresolved("path_outside_cwd");
   const real = await realpathOrUnresolved(target);
   if (!isInside6(root, real)) throw new Unresolved("path_outside_cwd");
   let handle;
   try {
-    handle = await (0, import_promises.open)(real, import_node_fs43.constants.O_RDONLY | import_node_fs43.constants.O_NOFOLLOW | import_node_fs43.constants.O_NONBLOCK);
+    handle = await (0, import_promises.open)(real, import_node_fs45.constants.O_RDONLY | import_node_fs45.constants.O_NOFOLLOW | import_node_fs45.constants.O_NONBLOCK);
   } catch {
     throw new Unresolved("file_unreadable");
   }
@@ -97558,7 +97968,7 @@ async function resolveFile(ref, cwd) {
   } finally {
     await handle.close();
   }
-  const relative2 = import_node_path86.default.relative(root, real) || import_node_path86.default.basename(real);
+  const relative2 = import_node_path88.default.relative(root, real) || import_node_path88.default.basename(real);
   const revision = `sha256:${(0, import_node_crypto23.createHash)("sha256").update(buffer).digest("hex")}`;
   const base = {
     kind: "file",
@@ -97620,8 +98030,8 @@ function splitLines(text) {
   return lines;
 }
 function isInside6(root, target) {
-  const relative2 = import_node_path86.default.relative(root, target);
-  return relative2 === "" || relative2 !== ".." && !relative2.startsWith(`..${import_node_path86.default.sep}`) && !import_node_path86.default.isAbsolute(relative2);
+  const relative2 = import_node_path88.default.relative(root, target);
+  return relative2 === "" || relative2 !== ".." && !relative2.startsWith(`..${import_node_path88.default.sep}`) && !import_node_path88.default.isAbsolute(relative2);
 }
 async function resolveCommit(ref, cwd) {
   if (!/^[0-9a-f]{4,64}$/i.test(ref.body)) throw new Unresolved("invalid_reference");
@@ -97657,7 +98067,7 @@ ${statText}
 }
 function git7(cwd, args) {
   return new Promise((resolve11, reject) => {
-    (0, import_node_child_process52.execFile)(
+    (0, import_node_child_process54.execFile)(
       "git",
       ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
       {
@@ -97800,8 +98210,8 @@ function bounded(value) {
 }
 
 // src/core/agent-host-origin.ts
-var import_node_fs44 = require("fs");
-var import_node_path87 = __toESM(require("path"), 1);
+var import_node_fs46 = require("fs");
+var import_node_path89 = __toESM(require("path"), 1);
 var COORDINATION_TOOLS = [
   // First-party coordination tools (CORE-2443 M1: pi-intercom and
   // pi-claude-link retired; SendMessage/ListAgents are registered by the
@@ -97824,7 +98234,7 @@ var UNKNOWN = "unknown";
 var CLAUDE_SUBAGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task"]);
 function readManifest(baseDir) {
   try {
-    const parsed = JSON.parse((0, import_node_fs44.readFileSync)(import_node_path87.default.join(baseDir, "package.json"), "utf8"));
+    const parsed = JSON.parse((0, import_node_fs46.readFileSync)(import_node_path89.default.join(baseDir, "package.json"), "utf8"));
     return {
       ...typeof parsed.name === "string" && parsed.name ? { name: parsed.name } : {},
       ...typeof parsed.version === "string" && parsed.version ? { version: parsed.version } : {}
@@ -98847,11 +99257,11 @@ function boundText(text) {
 }
 
 // src/core/agent-host-session-index.ts
-var import_node_child_process53 = require("child_process");
-var import_node_fs45 = require("fs");
+var import_node_child_process55 = require("child_process");
+var import_node_fs47 = require("fs");
 var import_promises2 = require("fs/promises");
-var import_node_os43 = __toESM(require("os"), 1);
-var import_node_path88 = __toESM(require("path"), 1);
+var import_node_os44 = __toESM(require("os"), 1);
+var import_node_path90 = __toESM(require("path"), 1);
 var CACHE_VERSION = 2;
 var READ_CHUNK_BYTES = 4 * 1024 * 1024;
 var CACHE_WRITE_DELAY_MS = 2e3;
@@ -98868,13 +99278,13 @@ var REPO_MAX_PENDING = 4;
 var REPO_FAILURE_BACKOFF_MS = 10 * 6e4;
 var REPO_LOOKUP_DEADLINE_MS = REPO_LOOKUP_TIMEOUT_MS + 500;
 var REPO_SATURATION_LOG_MS = 6e4;
-function defaultSessionIndexOptions(home = import_node_os43.default.homedir()) {
+function defaultSessionIndexOptions(home = import_node_os44.default.homedir()) {
   return {
     roots: [
-      { provider: "pi", dir: import_node_path88.default.join(home, ".pi", "agent", "sessions") },
-      { provider: "claude", dir: import_node_path88.default.join(home, ".claude", "projects") }
+      { provider: "pi", dir: import_node_path90.default.join(home, ".pi", "agent", "sessions") },
+      { provider: "claude", dir: import_node_path90.default.join(home, ".claude", "projects") }
     ],
-    cachePath: import_node_path88.default.join(home, ".xtrm", "cache", "agent-host", "session-index.json")
+    cachePath: import_node_path90.default.join(home, ".xtrm", "cache", "agent-host", "session-index.json")
   };
 }
 var SessionIndex = class {
@@ -98918,7 +99328,7 @@ var SessionIndex = class {
   cacheDirty = false;
   closed = false;
   constructor(options) {
-    this.roots = options.roots.map((r) => ({ provider: r.provider, dir: import_node_path88.default.resolve(r.dir) }));
+    this.roots = options.roots.map((r) => ({ provider: r.provider, dir: import_node_path90.default.resolve(r.dir) }));
     this.cachePath = options.cachePath;
     this.repoTtlMs = options.repoTtlMs ?? REPO_TTL_MS;
     this.repoTickMs = options.repoTickMs ?? REPO_TICK_MS;
@@ -98979,9 +99389,9 @@ var SessionIndex = class {
     this.scheduleCacheWrite();
   }
   watchRoot(root) {
-    if ((0, import_node_fs45.existsSync)(root.dir)) {
+    if ((0, import_node_fs47.existsSync)(root.dir)) {
       this.watchDir(root.dir, (name) => {
-        if (name) void this.addProjectDir(root, import_node_path88.default.join(root.dir, name));
+        if (name) void this.addProjectDir(root, import_node_path90.default.join(root.dir, name));
       });
       return;
     }
@@ -99015,18 +99425,18 @@ var SessionIndex = class {
       this.log(`session index: cannot read ${root.dir}: ${error62.message}`);
       return;
     }
-    for (const name of dirs) await this.addProjectDir(root, import_node_path88.default.join(root.dir, name));
+    for (const name of dirs) await this.addProjectDir(root, import_node_path90.default.join(root.dir, name));
   }
   /** The closest ancestor of `dir` that exists as a directory (falls back to the filesystem root). */
   nearestExistingDir(dir) {
     let current = dir;
     for (; ; ) {
-      current = import_node_path88.default.dirname(current);
+      current = import_node_path90.default.dirname(current);
       try {
-        if ((0, import_node_fs45.statSync)(current).isDirectory()) return current;
+        if ((0, import_node_fs47.statSync)(current).isDirectory()) return current;
       } catch {
       }
-      if (import_node_path88.default.dirname(current) === current) return current;
+      if (import_node_path90.default.dirname(current) === current) return current;
     }
   }
   async addProjectDir(root, dir) {
@@ -99039,23 +99449,23 @@ var SessionIndex = class {
       if (watcher) {
         watcher.close();
         this.watchers.delete(dir);
-        for (const file2 of this.journals.keys()) if (import_node_path88.default.dirname(file2) === dir) this.enqueue(file2, root.provider);
+        for (const file2 of this.journals.keys()) if (import_node_path90.default.dirname(file2) === dir) this.enqueue(file2, root.provider);
       }
       return;
     }
     if (!this.watchers.has(dir)) {
       this.watchDir(dir, (name) => {
-        if (name?.endsWith(".jsonl")) this.enqueue(import_node_path88.default.join(dir, name), root.provider);
+        if (name?.endsWith(".jsonl")) this.enqueue(import_node_path90.default.join(dir, name), root.provider);
       });
     }
     for (const entry of entries) {
-      if (entry.isFile() && entry.name.endsWith(".jsonl")) this.enqueue(import_node_path88.default.join(dir, entry.name), root.provider);
+      if (entry.isFile() && entry.name.endsWith(".jsonl")) this.enqueue(import_node_path90.default.join(dir, entry.name), root.provider);
     }
   }
   watchDir(dir, onEvent) {
     if (this.closed || this.watchers.has(dir)) return;
     try {
-      const watcher = (0, import_node_fs45.watch)(dir, { persistent: false }, (_event, name) => onEvent(name ? String(name) : null));
+      const watcher = (0, import_node_fs47.watch)(dir, { persistent: false }, (_event, name) => onEvent(name ? String(name) : null));
       watcher.on("error", (error62) => {
         this.log(`session index: watcher for ${dir} failed: ${error62.message}`);
         watcher.close();
@@ -99106,7 +99516,7 @@ var SessionIndex = class {
     record2.offset = await readLines(file2, record2.offset, (line) => apply(record2.state, line));
     record2.size = info.size;
     record2.mtimeMs = info.mtimeMs;
-    if (provider === "claude") record2.state.sessionId ??= import_node_path88.default.basename(file2, ".jsonl");
+    if (provider === "claude") record2.state.sessionId ??= import_node_path90.default.basename(file2, ".jsonl");
     this.journals.set(file2, record2);
     this.changed();
   }
@@ -99266,7 +99676,7 @@ var SessionIndex = class {
     const cache = { version: CACHE_VERSION, roots: this.roots, journals: Object.fromEntries(this.journals) };
     const tmp = `${this.cachePath}.${process.pid}.tmp`;
     try {
-      await (0, import_promises2.mkdir)(import_node_path88.default.dirname(this.cachePath), { recursive: true, mode: 448 });
+      await (0, import_promises2.mkdir)(import_node_path90.default.dirname(this.cachePath), { recursive: true, mode: 448 });
       await (0, import_promises2.writeFile)(tmp, JSON.stringify(cache), { mode: 384 });
       await (0, import_promises2.rename)(tmp, this.cachePath);
     } catch (error62) {
@@ -99329,7 +99739,7 @@ function remoteUrl(configOut) {
 }
 function git8(cwd, args) {
   return new Promise((resolve11, reject) => {
-    (0, import_node_child_process53.execFile)(
+    (0, import_node_child_process55.execFile)(
       "git",
       ["-C", cwd, ...args],
       // SIGKILL: execFile's timeout only signals; a child ignoring SIGTERM kept the callback pending.
@@ -99345,7 +99755,7 @@ function git8(cwd, args) {
 async function lookupRepository(cwd) {
   const [commonDirOut, remotesOut] = await Promise.all([git8(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), git8(cwd, ["config", "--get-regexp", "^remote\\..*\\.url$"])]);
   const commonDir = commonDirOut.split("\n")[0]?.trim();
-  const repositoryPath = commonDir && !HAS_CONTROL_CHAR.test(commonDir) && commonDir.length <= PATH_MAX_CHARS ? import_node_path88.default.basename(commonDir) === ".git" ? import_node_path88.default.dirname(commonDir) : commonDir : void 0;
+  const repositoryPath = commonDir && !HAS_CONTROL_CHAR.test(commonDir) && commonDir.length <= PATH_MAX_CHARS ? import_node_path90.default.basename(commonDir) === ".git" ? import_node_path90.default.dirname(commonDir) : commonDir : void 0;
   const remote = remoteUrl(remotesOut);
   const repository = repositoryPath && remote ? repositoryFromRemote(remote) : void 0;
   return { ...repository ? { repository } : {}, ...repositoryPath ? { repositoryPath } : {} };
@@ -99498,7 +99908,7 @@ function bounded2(value, max) {
 }
 
 // src/core/topology-feed.ts
-var import_node_child_process54 = require("child_process");
+var import_node_child_process56 = require("child_process");
 var import_node_crypto24 = require("crypto");
 var import_node_readline2 = require("readline");
 var TOPOLOGY_UPDATE_MAX_BYTES = 64 * 1024;
@@ -99751,7 +100161,7 @@ var TopologyFeed = class {
     if (!target) return;
     const env3 = { ...process.env };
     delete env3.TMUX;
-    const child = (0, import_node_child_process54.spawn)("tmux", [...this.tmuxArgs, ...TMUX_CONTROL.attach, target], {
+    const child = (0, import_node_child_process56.spawn)("tmux", [...this.tmuxArgs, ...TMUX_CONTROL.attach, target], {
       stdio: ["pipe", "pipe", "ignore"],
       env: env3
     });
@@ -99814,11 +100224,11 @@ var SSE_HEARTBEAT_MS = 15e3;
 var DEFAULT_REPLAY_LIMIT = 1024;
 function defaultSocketPath(env3 = process.env) {
   const runtimeDir = env3.XDG_RUNTIME_DIR;
-  if (runtimeDir) return import_node_path89.default.join(runtimeDir, "xtrm", "agent-host.sock");
-  return import_node_path89.default.join(import_node_os44.default.homedir(), ".xtrm", "run", "agent-host.sock");
+  if (runtimeDir) return import_node_path91.default.join(runtimeDir, "xtrm", "agent-host.sock");
+  return import_node_path91.default.join(import_node_os45.default.homedir(), ".xtrm", "run", "agent-host.sock");
 }
 function defaultInfoPath() {
-  return import_node_path89.default.join(import_node_os44.default.homedir(), ".xtrm", "run", "agent-host.json");
+  return import_node_path91.default.join(import_node_os45.default.homedir(), ".xtrm", "run", "agent-host.json");
 }
 function agentSessionsByPane(sessions) {
   const best = /* @__PURE__ */ new Map();
@@ -99835,7 +100245,7 @@ function agentSessionsByPane(sessions) {
 }
 function readAgentHostInfo(infoPath = defaultInfoPath()) {
   try {
-    return JSON.parse((0, import_node_fs46.readFileSync)(infoPath, "utf8"));
+    return JSON.parse((0, import_node_fs48.readFileSync)(infoPath, "utf8"));
   } catch {
     return null;
   }
@@ -99923,7 +100333,7 @@ async function startAgentHost(options = {}) {
     }
   });
   await listen(socketServer, socketPath);
-  (0, import_node_fs46.chmodSync)(socketPath, 384);
+  (0, import_node_fs48.chmodSync)(socketPath, 384);
   const httpServer = import_node_http.default.createServer((req, res) => {
     handleRequest(req, res).catch((error62) => {
       log(`request failed: ${error62.message}`);
@@ -100319,9 +100729,9 @@ data: ${JSON.stringify(message)}
   };
 }
 async function claimSocketPath(socketPath) {
-  const dir = import_node_path89.default.dirname(socketPath);
-  (0, import_node_fs46.mkdirSync)(dir, { recursive: true, mode: 448 });
-  if (!(0, import_node_fs46.existsSync)(socketPath)) return;
+  const dir = import_node_path91.default.dirname(socketPath);
+  (0, import_node_fs48.mkdirSync)(dir, { recursive: true, mode: 448 });
+  if (!(0, import_node_fs48.existsSync)(socketPath)) return;
   const alive = await new Promise((resolve11) => {
     const probe2 = import_node_net2.default.connect(socketPath);
     probe2.once("connect", () => {
@@ -100331,14 +100741,14 @@ async function claimSocketPath(socketPath) {
     probe2.once("error", () => resolve11(false));
   });
   if (alive) throw new Error(`an agent host is already listening on ${socketPath}`);
-  (0, import_node_fs46.unlinkSync)(socketPath);
+  (0, import_node_fs48.unlinkSync)(socketPath);
 }
 function writeInfoFile(infoPath, info) {
-  (0, import_node_fs46.mkdirSync)(import_node_path89.default.dirname(infoPath), { recursive: true, mode: 448 });
+  (0, import_node_fs48.mkdirSync)(import_node_path91.default.dirname(infoPath), { recursive: true, mode: 448 });
   const tmp = `${infoPath}.${process.pid}.tmp`;
-  (0, import_node_fs46.writeFileSync)(tmp, `${JSON.stringify(info, null, 2)}
+  (0, import_node_fs48.writeFileSync)(tmp, `${JSON.stringify(info, null, 2)}
 `, { mode: 384 });
-  (0, import_node_fs46.renameSync)(tmp, infoPath);
+  (0, import_node_fs48.renameSync)(tmp, infoPath);
 }
 function apiError(code, message) {
   return { schema: "xtrm.agent-host-api.v1", kind: "error", code, message: message.slice(0, 1024) };
@@ -100370,17 +100780,17 @@ function closeServer(server) {
 }
 function safeUnlink(file2) {
   try {
-    (0, import_node_fs46.unlinkSync)(file2);
+    (0, import_node_fs48.unlinkSync)(file2);
   } catch {
   }
 }
 
 // src/core/agent-host-ensure.ts
-var import_node_child_process55 = require("child_process");
+var import_node_child_process57 = require("child_process");
 var import_node_crypto25 = require("crypto");
-var import_node_fs47 = require("fs");
+var import_node_fs49 = require("fs");
 var import_node_http2 = __toESM(require("http"), 1);
-var import_node_path90 = __toESM(require("path"), 1);
+var import_node_path92 = __toESM(require("path"), 1);
 var AGENT_HOST_ENSURE_SCHEMA = "xtrm.agent-host-ensure.v1";
 var DEFAULT_TIMEOUT_MS = 3e4;
 var POLL_MS = 50;
@@ -100481,7 +100891,7 @@ async function ensureAgentHost(options = {}) {
   const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const running = await liveHost(infoPath);
   if (running) return { info: running, started: false };
-  (0, import_node_fs47.mkdirSync)(import_node_path90.default.dirname(infoPath), { recursive: true, mode: 448 });
+  (0, import_node_fs49.mkdirSync)(import_node_path92.default.dirname(infoPath), { recursive: true, mode: 448 });
   const release = await acquireLock(`${infoPath}.lock`, deadline);
   try {
     const started = await liveHost(infoPath);
@@ -100496,31 +100906,31 @@ async function ensureAgentHost(options = {}) {
 function openHostLog(logPath, maxBytes = MAX_LOG_BYTES) {
   let size = 0;
   try {
-    size = (0, import_node_fs47.statSync)(logPath).size;
+    size = (0, import_node_fs49.statSync)(logPath).size;
   } catch {
   }
   if (size > maxBytes) {
     try {
-      (0, import_node_fs47.renameSync)(logPath, `${logPath}.1`);
+      (0, import_node_fs49.renameSync)(logPath, `${logPath}.1`);
       size = 0;
     } catch {
     }
   }
-  return { fd: (0, import_node_fs47.openSync)(logPath, "a", 384), start: size };
+  return { fd: (0, import_node_fs49.openSync)(logPath, "a", 384), start: size };
 }
 async function startDetachedHost(infoPath, options, deadline, log) {
   const [command, ...entry] = options.xtCommand ?? [process.execPath, process.argv[1] ?? ""];
-  const logPath = options.logPath ?? import_node_path90.default.join(import_node_path90.default.dirname(infoPath), "agent-host.log");
+  const logPath = options.logPath ?? import_node_path92.default.join(import_node_path92.default.dirname(infoPath), "agent-host.log");
   const { fd: logFd, start: logStart } = openHostLog(logPath);
   let child;
   try {
-    child = (0, import_node_child_process55.spawn)(command, [...entry, "host", "start", ...options.hostArgs ?? []], {
+    child = (0, import_node_child_process57.spawn)(command, [...entry, "host", "start", ...options.hostArgs ?? []], {
       detached: true,
       stdio: ["ignore", logFd, logFd],
       env: options.env ?? hostSpawnEnv(process.env)
     });
   } finally {
-    (0, import_node_fs47.closeSync)(logFd);
+    (0, import_node_fs49.closeSync)(logFd);
   }
   let exit = null;
   let spawnError = null;
@@ -100550,7 +100960,7 @@ async function startDetachedHost(infoPath, options, deadline, log) {
 }
 function logTail(logPath, from) {
   try {
-    const text = (0, import_node_fs47.readFileSync)(logPath).subarray(from).toString("utf8").trim();
+    const text = (0, import_node_fs49.readFileSync)(logPath).subarray(from).toString("utf8").trim();
     return text ? `: ${text.slice(-LOG_TAIL_BYTES)}` : "";
   } catch {
     return "";
@@ -100560,7 +100970,7 @@ async function acquireLock(lockPath, deadline) {
   const token = `${process.pid} ${(0, import_node_crypto25.randomUUID)()}`;
   for (; ; ) {
     try {
-      (0, import_node_fs47.writeFileSync)(lockPath, token, { flag: "wx", mode: 384 });
+      (0, import_node_fs49.writeFileSync)(lockPath, token, { flag: "wx", mode: 384 });
       return () => {
         if (readText(lockPath) === token) safeUnlink2(lockPath);
       };
@@ -100582,20 +100992,20 @@ function breakStaleLock(lockPath) {
     if (pidAlive(holder)) return;
   } else {
     try {
-      if (Date.now() - (0, import_node_fs47.statSync)(lockPath).mtimeMs < UNOWNED_LOCK_STALE_MS) return;
+      if (Date.now() - (0, import_node_fs49.statSync)(lockPath).mtimeMs < UNOWNED_LOCK_STALE_MS) return;
     } catch {
       return;
     }
   }
   const aside = `${lockPath}.${process.pid}.${(0, import_node_crypto25.randomUUID)()}.stale`;
   try {
-    (0, import_node_fs47.renameSync)(lockPath, aside);
+    (0, import_node_fs49.renameSync)(lockPath, aside);
   } catch {
     return;
   }
   if (readText(aside) !== content) {
     try {
-      (0, import_node_fs47.linkSync)(aside, lockPath);
+      (0, import_node_fs49.linkSync)(aside, lockPath);
     } catch {
     }
   }
@@ -100603,14 +101013,14 @@ function breakStaleLock(lockPath) {
 }
 function readText(file2) {
   try {
-    return (0, import_node_fs47.readFileSync)(file2, "utf8");
+    return (0, import_node_fs49.readFileSync)(file2, "utf8");
   } catch {
     return null;
   }
 }
 function safeUnlink2(file2) {
   try {
-    (0, import_node_fs47.unlinkSync)(file2);
+    (0, import_node_fs49.unlinkSync)(file2);
   } catch {
   }
 }
@@ -100930,7 +101340,7 @@ async function printBanner(version3) {
 // src/index.ts
 var version2 = "0.0.0";
 try {
-  version2 = JSON.parse((0, import_node_fs48.readFileSync)((0, import_node_path91.resolve)(__dirname, "../package.json"), "utf8")).version;
+  version2 = JSON.parse((0, import_node_fs50.readFileSync)((0, import_node_path93.resolve)(__dirname, "../package.json"), "utf8")).version;
 } catch {
 }
 var program2 = new Command();
@@ -100956,6 +101366,7 @@ program2.addCommand(createCleanCommand());
 program2.addCommand(createEndCommand());
 program2.addCommand(createWorktreeCommand());
 program2.addCommand(createTopologyCommand());
+program2.addCommand(createReapCommand());
 program2.addCommand(createHostCommand(version2));
 program2.addCommand(createAttachCommand());
 program2.addCommand(createJiraCommand());

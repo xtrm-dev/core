@@ -1601,7 +1601,7 @@ export function applyReap(plan: ReapPlan, options: ApplyReapOptions = {}): { pla
     return { plan: { ...plan, mode: 'apply' }, outcomes };
 }
 
-function resolveXtBinary(): string {
+export function resolveXtBinary(): string {
     const which = spawnSync('which', ['xt'], { encoding: 'utf8', stdio: 'pipe' });
     if (which.status === 0 && which.stdout.trim()) return which.stdout.trim();
     return `${process.execPath} ${process.argv[1] ?? 'xt'}`;

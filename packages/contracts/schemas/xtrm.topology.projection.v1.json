@@ -134,7 +134,19 @@
                                 },
                                 "parent_session_id": { "type": ["string", "null"] },
                                 "parent_pane_id": { "type": ["string", "null"] },
-                                "instance_id": { "type": ["string", "null"] }
+                                "instance_id": { "type": ["string", "null"] },
+                                "holder": {
+                                    "description": "@agent_holder (CORE-2910): the SUBSTRATE_HOLDER the launcher gave the pane's agent.",
+                                    "type": ["string", "null"]
+                                },
+                                "dispatcher": {
+                                    "description": "@agent_dispatcher (CORE-2910): the participant that launched the pane. Null for a launch with no recorded dispatcher, such as an operator's own.",
+                                    "type": ["string", "null"]
+                                },
+                                "last_transition_ms": {
+                                    "description": "@agent_last_transition as epoch milliseconds (CORE-2910): when the runtime hook last changed state.",
+                                    "type": ["integer", "null"]
+                                }
                             }
                         }
                     ]

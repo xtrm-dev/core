@@ -106,6 +106,10 @@ An in-process specialist has its own role, claim and participant in Substrate. T
 3. This change adds no reader that takes identity from an inherited `XTMUX_AGENT_ROLE`. Existing readers keep their precedence: live pane option, then environment. The `pm_role.py` workaround by `-sp-` worktree name stays.
 4. The launcher strips the parent's `XTMUX_AGENT_*` only for children it launches (`xt claude|pi|codex`). It does not rewrite the environment of an in-process specialist. Removing that inheritance is not done here: the host that spawns specialists owns that environment.
 
+### Readers of the holder, dispatcher and last transition
+
+`xt topology --json` publishes `@agent_holder`, `@agent_dispatcher` and `@agent_last_transition` per pane as `agent.holder`, `agent.dispatcher` and `agent.last_transition_ms` (epoch milliseconds). `xt reap --sessions` (CORE-2910) closes a finished xt pane only when it has both a holder and a dispatcher: a pane with no recorded dispatcher is an operator launch and is never closed.
+
 ### Exited agent
 
 A pane whose agent process exited is not live. A reader derives the state: when `@agent_state` is `idle`, `running` or `needs-input` and `#{pane_current_command}` is a login shell (`zsh`, `bash`, `sh`, `fish`), the effective state is `exited`. Readers do not rewrite the option.

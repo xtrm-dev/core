@@ -142,6 +142,12 @@ export function createHelpCommand(): Command {
                 '    Remove merged worktrees; with --orphans also prune stale metadata and orphan dirs.',
                 '  xt worktree remove <name> [--yes/-y]',
                 '    Remove a specific xt worktree by name or path.',
+                '  xt reap --sessions [--apply] [--idle <age>] [--operator <names>] [--json]',
+                '    Close the pane of a finished xt worker: its Issue is terminal with a result entry, the agent',
+                '    has been idle for --idle (default 15m), and the pane has a recorded launcher that is not',
+                '    an operator. Dry run unless --apply. Kills by pane id, then releases the worktree.',
+                '  xt reap install-timer [--interval <age>] [--dry-run]',
+                '    Install the systemd user timer that runs xt reap --sessions --apply every 5 minutes.',
             ]));
 
             blocks.push(section('JIRA AGENT IDENTITY', [

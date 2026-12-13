@@ -86,6 +86,10 @@ const PANE_FIELDS = [
     '@agent_parent_session',
     '@agent_parent_pane',
     '@agent_instance_id',
+    // CORE-2910: launcher identity and the last state change, read by `xt reap --sessions`.
+    '@agent_holder',
+    '@agent_dispatcher',
+    '@agent_last_transition',
     'window_index',
     'pane_index',
     'window_active',
@@ -260,6 +264,7 @@ export function parsePanes(stdout: string): RawPane[] {
         const [
             pane_id, session_id, session_name, window_id, current_command, current_path,
             state, role, task, issue_id, legacy_bead_id, worktree, branch, parent_session_id, parent_pane_id, instance_id,
+            holder, dispatcher, last_transition,
             window_index, pane_index, window_active, pane_active,
             window_name,
         ] = fields;
@@ -279,6 +284,9 @@ export function parsePanes(stdout: string): RawPane[] {
                 parent_session_id: blankToNull(parent_session_id),
                 parent_pane_id: blankToNull(parent_pane_id),
                 instance_id: blankToNull(instance_id),
+                holder: blankToNull(holder),
+                dispatcher: blankToNull(dispatcher),
+                last_transition_ms: timestampMs(last_transition),
             }
             : null;
         panes.push({
@@ -301,6 +309,12 @@ export function parsePanes(stdout: string): RawPane[] {
 
 const blankToNull = (v: string | undefined): string | null => (v && v.length > 0 ? v : null);
 const intOrNull = (v: string | undefined): number | null => (v && /^\d+$/.test(v) ? Number(v) : null);
+/** `@agent_last_transition` is an ISO-8601 stamp written by agent-state.sh; anything else is no stamp. */
+const timestampMs = (v: string | undefined): number | null => {
+    if (!v) return null;
+    const ms = Date.parse(v);
+    return Number.isFinite(ms) ? ms : null;
+};
 const flagOrNull = (v: string | undefined): boolean | null => (v === '1' ? true : v === '0' ? false : null);
 
 /** Host identity from the xtmux topology snapshot; panes come from tmux. */

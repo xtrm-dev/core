@@ -402,6 +402,12 @@ export interface TopologyPaneAgent {
     parent_session_id: string | null;
     parent_pane_id?: string | null;
     instance_id?: string | null;
+    /** `@agent_holder`: the SUBSTRATE_HOLDER the launcher gave the pane's agent (CORE-2910). */
+    holder?: string | null;
+    /** `@agent_dispatcher`: the participant that launched the pane; absent for an operator launch. */
+    dispatcher?: string | null;
+    /** `@agent_last_transition` as epoch ms: when the runtime hook last changed `state`. */
+    last_transition_ms?: number | null;
 }
 export interface TopologyJob {
     job_id: string;
