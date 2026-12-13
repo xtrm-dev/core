@@ -784,6 +784,109 @@ function operationsFromSegment(raw, depth, state) {
  * `targets` is always an array; an empty array or an unresolved entry means the
  * path is not statically known, and `cwd` says what a relative one is relative to.
  */
+/** Interpreters that read their stdin as a program in their own language, not as
+ * a shell script. A heredoc body handed to one of them is data: the shell never
+ * parses it, so a `git worktree remove` line inside it is prose, and reading it as
+ * a command line blocked a read-only heredoc (CORE-2911). Anything else, including
+ * an unknown program, keeps the body parsed as a program (fail closed). */
+const NON_SHELL_INTERPRETERS = new Set([
+  'python', 'python2', 'python3', 'pypy', 'pypy3',
+  'node', 'nodejs', 'deno', 'bun', 'tsx', 'ts-node',
+  'perl', 'ruby', 'php', 'lua', 'luajit', 'Rscript', 'R', 'julia',
+  'osascript', 'sqlite3', 'psql', 'mysql', 'java', 'javac', 'groovy',
+  'elixir', 'iex', 'swift', 'sqlplus', 'mongo', 'redis-cli',
+]);
+/** A shell in the same line wins over any interpreter named there. */
+const SHELL_PROGRAMS = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'ksh93', 'mksh', 'ash', 'fish',
+  'csh', 'tcsh', 'pwsh', 'powershell', 'cmd',
+]);
+
+/** The `<<` heredoc operators on one line, outside quotes. `<<<` is a here-string
+ * and `<(`, `>(` are process substitutions: neither opens a heredoc. */
+function heredocOpeners(line) {
+  const openers = [];
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch !== '<' || line[i + 1] !== '<' || line[i + 2] === '<') continue;
+    let j = i + 2;
+    if (line[j] === '-') j += 1;
+    while (line[j] === ' ' || line[j] === '\t') j += 1;
+    const quoteChar = line[j] === "'" || line[j] === '"' ? line[j] : null;
+    let delimiter = '';
+    if (quoteChar) {
+      j += 1;
+      while (j < line.length && line[j] !== quoteChar) {
+        delimiter += line[j];
+        j += 1;
+      }
+      j += 1;
+    } else {
+      while (j < line.length && /[A-Za-z0-9_-]/.test(line[j])) {
+        delimiter += line[j];
+        j += 1;
+      }
+    }
+    if (!delimiter) continue;
+    openers.push({ delimiter, prefix: line.slice(0, i) });
+    i = j - 1;
+  }
+  return openers;
+}
+
+/** True when the command on this line runs its stdin as a shell program. */
+function runsStdinAsShell(prefix) {
+  const names = tokenize(prefix)
+    .flat()
+    .map(token => (token.split('/').pop() ?? token).replace(/\.exe$/, ''));
+  if (names.some(name => SHELL_PROGRAMS.has(name))) return true;
+  return !names.some(name => NON_SHELL_INTERPRETERS.has(name));
+}
+
+/** Split a command at its non-shell heredocs. The body text is returned so the
+ * caller can keep a removal it gives a literal target, and the command text is
+ * returned with those bodies blanked so their prose is never parsed as a command
+ * line (CORE-2911). */
+function splitNonShellHeredocs(command) {
+  const lines = command.split('\n');
+  const kept = [...lines];
+  const bodies = [];
+  let i = 0;
+  while (i < lines.length) {
+    const openers = heredocOpeners(lines[i]);
+    if (openers.length === 0) {
+      i += 1;
+      continue;
+    }
+    i += 1;
+    for (const opener of openers) {
+      const shell = runsStdinAsShell(opener.prefix);
+      const start = i;
+      while (i < lines.length && lines[i].trim() !== opener.delimiter) i += 1;
+      if (!shell) {
+        bodies.push(lines.slice(start, i).join('\n'));
+        for (let k = start; k < i; k += 1) kept[k] = '';
+      }
+      if (i < lines.length) i += 1;
+    }
+  }
+  return { command: kept.join('\n'), bodies };
+}
+
 export function removalOperations(command, depth = 0, cwd = null, ctx = null, env = null) {
   const context = ctx ?? { visited: new Set(), deadline: Date.now() + PARSE_BUDGET_MS, expired: false };
   const operations = [];
@@ -799,9 +902,27 @@ export function removalOperations(command, depth = 0, cwd = null, ctx = null, en
   const inherited = env ?? { ...process.env };
   // `env` expands `~` for this shell; `childEnv` is what a nested program sees.
   const state = { cwd, ctx: context, env: inherited, childEnv: inherited };
-  for (const raw of tokenize(command)) operations.push(...operationsFromSegment(raw, depth, state));
-  for (const program of substitutionPrograms(command)) {
+  let text = command;
+  const dataBodies = [];
+  if (typeof text === 'string' && text.includes('<<')) {
+    const split = splitNonShellHeredocs(text);
+    if (split.bodies.length > 0) {
+      text = split.command;
+      dataBodies.push(...split.bodies);
+    }
+  }
+  for (const raw of tokenize(text)) operations.push(...operationsFromSegment(raw, depth, state));
+  for (const program of substitutionPrograms(text)) {
     operations.push(...removalOperations(program, depth + 1, cwd, context, state.childEnv));
+  }
+  // A body handed to a non-shell interpreter is data, so only a removal it gives a
+  // literal target counts: prose that says "git worktree remove" names no target
+  // and removes nothing (CORE-2911). The body is not a shell nesting level, so it
+  // is parsed at the same depth.
+  for (const body of dataBodies) {
+    for (const operation of removalOperations(body, depth, cwd, context, inherited)) {
+      if (operation.kind !== 'warning' && operation.targets.length > 0) operations.push(operation);
+    }
   }
   return operations;
 }
@@ -946,9 +1067,18 @@ function isInside(child, parent) {
   return child === parent || child.startsWith(`${parent}/`);
 }
 
+/** A refusal is read by an agent with a small budget: ten holders name every
+ * culprit, and the rest is a count. An uncapped listing ran to 150 lines in one
+ * incident (CORE-2911). */
+const MAX_LISTED_HOLDERS = 10;
+
 function blockReason(holderLines, detail, warnings) {
   const lines = ['🚫 Worktree liveness guard (CORE-2814): this command removes a worktree a live process is using.'];
-  if (holderLines.length > 0) lines.push('', ...holderLines);
+  if (holderLines.length > 0) {
+    lines.push('', ...holderLines.slice(0, MAX_LISTED_HOLDERS));
+    const hidden = holderLines.length - MAX_LISTED_HOLDERS;
+    if (hidden > 0) lines.push(`… and ${hidden} more holder${hidden === 1 ? '' : 's'} (${holderLines.length} total)`);
+  }
   if (detail) lines.push('', detail);
   lines.push('', 'Removing a live worktree discards another session\'s uncommitted work.', 'Stop the holder first, or target a worktree that is not in use.');
   if (warnings && warnings.length > 0) lines.push('', ...warnings.map(warning => `note: ${warning}`));
@@ -1017,8 +1147,10 @@ export function worktreeGuardDecision(input = {}, options = {}) {
       addHolder({ kind: 'pane', pid: pane.panePid ?? 0, command: pane.paneCommand ?? '', pane: pane.paneId, path, socket: pane.socket });
     }
   }
-  // The command line of a holder is read only when a block is built.
-  const describe = list => formatWorktreeHolders(list.map(holder => (
+  // The command line of a holder is read only when a block is built. Sorted by
+  // pid so the ten lines a refusal keeps name the same culprits every time
+  // (CORE-2911).
+  const describe = list => formatWorktreeHolders([...list].sort((a, b) => a.pid - b.pid).map(holder => (
     holder.command ? holder : { ...holder, command: readProcessCommand(holder.pid) }
   )));
   const holdersInside = path => holders.filter(holder => isInside(holder.path, path));

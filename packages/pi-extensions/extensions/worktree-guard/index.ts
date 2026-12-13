@@ -88,9 +88,18 @@ function isInside(child: string, parent: string): boolean {
 	return child === parent || child.startsWith(`${parent}/`);
 }
 
+/** A refusal is read by an agent with a small budget: ten holders name every
+ * culprit, and the rest is a count. An uncapped listing ran to 150 lines in one
+ * incident (CORE-2911). */
+const MAX_LISTED_HOLDERS = 10;
+
 function blockReason(holderLines: readonly string[], detail: string | null, warnings: readonly string[]): string {
 	const lines = ["🚫 Worktree liveness guard (CORE-2814): this command removes a worktree a live process is using."];
-	if (holderLines.length > 0) lines.push("", ...holderLines);
+	if (holderLines.length > 0) {
+		lines.push("", ...holderLines.slice(0, MAX_LISTED_HOLDERS));
+		const hidden = holderLines.length - MAX_LISTED_HOLDERS;
+		if (hidden > 0) lines.push(`… and ${hidden} more holder${hidden === 1 ? "" : "s"} (${holderLines.length} total)`);
+	}
 	if (detail) lines.push("", detail);
 	lines.push(
 		"",
@@ -267,9 +276,15 @@ export function worktreeGuardReason(
 			});
 		}
 	}
-	// The command line of a holder is read only when a block is built.
+	// The command line of a holder is read only when a block is built. Sorted by
+	// pid so the ten lines a refusal keeps name the same culprits every time
+	// (CORE-2911).
 	const describe = (list: readonly WorktreeHolder[]) =>
-		formatWorktreeHolders(list.map((holder) => (holder.command ? holder : { ...holder, command: readProcessCommand(holder.pid) })));
+		formatWorktreeHolders(
+			[...list]
+				.sort((a, b) => a.pid - b.pid)
+				.map((holder) => (holder.command ? holder : { ...holder, command: readProcessCommand(holder.pid) })),
+		);
 	const holdersInside = (path: string) => holders.filter((holder) => isInside(holder.path, path));
 	// The worktrees that are live now: this repo's registered worktrees, every
 	// pane's agent worktree, and any worktree a holder's cwd names. A worktree is

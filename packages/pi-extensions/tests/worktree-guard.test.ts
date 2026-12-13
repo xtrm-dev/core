@@ -83,11 +83,13 @@ interface CorpusFixture {
 	missing: string;
 	selfScript: string;
 	outside: string;
+	doc: string;
+	plainScript: string;
 }
 
 /** The corpus shape: a repo whose own `.xtrm/worktrees/*` is live, one idle
- * sibling, a readable script, a missing executable, and a symlink to the live
- * tree. Every path is a realpath, as /proc reports it. */
+ * sibling, a readable script, a missing executable, a symlink to the live tree,
+ * and a non-executable data file whose prose names a removal (CORE-2911). */
 function corpusFixture(): CorpusFixture {
 	const root = tempDir('xtrm-pi-corpus-');
 	const repo = join(root, 'repo');
@@ -104,6 +106,19 @@ function corpusFixture(): CorpusFixture {
 	chmodSync(script, 0o755);
 	const selfScript = join(root, 'self.sh');
 	writeFileSync(selfScript, `source ${selfScript}\n`);
+	// CORE-2911: a data file, not a program. Its prose names a removal, and the
+	// guard must not read it as a script because a token reached command position
+	// through a quote (see the chmod cases below, where a real script with no exec
+	// bit blocks regardless of its mode).
+	const doc = join(root, 'doctrine.md');
+	writeFileSync(doc, '# Cleanup\n\nReproduce it, then run `git worktree remove` for your own tree.\n');
+	chmodSync(doc, 0o644);
+	// CORE-2911 review: a script with no exec bit and no shebang that removes the
+	// live tree. The command can grant the bit itself, so the guard must read it
+	// whatever the file mode is.
+	const plainScript = join(root, 'plain.sh');
+	writeFileSync(plainScript, `git worktree remove --force ${live}\n`);
+	chmodSync(plainScript, 0o644);
 	writeFileSync(join(repo, 'a.log'), 'log\n');
 	// F-1 needs a directory inside the live tree for a trailing-slash glob, and
 	// F-2 needs a second repository whose own worktree is live.
@@ -139,10 +154,12 @@ const outside = join(root, 'outside');
 		otherRepo: realpathSync(otherRepo),
 		otherLive: realpathSync(otherLive),
 		plainRepo: realpathSync(plainRepo),
+		doc: realpathSync(doc),
+		plainScript: realpathSync(plainScript),
 	};
 }
 
-const CORPUS = buildCorpus({ repo: '/r', live: '/r/.xtrm/worktrees/w', idle: '/r/.xtrm/worktrees/i', script: '/r/s.sh', missing: '/r/m.sh', outside: '/o' });
+const CORPUS = buildCorpus({ repo: '/r', live: '/r/.xtrm/worktrees/w', idle: '/r/.xtrm/worktrees/i', script: '/r/s.sh', missing: '/r/m.sh', outside: '/o', doc: '/r/d.md', plainScript: '/r/p.sh' });
 
 describe('Pi worktree guard', () => {
 	// One table, every case the four review rounds named, both directions: an

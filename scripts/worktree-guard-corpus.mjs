@@ -10,17 +10,21 @@
 // Usage (see cli/test/hooks/worktree-guard.test.ts and
 // packages/pi-extensions/tests/worktree-guard.test.ts):
 //   buildCorpus({ repo, live, idle, script, missing, outside, selfScript,
-//                 otherRepo, otherLive, plainRepo })
+//                 otherRepo, otherLive, plainRepo, doc, plainScript })
 // The fixture also holds a child process at `plainRepo` (a repository root with
 // no worktree of its own) and one at `otherLive` inside a second repository
-// `otherRepo` (F-1, F-2).
+// `otherRepo` (F-1, F-2). `doc` is a data file whose prose names a removal; it
+// stands for the data paths a heredoc hands to an interpreter (CORE-2911).
+// `plainScript` is a script with no exec bit and no shebang that removes the live
+// tree, so a command that grants the bit itself cannot slip past (CORE-2911
+// review).
 
 /**
- * @param {{ repo: string, live: string, idle: string, script: string, missing: string, outside: string, selfScript: string, otherRepo: string, otherLive: string, plainRepo: string }} paths
- * @returns {{ id: string, command: string, expect: 'ALLOW' | 'BLOCK', why: string, cwd?: string }[]}
+ * @param {{ repo: string, live: string, idle: string, script: string, missing: string, outside: string, selfScript: string, otherRepo: string, otherLive: string, plainRepo: string, doc: string, plainScript: string }} paths
+ * @returns {{ id: string, command: string, expect: 'ALLOW' | 'BLOCK', why: string, cwd?: string }[] }
  */
 export function buildCorpus(paths) {
-  const { repo, live, idle, script, missing, outside, selfScript, otherRepo, otherLive, plainRepo } = paths;
+  const { repo, live, idle, script, missing, outside, selfScript, otherRepo, otherLive, plainRepo, doc, plainScript } = paths;
   const name = live.slice(live.lastIndexOf('/') + 1);
   const relative = live.slice(repo.length + 1);
   /** `bash -c "<program>"` repeated `levels` times, quoted so each level decodes
@@ -230,8 +234,45 @@ export function buildCorpus(paths) {
     plainRepo);
   add('f2-unbounded-rm-from-other-repo', `rm -rf "$X"`, 'BLOCK', 'an unbounded target reaches the other repo\'s live trees (F-2)', plainRepo);
 
+  // --- CORE-2911: a heredoc body handed to a non-shell interpreter is data ----
+  // `python3 - <<'PY'` bodies are python, never shell: the shell does not parse
+  // them, so a `git worktree remove` line in one is prose. `(` stays a shell
+  // metacharacter everywhere outside quotes, so a subshell or process substitution
+  // glued to a word still runs (CORE-2911 review round 3).
+  const python = body => ['python3 - <<\'PY\'', ...body, 'PY'].join('\n');
+  add('data-path-doc', python([`p=pathlib.Path('${doc}'); t=p.read_text()`]), 'ALLOW', 'a Markdown path inside a python heredoc is data, not a command (CORE-2911)');
+  add('data-path-json', python([`d=json.load(open('${doc}'))`]), 'ALLOW', 'a data path inside a python heredoc removes nothing (CORE-2911)');
+  add('data-body-targeted', python([`import os; os.system("git worktree remove --force ${live}")`]), 'BLOCK', 'a data body that names a live target still blocks (CORE-2911)');
+  add('data-body-prose-read', python([`print(open('${doc}').read())`]), 'ALLOW', 'a data body that reads a document removes nothing (CORE-2911)');
+  add('data-path-as-command-word', `${doc}`, 'BLOCK', 'a bare path at command position is read as a program, whatever its mode (CORE-2911)');
+  add('chmod-exec-then-run', `chmod +x ${plainScript} && ${plainScript}`, 'BLOCK', 'the command grants the exec bit itself, so the hook-time mode is not the gate (CORE-2911 review)');
+  add('chmod-octal-then-run', `chmod 0755 ${plainScript}; ${plainScript}`, 'BLOCK', 'the octal form of the same bypass (CORE-2911 review)');
+
+  // `(` is a metacharacter after a word too: every one of these runs the script.
+  const glued = [
+    ['subshell-time', `time(${script})`],
+    ['subshell-if', `if(${script});then :;fi`],
+    ['subshell-negation', `!(${script})`],
+    ['subshell-while', `while(${script});do :;done`],
+    ['subshell-until', `until(${script});do :;done`],
+    ['subshell-then', `if true;then(${script});fi`],
+    ['subshell-else', `if false;then :;else(${script});fi`],
+    ['subshell-elif', `if false;then :;elif(${script});then :;fi`],
+    ['subshell-do', `for x in a;do(${script});done`],
+    ['subshell-group', `{(${script});}`],
+    ['subshell-coproc', `coproc(${script})`],
+    ['process-sub-stdin', `cat <(${script})`],
+    ['process-sub-redirect', `cat < <(${script})`],
+    ['process-sub-stdout', `echo x > >(${script})`],
+  ];
+  for (const [id, command] of glued) {
+    add(id, command, 'BLOCK', 'a subshell or process substitution glued to a word still runs it (CORE-2911 review)');
+  }
+  add('chmod-then-subshell', `chmod +x ${plainScript} && time(${plainScript})`, 'BLOCK', 'the exec bit set in the command, then a glued subshell (CORE-2911 review)');
+  add('chmod-then-process-sub', `chmod +x ${plainScript} && cat <(${plainScript})`, 'BLOCK', 'the exec bit set in the command, then a process substitution (CORE-2911 review)');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 158;
+export const CORPUS_CASE_COUNT = 181;
