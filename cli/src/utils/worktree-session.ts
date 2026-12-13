@@ -37,7 +37,7 @@ import {
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
 import { dispatchedCaller, placementCreateArgs, placementTargetRefusal, resolvePlacement, validateLayout, type LaunchConfigWarning, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
 import { loadRoleMap, resolveAgentRole } from '../core/identity-roles.js';
-import { applyScrutinyModel, parseModelByScrutiny, type ModelByScrutiny } from '../core/role-model-by-scrutiny.js';
+import { applyScrutinyModel, parseModelByScrutiny, recordLaunchDecision, type LaunchDecision, type ModelByScrutiny } from '../core/role-model-by-scrutiny.js';
 
 /**
  * Hard ceiling for the turn-1 shell command length. tmux new-session refuses
@@ -3684,6 +3684,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     // Probe sp render-skill-prefix before worktree creation so every launch
     // can bind byte-zero slash commands to trusted renderer output.
     let resolvedRole: ResolvedRole | null = null;
+    let scrutinyDecision: LaunchDecision | undefined;
     let renderedTask: RenderedRoleTask | undefined;
     let composedTurn1Body: string = '';
     let resolvedParentSession: string | undefined;
@@ -3702,14 +3703,19 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
             // the model for the Issue's SCRUTINY. An explicit --model (flag or passthrough tail)
             // wins and is journaled; any gap keeps the role model.
             if (issue && resolvedRole.modelByScrutiny) {
-                resolvedRole.model = applyScrutinyModel({
+                const scrutiny = applyScrutinyModel({
                     role: resolvedRole,
                     runtime,
                     issue,
                     explicitModel: effectiveModel(model, opts.passthrough ?? []),
                     cwd: mainRepoRoot,
                     isClaudeRunnable: (candidate) => isClaudeRunnableModel(candidate),
-                }).model;
+                    claudeBridgeModelId,
+                });
+                resolvedRole.model = scrutiny.model;
+                // Written by launchTmuxSession once the seat exists, never here: the coordinator
+                // check below and the worktree and tmux provisioning can still refuse this launch.
+                scrutinyDecision = scrutiny.decision;
             }
 
             // The P1-05 checks that need the resolved role. Placed immediately
@@ -4267,7 +4273,7 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     };
 
     if (resolvedRole) {
-        await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: 'role', role: resolvedRole, renderedTask, requestedRole: roleName });
+        await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: 'role', role: resolvedRole, renderedTask, requestedRole: roleName, scrutinyDecision });
         return; // launchTmuxSession never returns (calls process.exit)
     }
 
@@ -4458,6 +4464,8 @@ type TmuxLaunchArgs = {
         requestedRole?: string;
         /** render-task metadata for telemetry only (turn1Body owns the actual body). */
         renderedTask?: RenderedRoleTask;
+        /** SPECIALISTS-4542: an explicit model replaced a table pick; journaled once the seat exists. */
+        scrutinyDecision?: LaunchDecision;
     }
     | { mode: 'bare' }
 );
@@ -4791,6 +4799,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         disarmSignals();
 
         if (args.mode === 'role') {
+            if (args.scrutinyDecision) recordLaunchDecision(args.scrutinyDecision, args.repoRoot ?? worktreePath);
             emitAgentRoleLaunched({
                 pane: paneId,
                 session: currentTmuxSessionId(),
@@ -5096,6 +5105,7 @@ async function launchTmuxSession(args: TmuxLaunchArgs): Promise<never> {
         : plan.sessionName;
 
     if (args.mode === 'role') {
+        if (args.scrutinyDecision) recordLaunchDecision(args.scrutinyDecision, args.repoRoot ?? worktreePath);
         emitAgentRoleLaunched({
             pane: paneId,
             session: launchedSessionName,

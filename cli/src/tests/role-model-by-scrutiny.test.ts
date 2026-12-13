@@ -4,9 +4,11 @@ import {
     claudeModelForTableEntry,
     parseModelByScrutiny,
     readIssueScrutiny,
+    recordLaunchDecision,
+    type RecordLaunchDecisionDeps,
     type SbRunner,
 } from '../core/role-model-by-scrutiny.js';
-import { isClaudeRunnableModel, parseSpecialistJson } from '../utils/worktree-session.js';
+import { claudeBridgeModelId, isClaudeRunnableModel, parseSpecialistJson } from '../utils/worktree-session.js';
 
 const TABLE = {
     LOW: 'opencode-go/deepseek-v4.1-flash',
@@ -22,16 +24,16 @@ const sbReturning = (scrutiny: unknown, status = 0): SbRunner => () => ({
 
 const ROLE = { name: 'worker', model: 'opencode-go/deepseek-v4.1-flash', modelByScrutiny: TABLE };
 
-const apply = (overrides: Partial<Parameters<typeof applyScrutinyModel>[0]>, run: SbRunner, extra: { warnings?: string[]; journal?: string[] } = {}) =>
+const apply = (overrides: Partial<Parameters<typeof applyScrutinyModel>[0]>, run: SbRunner, extra: { warnings?: string[]; infos?: string[] } = {}) =>
     applyScrutinyModel(
         {
             role: ROLE, runtime: 'pi', issue: 'SPECIALISTS-1', explicitModel: undefined, cwd: '/x',
-            isClaudeRunnable: (m) => isClaudeRunnableModel(m, {}), ...overrides,
+            isClaudeRunnable: (m) => isClaudeRunnableModel(m, {}), claudeBridgeModelId, ...overrides,
         },
         {
             run,
             warn: (m) => { extra.warnings?.push(m); },
-            journalDecision: (_i, summary) => { extra.journal?.push(summary); },
+            info: (m) => { extra.infos?.push(m); },
         },
     );
 
@@ -96,19 +98,73 @@ describe('applyScrutinyModel', () => {
         expect(warnings.join('\n')).toContain('model_by_scrutiny not applied');
     });
 
-    it('lets an explicit model win and journals one decision when it differs from the table pick', () => {
-        const journal: string[] = [];
-        const result = apply({ explicitModel: 'opencode-go/other' }, sbReturning('HIGH'), { journal });
-        expect(result).toEqual({ model: ROLE.model, applied: false });
-        expect(journal).toHaveLength(1);
-        expect(journal[0]).toContain('opencode-go/other');
-        expect(journal[0]).toContain('HIGH');
+    it('lets an explicit model win and RETURNS a decision instead of writing one', () => {
+        const result = apply({ explicitModel: 'opencode-go/other' }, sbReturning('HIGH'));
+        expect(result.model).toBe(ROLE.model);
+        expect(result.applied).toBe(false);
+        expect(result.decision?.issue).toBe('SPECIALISTS-1');
+        expect(result.decision?.summary).toContain('opencode-go/other');
+        expect(result.decision?.summary).toContain('HIGH');
+        // "requested", not "launched": the launch can still be refused after model selection.
+        expect(result.decision?.summary).toContain('launch requested on');
     });
 
-    it('journals nothing when the explicit model equals the table pick', () => {
-        const journal: string[] = [];
-        apply({ explicitModel: 'anthropic/claude-sonnet-5-5' }, sbReturning('HIGH'), { journal });
-        expect(journal).toEqual([]);
+    it('returns no decision when the explicit model equals the table pick', () => {
+        expect(apply({ explicitModel: 'anthropic/claude-sonnet-5-5' }, sbReturning('HIGH')).decision).toBeUndefined();
+    });
+
+    it('claude: the same model under a different spelling is not a different decision', () => {
+        for (const explicit of ['claude-sonnet-5-5', 'anthropic/claude-sonnet-5-5']) {
+            expect(apply({ runtime: 'claude', role: { ...ROLE, model: 'sonnet' }, explicitModel: explicit }, sbReturning('HIGH')).decision).toBeUndefined();
+        }
+        expect(apply({ runtime: 'claude', role: { ...ROLE, model: 'sonnet' }, explicitModel: 'claude-opus-5' }, sbReturning('HIGH')).decision).toBeDefined();
+    });
+
+    it('claude: maps a claude-bridge table entry to the bare id', () => {
+        const table = { ...TABLE, HIGH: 'claude-bridge/claude-sonnet-5-5' };
+        const result = apply({ runtime: 'claude', role: { name: 'worker', model: 'sonnet', modelByScrutiny: table } }, sbReturning('HIGH'));
+        expect(result).toEqual({ model: 'claude-sonnet-5-5', applied: true });
+    });
+
+    it('reports a normal selection as information, not a warning', () => {
+        const warnings: string[] = [];
+        const infos: string[] = [];
+        apply({}, sbReturning('HIGH'), { warnings, infos });
+        expect(warnings).toEqual([]);
+        expect(infos.join('\n')).toContain('from HIGH scrutiny of SPECIALISTS-1');
+    });
+});
+
+describe('recordLaunchDecision', () => {
+    const decision = { issue: 'SPECIALISTS-1', summary: 'model_override (xt pi --role worker): ...' };
+    const record = (spawn: RecordLaunchDecisionDeps['spawn']) => {
+        const warnings: string[] = [];
+        const ok = recordLaunchDecision(decision, '/x', { spawn, warn: (m) => warnings.push(m) });
+        return { ok, warnings };
+    };
+
+    it('appends one decision entry through sb journal append', () => {
+        const calls: Array<{ args: string[]; input: string }> = [];
+        const { ok, warnings } = record((args, opts) => { calls.push({ args, input: opts.input }); return { status: 0 }; });
+        expect(ok).toBe(true);
+        expect(warnings).toEqual([]);
+        expect(calls).toEqual([{
+            args: ['journal', 'append', 'SPECIALISTS-1', '--kind', 'decision', '--summary-file', '-'],
+            input: decision.summary,
+        }]);
+    });
+
+    it('says so when sb is absent, exits non-zero or throws', () => {
+        for (const spawn of [
+            () => ({ status: null, error: new Error('spawnSync sb ENOENT') }),
+            () => ({ status: 1 }),
+            () => { throw new Error('boom'); },
+        ] as Array<NonNullable<RecordLaunchDecisionDeps['spawn']>>) {
+            const { ok, warnings } = record(spawn);
+            expect(ok).toBe(false);
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain('could not record the model decision on SPECIALISTS-1');
+        }
     });
 });
 
@@ -118,5 +174,7 @@ describe('claudeModelForTableEntry', () => {
         expect(claudeModelForTableEntry('anthropic/claude-sonnet-5-5', runnable)).toBe('claude-sonnet-5-5');
         expect(claudeModelForTableEntry('sonnet', runnable)).toBe('sonnet');
         expect(claudeModelForTableEntry('opencode-go/deepseek-v4.1-flash', runnable)).toBeUndefined();
+        expect(claudeModelForTableEntry('claude-bridge/claude-sonnet-5-5', runnable, claudeBridgeModelId)).toBe('claude-sonnet-5-5');
+        expect(claudeModelForTableEntry('claude-bridge/claude-sonnet-5-5', runnable)).toBeUndefined();
     });
 });

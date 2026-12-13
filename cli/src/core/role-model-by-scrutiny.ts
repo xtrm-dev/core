@@ -8,6 +8,7 @@
 // level) leaves the role's own model in force and says so once on stderr.
 
 import { spawnSync } from 'node:child_process';
+import kleur from 'kleur';
 
 export const SCRUTINY_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
 export type ScrutinyLevel = (typeof SCRUTINY_LEVELS)[number];
@@ -81,14 +82,27 @@ export function selectRoleModelByScrutiny(
 
 /**
  * The model name Claude Code can run for a table entry, or undefined. The table is authored for
- * the pi surface (`anthropic/claude-sonnet-5-5`); Claude Code knows the bare id. Anything that is
- * not a plain Anthropic entry (a flash model) is not runnable here and the role's surface model,
- * which `sp view --surface claude` already resolved, stays.
+ * the pi surface: `anthropic/claude-sonnet-5-5` is Claude Code's `claude-sonnet-5-5`, and a
+ * `claude-bridge/<id>` entry is pi's route to Claude Code, so the bare `<id>` is the Claude name
+ * (the same mapping `buildRoleTmuxPlan` applies to role defaults, CORE-2608). Anything else (a
+ * flash model) is not runnable here and the role's surface model, which `sp view --surface claude`
+ * already resolved, stays.
  */
-export function claudeModelForTableEntry(model: string, isRunnable: (candidate: string) => boolean): string | undefined {
+export function claudeModelForTableEntry(
+    model: string,
+    isRunnable: (candidate: string) => boolean,
+    bridgeModelId: (model: string) => string | undefined = () => undefined,
+): string | undefined {
     const trimmed = model.trim();
-    const bare = trimmed.toLowerCase().startsWith('anthropic/') ? trimmed.slice('anthropic/'.length) : trimmed;
+    const bridged = bridgeModelId(trimmed);
+    const bare = bridged ?? (trimmed.toLowerCase().startsWith('anthropic/') ? trimmed.slice('anthropic/'.length) : trimmed);
     return isRunnable(bare) ? bare : undefined;
+}
+
+/** One `decision` the launcher owes the Issue once the launch has actually happened. */
+export interface LaunchDecision {
+    issue: string;
+    summary: string;
 }
 
 export interface ApplyScrutinyModelInput {
@@ -101,39 +115,38 @@ export interface ApplyScrutinyModelInput {
     cwd: string;
     /** Whether Claude Code can run this id; injected so the module stays free of the launcher. */
     isClaudeRunnable: (model: string) => boolean;
+    /** `claude-bridge/<id>` -> `<id>`; injected for the same reason. */
+    claudeBridgeModelId?: (model: string) => string | undefined;
 }
 
 export interface ApplyScrutinyModelDeps {
     run?: SbRunner;
-    /** Append a `decision` entry on the Issue. Best effort; must not throw. */
-    journalDecision?: (issue: string, summary: string, cwd: string) => void;
     warn?: (message: string) => void;
+    /** A normal selection is information, not a warning. */
+    info?: (message: string) => void;
 }
 
 export interface ApplyScrutinyModelResult {
     /** The role model to launch with; unchanged from `role.model` when the table does not act. */
     model: string | undefined;
     applied: boolean;
+    /**
+     * Set when an explicit model replaced a different table pick. NOT written here: the launch can
+     * still be refused after model selection, and a decision about a launch that never happened is
+     * a false record. The launcher writes it with `recordLaunchDecision` once the seat exists.
+     */
+    decision?: LaunchDecision;
 }
 
-const defaultJournalDecision = (issue: string, summary: string, cwd: string): void => {
-    try {
-        spawnSync('sb', ['journal', 'append', issue, '--kind', 'decision', '--summary-file', '-'], {
-            cwd, input: summary, timeout: SB_TIMEOUT_MS, encoding: 'utf8', stdio: ['pipe', 'ignore', 'ignore'],
-        });
-    } catch {
-        // A journal that cannot be written never blocks a launch.
-    }
-};
-
 /**
- * Apply `model_by_scrutiny` to one launch. Order: an explicit operator model wins (and, when the
- * table would have chosen differently, is journaled as a decision); otherwise the table's entry
- * replaces the role model; any gap keeps the role model and warns.
+ * Apply `model_by_scrutiny` to one launch. Order: an explicit operator model wins (the returned
+ * `decision` records it when it differs from the table pick); otherwise the table's entry replaces
+ * the role model; any gap keeps the role model and warns.
  */
 export function applyScrutinyModel(input: ApplyScrutinyModelInput, deps: ApplyScrutinyModelDeps = {}): ApplyScrutinyModelResult {
     const { role, runtime, issue, explicitModel } = input;
     const warn = deps.warn ?? ((message: string) => { process.stderr.write(`  ⚠ ${message}\n`); });
+    const info = deps.info ?? ((message: string) => { process.stderr.write(kleur.dim(`  ${message}\n`)); });
     const unchanged: ApplyScrutinyModelResult = { model: role.model, applied: false };
     if (!role.modelByScrutiny || !issue) return unchanged;
 
@@ -145,26 +158,71 @@ export function applyScrutinyModel(input: ApplyScrutinyModelInput, deps: ApplySc
         }
         return unchanged;
     }
+    // The name each side would launch under, so `--model claude-sonnet-5-5` and the table entry
+    // `anthropic/claude-sonnet-5-5` compare as the same model on the claude runtime.
+    const launchName = (model: string): string => {
+        const trimmed = model.trim();
+        if (runtime !== 'claude') return trimmed;
+        return claudeModelForTableEntry(trimmed, () => true, input.claudeBridgeModelId) ?? trimmed;
+    };
     if (explicitModel) {
-        if (explicitModel.trim() !== selection.model) {
-            (deps.journalDecision ?? defaultJournalDecision)(
-                issue,
-                `model_override (xt ${runtime} --role ${role.name}): launched on ${explicitModel.trim()} by explicit --model, `
-                + `not the ${selection.level} model_by_scrutiny pick ${selection.model}`,
-                input.cwd,
-            );
+        if (launchName(explicitModel) !== launchName(selection.model)) {
+            return {
+                ...unchanged,
+                decision: {
+                    issue,
+                    summary: `model_override (xt ${runtime} --role ${role.name}): launch requested on ${explicitModel.trim()} by explicit --model, `
+                        + `not the ${selection.level} model_by_scrutiny pick ${selection.model}`,
+                },
+            };
         }
         return unchanged;
     }
     let chosen: string | undefined = selection.model;
     if (runtime === 'claude') {
-        chosen = claudeModelForTableEntry(selection.model, input.isClaudeRunnable);
+        chosen = claudeModelForTableEntry(selection.model, input.isClaudeRunnable, input.claudeBridgeModelId);
         if (!chosen) {
             warn(`role '${role.name}': model_by_scrutiny picks '${selection.model}' for ${selection.level}, `
                 + 'which Claude Code cannot run; using the role model.');
             return unchanged;
         }
     }
-    warn(`role '${role.name}': model ${chosen} from ${selection.level} scrutiny of ${issue}.`);
+    info(`role '${role.name}': model ${chosen} from ${selection.level} scrutiny of ${issue}.`);
     return { model: chosen, applied: true };
+}
+
+export interface RecordLaunchDecisionDeps {
+    spawn?: (args: string[], opts: { cwd: string; input: string; timeout: number }) => {
+        status: number | null;
+        error?: Error;
+    };
+    warn?: (message: string) => void;
+}
+
+const defaultSpawn: NonNullable<RecordLaunchDecisionDeps['spawn']> = (args, opts) =>
+    spawnSync('sb', args, { cwd: opts.cwd, input: opts.input, timeout: opts.timeout, encoding: 'utf8', stdio: ['pipe', 'ignore', 'pipe'] });
+
+/**
+ * Append the launch's `decision` to the Issue Journal. Called only after the seat was created. A
+ * failed write (sb absent, non-zero exit, timeout) never fails the launch but is never silent
+ * either: the operator is told the decision was not recorded.
+ */
+export function recordLaunchDecision(decision: LaunchDecision, cwd: string, deps: RecordLaunchDecisionDeps = {}): boolean {
+    const warn = deps.warn ?? ((message: string) => { process.stderr.write(`  ⚠ ${message}\n`); });
+    const spawn = deps.spawn ?? defaultSpawn;
+    let reason: string | undefined;
+    try {
+        const result = spawn(['journal', 'append', decision.issue, '--kind', 'decision', '--summary-file', '-'], {
+            cwd, input: decision.summary, timeout: SB_TIMEOUT_MS,
+        });
+        if (result.error) reason = result.error.message;
+        else if (result.status !== 0) reason = `sb journal append exited ${result.status ?? 'without an answer'}`;
+    } catch (error) {
+        reason = (error as Error).message;
+    }
+    if (reason) {
+        warn(`could not record the model decision on ${decision.issue} (${reason}); the launch continues without it.`);
+        return false;
+    }
+    return true;
 }
