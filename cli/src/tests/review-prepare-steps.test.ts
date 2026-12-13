@@ -279,6 +279,13 @@ describe('impact method gate', () => {
         expect(c.reason).toMatch(/status --strict exited 1/);
     });
 
+    it('keeps codegraph\'s own error, so a rejected argument is not reported as a stale index', () => {
+        const run = fakeRunner(cmd => (cmd === 'codegraph' ? done('', 1, "error: unknown option '--path'\n") : undefined));
+        const c = chooseMethod(makeCtx({ run }));
+        expect(c.method).toBe('ast-grep-sweep');
+        expect(c.reason).toBe("codegraph status --strict exited 1: error: unknown option '--path'");
+    });
+
     it('falls back when the index is fresh but the checkout is not the commit under review', () => {
         const run = fakeRunner((cmd, args) => {
             if (cmd === 'codegraph') return codegraphStatus(args, () => done(''));
@@ -309,13 +316,6 @@ describe('impact method gate', () => {
             `codegraph status --strict ${ctx.repoRoot}`,
             `codegraph status --json ${ctx.repoRoot}`,
         ]);
-    });
-
-    it('does not mistake a rejected flag for a stale index: the fake refuses --path like the real CLI', () => {
-        const run = fakeRunner(cmd => (cmd === 'codegraph' ? codegraphStatus(['status', '--strict', '--path', '/x'], () => done('')) : undefined));
-        const c = chooseMethod(makeCtx({ run }));
-        expect(c.method).toBe('ast-grep-sweep');
-        expect(run.calls[0]).not.toContain('--path');
     });
 });
 

@@ -1,3 +1,4 @@
+import { firstLine } from './runner.js';
 import { git, timeoutFor, type ReviewContext } from './context.js';
 import type { FileDiff } from './diff.js';
 import {
@@ -42,7 +43,14 @@ export interface SymbolAnalysis {
 export function chooseMethod(ctx: ReviewContext): { method: ImpactMethod; reason: string | null; index: IndexInfo | null } {
     const strict = ctx.run('codegraph', ['status', '--strict', ctx.repoRoot], { cwd: ctx.repoRoot, timeoutMs: timeoutFor(ctx, 20_000) });
     if (strict.error) return { method: 'ast-grep-sweep', reason: `codegraph unavailable: ${strict.error}`, index: null };
-    if (strict.status !== 0) return { method: 'ast-grep-sweep', reason: `codegraph status --strict exited ${strict.status} (index missing or stale)`, index: null };
+    if (strict.status !== 0) {
+        // codegraph reports a stale index on stdout and a rejected argument on stderr: keep stderr so the two stay apart.
+        const detail = firstLine(strict.stderr);
+        const reason = detail
+            ? `codegraph status --strict exited ${strict.status}: ${detail}`
+            : `codegraph status --strict exited ${strict.status} (index missing or stale)`;
+        return { method: 'ast-grep-sweep', reason, index: null };
+    }
     const headRev = git(ctx.run, ctx.repoRoot, ['rev-parse', 'HEAD'], 10_000).stdout.trim();
     const porcelain = git(ctx.run, ctx.repoRoot, ['status', '--porcelain', '--untracked-files=no'], 20_000).stdout.trim();
     if (headRev !== ctx.subject.head || porcelain !== '') {
