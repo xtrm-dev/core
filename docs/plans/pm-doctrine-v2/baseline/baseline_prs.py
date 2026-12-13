@@ -1,24 +1,42 @@
 """Merged PRs over a 7-day window: review rounds by xtrm-reviewer[bot], time to merge, reverts. Run locally (gh)."""
-import json, subprocess, sys, statistics, datetime as dt
+import datetime as dt
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+
 since = sys.argv[1]  # YYYY-MM-DD
 until = sys.argv[2]
-cfg = json.load(open(__import__("os").path.expanduser("~/.xtrm/config/substrate.json")))
-repos = sorted({k.split("github.com/", 1)[1] for k in cfg.get("checkouts", {}) if "github.com/" in k})
+cfg = json.load(open(os.path.expanduser("~/.xtrm/config/substrate.json")))
+CHECKOUT_KEY = re.compile(r"^\S+ github\.com/(.+)$")  # checkout keys read "<host> github.com/<org>/<repo>"
+repos = sorted({m.group(1) for m in map(CHECKOUT_KEY.match, cfg.get("checkouts", {})) if m})
 res, per_repo, errors = [], {}, []
+
+
+def t(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
 for r in repos:
     p = subprocess.run(["gh", "pr", "list", "-R", r, "--state", "merged", "--limit", "300", "--search", f"merged:{since}..{until}",
                         "--json", "number,title,createdAt,mergedAt,reviews"], capture_output=True, text=True)
     if p.returncode:
-        errors.append(f"{r}: {p.stderr.strip()[:80]}"); continue
+        errors.append(f"{r}: {p.stderr.strip()[:80]}")
+        continue
     prs = json.loads(p.stdout)
     per_repo[r] = len(prs)
     for x in prs:
         bot = [v for v in x["reviews"] if (v.get("author") or {}).get("login", "").startswith("xtrm-reviewer")]
-        t = lambda s: dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
         res.append({"repo": r, "n": x["number"], "rounds": len(bot), "hours": (t(x["mergedAt"]) - t(x["createdAt"])).total_seconds() / 3600,
                     "revert": x["title"].lower().startswith("revert") or "fix-forward" in x["title"].lower()})
-rounds = [x["rounds"] for x in res]; hours = [x["hours"] for x in res]
-q = lambda v, p: sorted(v)[min(len(v) - 1, int(p * len(v)))] if v else None
+rounds = [x["rounds"] for x in res]
+hours = [x["hours"] for x in res]
+
+
+def q(v, p):
+    return sorted(v)[min(len(v) - 1, int(p * len(v)))] if v else None
 print(json.dumps({
     "window": [since, until], "merged_prs": len(res), "per_repo": {k: v for k, v in per_repo.items() if v},
     "review_rounds": {"mean": round(statistics.mean(rounds), 2) if rounds else None, "median": q(rounds, .5), "p90": q(rounds, .9), "zero_bot_reviews": rounds.count(0)},

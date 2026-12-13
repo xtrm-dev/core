@@ -1,5 +1,10 @@
 """Journal entries per role and kind, and activations, over a 7-day window ending now (run on the server)."""
-import sqlite3, time, json, collections, os, sys
+import collections
+import json
+import os
+import sqlite3
+import sys
+import time
 db = sqlite3.connect(f"file:{os.path.expanduser('~/.xtrm/state.db')}?mode=ro", uri=True)
 end = int(sys.argv[1]) if len(sys.argv) > 1 else int(time.time() * 1000)
 start = end - 7 * 86400 * 1000
