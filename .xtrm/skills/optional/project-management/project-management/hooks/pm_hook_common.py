@@ -24,13 +24,15 @@ if str(SCRIPTS) not in sys.path:
 import pm_config  # noqa: E402
 import pm_role  # noqa: E402
 
-GATED_ROLES = ("manager", "lead")
+GATED_ROLES = ("manager", "lead")  # post_compact: the resume steps are for the roles that dispatch
+REFREAD_ROLES = ("manager", "lead", "worker")  # action_gate: every role that acts on the shared surface
 REF_RE = re.compile(r"^[A-Z][A-Z0-9]*-[0-9]+$")
-DEFAULT_REFREAD = [
-    "project-management/references/manager.md",
-    "project-management/references/lead.md",
-    "project-management/references/launching.md",
-]
+# CORE-2921 (doctrine v2): a session reads the skill index and its own role's reference file, nothing else.
+DEFAULT_REFREAD = {
+    "manager": ["project-management/SKILL.md", "project-management/references/manager.md"],
+    "lead": ["project-management/SKILL.md", "project-management/references/lead.md"],
+    "worker": ["project-management/SKILL.md", "project-management/references/worker.md"],
+}
 DEFAULT_CLAIM_TTL_MS = 3600000
 
 
@@ -518,16 +520,25 @@ def goal_file(cwd: str = "") -> str:
     return os.path.expanduser(line) if line else ""
 
 
+def role_source() -> tuple[str, str]:
+    """(role, source) for this session, from the directory the role itself resolves (pm_role.current_source:
+    CLAUDE_PROJECT_DIR, else cwd). One call, so the gate and the role never read different directories."""
+    return pm_role.current_source()
+
+
 def refread_files(for_role: str) -> list[str]:
     """Reference files a role must Read in full: setting refread_files ({role: [paths]} or one list for every role).
-    Relative paths resolve against the pack root (pm_config.PACK_ROOT)."""
+    Relative paths resolve against the pack root (pm_config.PACK_ROOT). Without an entry for the role: SKILL.md and that
+    role's own reference file (DEFAULT_REFREAD); a role named by neither reads nothing."""
     conf = setting_data("PM_REFREAD_FILES", None)
     if isinstance(conf, dict):
-        paths = conf.get(for_role, DEFAULT_REFREAD)
+        paths = conf.get(for_role)
+        if paths is None:
+            paths = DEFAULT_REFREAD.get(for_role, [])
     elif isinstance(conf, list):
         paths = conf
     else:
-        paths = DEFAULT_REFREAD
+        paths = DEFAULT_REFREAD.get(for_role, [])
     if isinstance(paths, str):
         paths = [paths]
     out = []

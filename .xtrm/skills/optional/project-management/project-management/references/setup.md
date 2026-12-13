@@ -190,7 +190,7 @@ status-board-keeper. "doc" = named in the doctrine text only (an agent reads it;
 | `PM_ACTIVE_STATUSES` | `active_statuses` | `[name]` | status names that mean being worked | BA, TK |
 | `PM_OPEN_STATUSES` | `open_statuses` | `[name]` | every not-done status an open window may hold (hygiene cycle) | BA |
 | `PM_ROUTE_ROLES` | `route_roles` | `{role: pattern or [pattern]}` | name fallback for roles when a session has no role file (defaults `manager: *-manager[-<n>]`, `lead: *-lead[-<n>]` and `*-coord[-<n>]`, `board_helper: *board-helper*`); a role named here replaces its default | PM, BA (lane), TK, hooks |
-| `PM_REFREAD_FILES` | `refread_files` | `{role: [path]}` | reference files, relative to the pack, a session of that role reads before a gated action (default `manager` and `lead`: `project-management/references/manager.md`, `lead.md`, `launching.md`) | hooks |
+| `PM_REFREAD_FILES` | `refread_files` | `{role: [path]}` or `[path]` | reference files, relative to the pack, that a session of that role reads before a gated action; one bare list applies to every role (default `manager`, `lead` and `worker`: `project-management/SKILL.md` and the role's own `project-management/references/manager.md`, `lead.md` or `worker.md`) | hooks |
 | `PM_GATED_COMMANDS` | `gated_commands` | `[regex]` | Bash commands blocked until the references are read and the pending check passes (default: `gh pr merge`, `xt claude` or `xt pi` launches, `sb issue attest`) | hooks |
 | `PM_GATED_TOOLS` | `gated_tools` | `[fnmatch]` | tool names gated the same way (default `Agent`, `*specialist_dispatch`) | hooks |
 | `PM_POST_COMPACT_NUDGE` | `post_compact_nudge` | bool | the post-compact hook also types `post_compact_nudge_text` into `$TMUX_PANE` (default `false`) | hooks |
@@ -357,8 +357,15 @@ with the same set of items passes.
 
 Behaviour outside a project: with no project configured for the session (no config, or the cwd outside every
 `repo_dir`/`match_dirs` and no `PM_PROJECT`), every hook is silent. With an ambiguous project (several match and no
-`PM_PROJECT`), each hook fails open: the action proceeds and the hook prints one warning that names the projects. A
-role with no `refread_files` entry (a worker, by default) is not gated. Pi sessions do not run Claude Code hooks.
+`PM_PROJECT`), each hook fails open: the action proceeds and the hook prints one warning that names the projects.
+
+The reference gate covers the roles `manager`, `lead` and `worker`: each reads `SKILL.md` plus its own reference file,
+or the files in its `refread_files` entry, before a gated action (a bare list in `refread_files` applies to every role).
+A role with neither an entry nor a default (a `board_helper`) is not gated, and a specialist session is never gated: the
+same role resolution that names the role returns the source `specialist` (a `-sp-` worktree with no role file), so a
+specialist acts on its Issue contract, not on this doctrine. The gate also re-arms when the role changes after
+`SessionStart`, so `pm_session.py init --role <role>` cannot pass on the previous role's list.
+Pi sessions do not run Claude Code hooks.
 
 Wire them with this block (replace `<pack>` with the pack directory; merge it with the hooks you already have):
 

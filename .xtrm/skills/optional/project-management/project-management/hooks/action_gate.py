@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
-"""Action gate for project-management manager and lead sessions: references read, pending messages seen.
+"""Action gate for project-management manager, lead and worker sessions: references read, pending messages seen.
 
   --event start  SessionStart(startup|compact): arm the reference gate (write the pending list) and print one line.
   --event post   PostToolUse(Read): a Read that covers a whole pending file clears it.
   --event pre    PreToolUse(Bash|Agent|*specialist_dispatch): before a GATED action, two checks:
                  a) reference gate: every file in setting refread_files for this role must have been Read in full
-                    this session. Arms lazily when no state exists yet (a role file written after SessionStart
-                    still arms it). Emergency override: touch the session `.override` file named in the deny.
+                    this session (default: SKILL.md plus the role's own reference file, and nothing else). Arms lazily
+                    when no state exists yet, and re-arms when the role changed since it armed (a role file written
+                    after SessionStart still arms it). Emergency override: touch the session `.override` file named in
+                    the deny.
                  b) pending-message guard: items pending for THIS session and younger than pending_max_age_s
                     (undelivered rows of the board lane's pending-routes.jsonl addressed to it, and its open
                     operator questions) deny the action ONCE with the list; a retry with the same items or a subset
                     passes. The deny is the delivery: it puts the items in context at commit time.
 
 GATED: a Bash command matching a regex in gated_commands, or a tool name matching an fnmatch pattern in gated_tools.
-Only role manager or lead (scripts/pm_role.py), only in a configured project. A listed reference file that does not
-exist never gates (warning at start, systemMessage at pre). Any internal error fails open (exit 0) and is appended to
-the hook state dir (pm_hook_common.cache_dir).log.
+Only role manager, lead or worker (scripts/pm_role.py, common.REFREAD_ROLES), only in a configured project. A
+specialist session (the same role resolution returns the source `specialist`: a `-sp-` worktree with no role file) is not
+gated: doctrine v2 keeps the project-management skill out of specialists, who act on their Issue contract instead. A
+role change after SessionStart (`pm_session.py init --role <role>`) re-arms the new role's list before the next gated
+action. A listed reference file that does not exist never gates (warning at start, systemMessage at pre). Any internal
+error fails open (exit 0) and is appended to the hook state dir (pm_hook_common.cache_dir).log.
 """
 from __future__ import annotations
 
@@ -68,7 +73,8 @@ def read_state(path):
         return None
     if not isinstance(data, dict):
         raise ValueError("state file is not a JSON object: %s" % path)
-    return {"pending": [str(p) for p in (data.get("pending") or [])], "since": data.get("since")}
+    return {"pending": [str(p) for p in (data.get("pending") or [])], "since": data.get("since"),
+            "role": data.get("role")}
 
 
 def write_json(path, data) -> None:
@@ -110,7 +116,7 @@ def covers_whole_file(tool_input, path) -> bool:
 
 def arm(sid: str, role: str, announce: bool, out) -> dict:
     present, missing = split_missing(common.refread_files(role))
-    state = {"pending": present, "since": common.utc_now()}
+    state = {"pending": present, "since": common.utc_now(), "role": role}
     write_json(state_paths(sid)[0], state)
     if missing:
         common.log_error(HOOK, "arm", "listed reference file missing, not gated: " + ", ".join(missing))
@@ -333,9 +339,11 @@ def pending_guard(sid: str, role: str, cwd: str, out, now: float) -> bool:
 
 
 # ---------------------------------------------------------------- events
-def event_post(payload: dict, sid: str, cwd: str) -> None:
+def event_post(payload: dict, sid: str, role: str, cwd: str) -> None:
     spath = state_paths(sid)[0]
     state = read_state(spath)
+    if state is not None and state["role"] != role:  # promoted mid-session: the reads that follow count for the new
+        state = arm(sid, role, announce=False, out=None)  # role's list instead of being discarded by the next pre
     if not state or not state["pending"]:
         return
     tool_input = payload.get("tool_input") or {}
@@ -355,8 +363,8 @@ def event_pre(payload: dict, sid: str, role: str, cwd: str, out) -> None:
         return
     spath, override, _guard = state_paths(sid)
     state = read_state(spath)
-    if state is None:  # lazy arming: no SessionStart for this role (role file written later, hook added mid-session)
-        state = arm(sid, role, announce=False, out=out)
+    if state is None or state["role"] != role:  # lazy arming (no SessionStart, or a role added later); a promoted role
+        state = arm(sid, role, announce=False, out=out)  # never passes on the old role's list
     if state["pending"] and not override.exists():
         present, missing = split_missing(state["pending"])
         if missing:
@@ -394,8 +402,10 @@ def run(argv: list[str], out=None) -> None:
     scope, why = common.project_scope(cwd)
     if scope == "none":
         return
-    role = common.role()
-    if role not in common.GATED_ROLES:
+    role, source = common.role_source()
+    if source == "specialist":  # same resolution as the role: a specialist acts on its Issue contract, not this doctrine
+        return
+    if role not in common.REFREAD_ROLES:
         return
     sid = safe_session_id(payload.get("session_id"))
     if event == "start":
@@ -405,7 +415,7 @@ def run(argv: list[str], out=None) -> None:
     elif event == "pre":
         event_pre(payload, sid, role, cwd, out)
     else:
-        event_post(payload, sid, cwd)
+        event_post(payload, sid, role, cwd)
 
 
 def main(argv=None) -> int:
