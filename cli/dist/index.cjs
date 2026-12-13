@@ -42424,14 +42424,14 @@ __export(git_staging_exports, {
   untrackRuntimePaths: () => untrackRuntimePaths
 });
 function isGitRepo(repoPath) {
-  const result = (0, import_node_child_process22.spawnSync)("git", ["-C", repoPath, "rev-parse", "--is-inside-work-tree"], {
+  const result = (0, import_node_child_process23.spawnSync)("git", ["-C", repoPath, "rev-parse", "--is-inside-work-tree"], {
     encoding: "utf8",
     stdio: "pipe"
   });
   return result.status === 0 && result.stdout.trim() === "true";
 }
 function runGit(repoPath, args) {
-  const result = (0, import_node_child_process22.spawnSync)("git", ["-C", repoPath, ...args], { encoding: "utf8", stdio: "pipe" });
+  const result = (0, import_node_child_process23.spawnSync)("git", ["-C", repoPath, ...args], { encoding: "utf8", stdio: "pipe" });
   return { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 function stageTrackedChanges(repoPath, opts = {}) {
@@ -42521,11 +42521,11 @@ async function stageMigrationChanges(repoPath, opts = {}) {
     skipped: stage.skipped
   };
 }
-var import_node_child_process22, import_fs_extra34, import_node_fs20, import_node_path45, RUNTIME_GITIGNORE_BLOCK, RUNTIME_GITIGNORE_MARKER, XTRM_MANAGED_PATHSPECS;
+var import_node_child_process23, import_fs_extra34, import_node_fs20, import_node_path45, RUNTIME_GITIGNORE_BLOCK, RUNTIME_GITIGNORE_MARKER, XTRM_MANAGED_PATHSPECS;
 var init_git_staging = __esm({
   "src/utils/git-staging.ts"() {
     "use strict";
-    import_node_child_process22 = require("child_process");
+    import_node_child_process23 = require("child_process");
     import_fs_extra34 = __toESM(require_lib(), 1);
     import_node_fs20 = __toESM(require("fs"), 1);
     import_node_path45 = __toESM(require("path"), 1);
@@ -42636,7 +42636,7 @@ function realpathOrNull(file2) {
 }
 function runCommand(cmd, args, options = {}) {
   const timeoutMs = options.timeoutMs ?? COMMAND_TIMEOUT_MS;
-  const result = (0, import_node_child_process23.spawnSync)(cmd, args, {
+  const result = (0, import_node_child_process24.spawnSync)(cmd, args, {
     cwd: options.cwd,
     env: options.env ?? process.env,
     encoding: "utf8",
@@ -43237,11 +43237,11 @@ function renderCheckoutReport(report, options = {}) {
   } else lines.push(`incomplete: ${report.problems.length} problem(s); resolve the checkouts above and re-run`);
   return lines;
 }
-var import_node_child_process23, import_node_fs21, import_node_os22, import_node_path46, CHECKOUT_REPO_TABLE, BLOCKING, LOCKFILES, REFUSAL, GIT_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CREDENTIAL_IN_URL_WITH_COLON, CREDENTIAL_IN_URL, QUERY_PAIR, SECRET_NAME_PARTS, SECRET_NAME_NAMES, TOKEN_PATTERNS, AUTH_HEADER, SECRET_ASSIGNMENT, GIT_TRANSFER_TIMEOUT_MS;
+var import_node_child_process24, import_node_fs21, import_node_os22, import_node_path46, CHECKOUT_REPO_TABLE, BLOCKING, LOCKFILES, REFUSAL, GIT_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CREDENTIAL_IN_URL_WITH_COLON, CREDENTIAL_IN_URL, QUERY_PAIR, SECRET_NAME_PARTS, SECRET_NAME_NAMES, TOKEN_PATTERNS, AUTH_HEADER, SECRET_ASSIGNMENT, GIT_TRANSFER_TIMEOUT_MS;
 var init_checkout_bootstrap = __esm({
   "src/core/checkout-bootstrap.ts"() {
     "use strict";
-    import_node_child_process23 = require("child_process");
+    import_node_child_process24 = require("child_process");
     import_node_fs21 = __toESM(require("fs"), 1);
     import_node_os22 = __toESM(require("os"), 1);
     import_node_path46 = __toESM(require("path"), 1);
@@ -62687,7 +62687,7 @@ __export(reconcile_exports, {
 async function reconcile(specPath, state, opts = {}) {
   const sp = opts.spBinary ?? process.env.XT_SPEC_SP_BINARY ?? "sp";
   const bd2 = opts.bdBinary ?? process.env.XT_SPEC_BD_BINARY ?? "bd";
-  const r = (0, import_node_child_process46.spawnSync)(sp, ["result", state.planner_job_id, "--json"], { encoding: "utf8" });
+  const r = (0, import_node_child_process47.spawnSync)(sp, ["result", state.planner_job_id, "--json"], { encoding: "utf8" });
   if (r.status !== 0) {
     return { ok: false, error: `sp result failed: ${r.stderr || r.stdout}` };
   }
@@ -62727,7 +62727,7 @@ function extractPlannerResult(parsed) {
 async function validateIdsExist(ids, bdBin) {
   const orphans = [];
   for (const id of ids) {
-    const r = (0, import_node_child_process46.spawnSync)(bdBin, ["show", id, "--json"], { encoding: "utf8" });
+    const r = (0, import_node_child_process47.spawnSync)(bdBin, ["show", id, "--json"], { encoding: "utf8" });
     if (r.status !== 0) orphans.push(id);
   }
   return orphans;
@@ -62752,11 +62752,11 @@ async function writeLinksInPlace(specPath, links) {
 function sidecarPathFromSpec(specPath) {
   return import_node_path82.default.join(import_node_path82.default.dirname(specPath), ".apply-state.json");
 }
-var import_node_child_process46, import_fs_extra60, import_node_path82, import_yaml4;
+var import_node_child_process47, import_fs_extra60, import_node_path82, import_yaml4;
 var init_reconcile = __esm({
   "src/spec/reconcile.ts"() {
     "use strict";
-    import_node_child_process46 = require("child_process");
+    import_node_child_process47 = require("child_process");
     import_fs_extra60 = __toESM(require_lib(), 1);
     import_node_path82 = __toESM(require("path"), 1);
     import_yaml4 = __toESM(require_dist3(), 1);
@@ -62811,7 +62811,7 @@ init_kleur();
 
 // src/commands/claude.ts
 init_kleur();
-var import_node_child_process14 = require("child_process");
+var import_node_child_process15 = require("child_process");
 var import_fs_extra16 = __toESM(require_lib(), 1);
 var import_node_path28 = __toESM(require("path"), 1);
 init_repo_root();
@@ -63819,7 +63819,7 @@ function warnIfOutdated() {
 init_kleur();
 var import_node_os15 = __toESM(require("os"), 1);
 var import_node_path26 = __toESM(require("path"), 1);
-var import_node_child_process13 = require("child_process");
+var import_node_child_process14 = require("child_process");
 var import_node_crypto9 = require("crypto");
 var import_node_fs12 = require("fs");
 
@@ -69227,6 +69227,128 @@ function validateLayout(layout) {
   if (layout !== void 0 && !LAYOUT_RE.test(layout)) throw new Error(`invalid tmux layout '${layout}'`);
 }
 
+// src/core/role-model-by-scrutiny.ts
+var import_node_child_process13 = require("child_process");
+init_kleur();
+var SCRUTINY_LEVELS = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
+var SB_TIMEOUT_MS = 5e3;
+function parseModelByScrutiny(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const table = {};
+  for (const level of SCRUTINY_LEVELS) {
+    const value = raw[level];
+    if (typeof value === "string" && value.trim()) table[level] = value.trim();
+  }
+  return Object.keys(table).length > 0 ? table : void 0;
+}
+var defaultSbRunner3 = (args, opts) => (0, import_node_child_process13.spawnSync)("sb", args, { cwd: opts.cwd, timeout: opts.timeout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+function readIssueScrutiny(ref, cwd, run5 = defaultSbRunner3) {
+  let result;
+  try {
+    result = run5(["issue", "show", ref, "--json"], { cwd, timeout: SB_TIMEOUT_MS });
+  } catch (error62) {
+    return { ok: false, reason: `sb could not run (${error62.message})` };
+  }
+  if (result.status !== 0) return { ok: false, reason: `sb issue show ${ref} exited ${result.status ?? "without an answer"}` };
+  let envelope;
+  try {
+    envelope = JSON.parse(result.stdout ?? "");
+  } catch {
+    return { ok: false, reason: `sb issue show ${ref} returned output that is not JSON` };
+  }
+  const raw = envelope?.data?.contract?.scrutiny;
+  const level = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  if (SCRUTINY_LEVELS.includes(level)) return { ok: true, level };
+  return { ok: false, reason: `Issue ${ref} carries no readable SCRUTINY level` };
+}
+function selectRoleModelByScrutiny(table, issue2, cwd, run5 = defaultSbRunner3) {
+  if (!table || !issue2) return { kind: "none" };
+  const read = readIssueScrutiny(issue2, cwd, run5);
+  if (!read.ok) return { kind: "fallback", reason: read.reason };
+  const model = table[read.level];
+  if (!model) return { kind: "fallback", reason: `model_by_scrutiny has no entry for ${read.level}` };
+  return { kind: "selected", level: read.level, model };
+}
+function claudeModelForTableEntry(model, isRunnable, bridgeModelId = () => void 0) {
+  const trimmed = model.trim();
+  const bridged = bridgeModelId(trimmed);
+  const bare = bridged ?? (trimmed.toLowerCase().startsWith("anthropic/") ? trimmed.slice("anthropic/".length) : trimmed);
+  return isRunnable(bare) ? bare : void 0;
+}
+function applyScrutinyModel(input2, deps = {}) {
+  const { role, runtime, issue: issue2, explicitModel } = input2;
+  const warn2 = deps.warn ?? ((message) => {
+    process.stderr.write(`  \u26A0 ${message}
+`);
+  });
+  const info = deps.info ?? ((message) => {
+    process.stderr.write(kleur_default.dim(`  ${message}
+`));
+  });
+  const unchanged = { model: role.model, applied: false };
+  if (!role.modelByScrutiny || !issue2) return unchanged;
+  const selection = selectRoleModelByScrutiny(role.modelByScrutiny, issue2, input2.cwd, deps.run);
+  if (selection.kind === "none") return unchanged;
+  if (selection.kind === "fallback") {
+    if (!explicitModel) {
+      warn2(`role '${role.name}': model_by_scrutiny not applied (${selection.reason}); using the role model.`);
+    }
+    return unchanged;
+  }
+  const launchName = (model) => {
+    const trimmed = model.trim();
+    if (runtime !== "claude") return trimmed;
+    return claudeModelForTableEntry(trimmed, () => true, input2.claudeBridgeModelId) ?? trimmed;
+  };
+  if (explicitModel) {
+    if (launchName(explicitModel) !== launchName(selection.model)) {
+      return {
+        ...unchanged,
+        decision: {
+          issue: issue2,
+          summary: `model_override (xt ${runtime} --role ${role.name}): launch requested on ${explicitModel.trim()} by explicit --model, not the ${selection.level} model_by_scrutiny pick ${selection.model}`
+        }
+      };
+    }
+    return unchanged;
+  }
+  let chosen = selection.model;
+  if (runtime === "claude") {
+    chosen = claudeModelForTableEntry(selection.model, input2.isClaudeRunnable, input2.claudeBridgeModelId);
+    if (!chosen) {
+      warn2(`role '${role.name}': model_by_scrutiny picks '${selection.model}' for ${selection.level}, which Claude Code cannot run; using the role model.`);
+      return unchanged;
+    }
+  }
+  info(`role '${role.name}': model ${chosen} from ${selection.level} scrutiny of ${issue2}.`);
+  return { model: chosen, applied: true };
+}
+var defaultSpawn = (args, opts) => (0, import_node_child_process13.spawnSync)("sb", args, { cwd: opts.cwd, input: opts.input, timeout: opts.timeout, encoding: "utf8", stdio: ["pipe", "ignore", "pipe"] });
+function recordLaunchDecision(decision, cwd, deps = {}) {
+  const warn2 = deps.warn ?? ((message) => {
+    process.stderr.write(`  \u26A0 ${message}
+`);
+  });
+  const spawn4 = deps.spawn ?? defaultSpawn;
+  let reason;
+  try {
+    const result = spawn4(["journal", "append", decision.issue, "--kind", "decision", "--summary-file", "-"], {
+      cwd,
+      input: decision.summary,
+      timeout: SB_TIMEOUT_MS
+    });
+    if (result.error) reason = result.error.message;
+    else if (result.status !== 0) reason = `sb journal append exited ${result.status ?? "without an answer"}`;
+  } catch (error62) {
+    reason = error62.message;
+  }
+  if (reason) {
+    warn2(`could not record the model decision on ${decision.issue} (${reason}); the launch continues without it.`);
+    return false;
+  }
+  return true;
+}
+
 // src/core/session-launch.ts
 var import_node_crypto8 = require("crypto");
 var import_node_fs11 = require("fs");
@@ -69369,7 +69491,7 @@ function shouldAutoAssignIssue(assignee) {
   return !assignee || AUTO_ASSIGNEE_RE.test(assignee);
 }
 function readyInstanceId(paneId, sinceMs, previousInstanceId) {
-  const query = (0, import_node_child_process13.spawnSync)("xtmux", [
+  const query = (0, import_node_child_process14.spawnSync)("xtmux", [
     "log",
     "query",
     "--type",
@@ -69407,7 +69529,7 @@ async function assignIssueToRuntime(issue2, runtime, paneId, cwd, options = {}) 
     readyTimeoutMs = RUNTIME_READY_TIMEOUT_MS
   } = options;
   const warn2 = (message) => console.error(kleur_default.yellow(`  \u26A0 issue assignee: ${message}`));
-  const show = (0, import_node_child_process13.spawnSync)("bd", ["show", issue2, "--json"], { cwd, encoding: "utf8", stdio: "pipe" });
+  const show = (0, import_node_child_process14.spawnSync)("bd", ["show", issue2, "--json"], { cwd, encoding: "utf8", stdio: "pipe" });
   if (show.status !== 0) {
     warn2(`could not read ${issue2}; session launch continues`);
     return;
@@ -69436,7 +69558,7 @@ async function assignIssueToRuntime(issue2, runtime, paneId, cwd, options = {}) 
     warn2(instanceId ? `unusable runtime-origin '${instanceId}' for ${issue2}; session launch continues` : `${runtime} did not signal readiness for ${issue2} within ${Math.round(readyTimeoutMs / 1e3)}s; session launch continues`);
     return;
   }
-  const update = (0, import_node_child_process13.spawnSync)("bd", ["update", issue2, `--assignee=${assignee}`, "--json"], {
+  const update = (0, import_node_child_process14.spawnSync)("bd", ["update", issue2, `--assignee=${assignee}`, "--json"], {
     cwd,
     encoding: "utf8",
     stdio: "pipe"
@@ -70378,20 +70500,21 @@ function parseSpecialistJson(name, raw, mainRepoRoot = process.cwd()) {
     if (Object.keys(map2).length > 0) extensions = map2;
   }
   const interactive = typeof execution?.interactive === "boolean" ? execution.interactive : void 0;
-  return { name, systemPrompt, skillPaths, model, thinkingLevel, extensions, interactive };
+  const modelByScrutiny = parseModelByScrutiny(execution?.model_by_scrutiny);
+  return { name, systemPrompt, skillPaths, model, thinkingLevel, extensions, interactive, ...modelByScrutiny ? { modelByScrutiny } : {} };
 }
 function isUnsupportedSurfaceOption(stderr) {
   return /unknown (?:option|flag)|unrecognized option|unexpected argument|invalid option/i.test(stderr);
 }
 function resolveRole2(name, mainRepoRoot = process.cwd(), runtime = "pi", allowLegacyFallback = false) {
-  let result = (0, import_node_child_process13.spawnSync)("sp", ["view", name, "--raw", "--surface", runtime], {
+  let result = (0, import_node_child_process14.spawnSync)("sp", ["view", name, "--raw", "--surface", runtime], {
     cwd: mainRepoRoot,
     encoding: "utf8",
     stdio: "pipe"
   });
   const stderr = (result.stderr ?? "").trim();
   if (result.status !== 0 && (runtime === "pi" || allowLegacyFallback) && isUnsupportedSurfaceOption(stderr)) {
-    result = (0, import_node_child_process13.spawnSync)("sp", ["view", name, "--raw"], {
+    result = (0, import_node_child_process14.spawnSync)("sp", ["view", name, "--raw"], {
       cwd: mainRepoRoot,
       encoding: "utf8",
       stdio: "pipe"
@@ -70409,7 +70532,7 @@ function resolveRole2(name, mainRepoRoot = process.cwd(), runtime = "pi", allowL
   return parseSpecialistJson(name, result.stdout ?? "", mainRepoRoot);
 }
 function renderRoleTask(args) {
-  const result = (0, import_node_child_process13.spawnSync)("sp", [
+  const result = (0, import_node_child_process14.spawnSync)("sp", [
     "render-task",
     args.role,
     "--issue-ref",
@@ -70490,7 +70613,7 @@ function shellQuote(s) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 function resolveRuntimeExecutable(runtime) {
-  const result = (0, import_node_child_process13.spawnSync)("sh", ["-c", 'command -v "$1"', "xtrm", runtime], {
+  const result = (0, import_node_child_process14.spawnSync)("sh", ["-c", 'command -v "$1"', "xtrm", runtime], {
     encoding: "utf8",
     stdio: "pipe"
   });
@@ -70501,7 +70624,7 @@ function createRuntimeBufferName() {
   return `xtrm-role-${(0, import_node_crypto9.randomBytes)(16).toString("hex")}`;
 }
 function deleteRuntimeBuffer(bufferName, socketArgs = []) {
-  (0, import_node_child_process13.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", bufferName], { stdio: "ignore" });
+  (0, import_node_child_process14.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", bufferName], { stdio: "ignore" });
 }
 function buildBufferedRuntimeCommand(bufferName, payloadWaitTimeoutMs = TMUX_PAYLOAD_READY_TIMEOUT_MS) {
   const script = [
@@ -70529,7 +70652,7 @@ function buildBufferedRuntimeCommand(bufferName, payloadWaitTimeoutMs = TMUX_PAY
   return [process.execPath, "-e", script, bufferName].map(shellQuote).join(" ");
 }
 function probeSkillPrefixAvailable() {
-  const r = (0, import_node_child_process13.spawnSync)("sp", ["render-skill-prefix", "--help"], {
+  const r = (0, import_node_child_process14.spawnSync)("sp", ["render-skill-prefix", "--help"], {
     stdio: "pipe",
     encoding: "utf8"
   });
@@ -70543,7 +70666,7 @@ Original error: ${stderr.trim() || "unknown"}`
   };
 }
 function renderSkillPrefix(args) {
-  const r = (0, import_node_child_process13.spawnSync)(
+  const r = (0, import_node_child_process14.spawnSync)(
     "sp",
     ["render-skill-prefix", args.role, "--surface", args.runtime],
     {
@@ -70837,7 +70960,7 @@ var LAUNCH_IDENTITY_KEYS = [
   "@agent_parent_pane",
   "@agent_parent_window"
 ];
-function applyPaneOptions(paneId, options, run5 = (command, args) => (0, import_node_child_process13.spawnSync)(command, args, { stdio: "pipe" }), guard = {}) {
+function applyPaneOptions(paneId, options, run5 = (command, args) => (0, import_node_child_process14.spawnSync)(command, args, { stdio: "pipe" }), guard = {}) {
   const written = new Set(options.map((option) => option.key));
   for (const key of LAUNCH_IDENTITY_KEYS) {
     if (!written.has(key)) run5("tmux", ["set-option", "-p", "-u", "-t", paneId, key]);
@@ -70899,7 +71022,7 @@ function forwardedLaunchEnv(env3 = process.env) {
 }
 function resolveTmuxSessionIdentity(session, socketArgs = []) {
   const identityFormat = [tmuxField("session_id"), tmuxField("session_name")].join(TMUX_FIELD_SEP);
-  const r = (0, import_node_child_process13.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", session, identityFormat], {
+  const r = (0, import_node_child_process14.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", session, identityFormat], {
     encoding: "utf8",
     stdio: "pipe"
   });
@@ -70910,7 +71033,7 @@ function resolveTmuxSessionIdentity(session, socketArgs = []) {
   return sessionId && sessionName ? { sessionId, sessionName } : null;
 }
 function readRuntimeVersion(runtimeExecutable, cwd) {
-  const result = (0, import_node_child_process13.spawnSync)(runtimeExecutable, ["--version"], {
+  const result = (0, import_node_child_process14.spawnSync)(runtimeExecutable, ["--version"], {
     cwd,
     stdio: "pipe",
     encoding: "utf8",
@@ -70926,7 +71049,7 @@ function createdPaneId(stdout) {
 }
 function resolvePaneWindowId(paneId, socketArgs) {
   if (!/^%\d+$/.test(paneId)) return null;
-  const r = (0, import_node_child_process13.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", paneId, "#{window_id}"], {
+  const r = (0, import_node_child_process14.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", paneId, "#{window_id}"], {
     encoding: "utf8",
     stdio: "pipe"
   });
@@ -70935,7 +71058,7 @@ function resolvePaneWindowId(paneId, socketArgs) {
 }
 function currentTmuxSessionId() {
   if (!process.env.TMUX) return "";
-  const r = (0, import_node_child_process13.spawnSync)("tmux", ["display-message", "-p", "-F", "#{session_id}"], {
+  const r = (0, import_node_child_process14.spawnSync)("tmux", ["display-message", "-p", "-F", "#{session_id}"], {
     encoding: "utf8",
     stdio: "pipe"
   });
@@ -70956,7 +71079,7 @@ function randomSlug(len = 4) {
   return chars.join("");
 }
 function gitRepoRoot(cwd) {
-  const r = (0, import_node_child_process13.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
+  const r = (0, import_node_child_process14.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     stdio: "pipe",
     encoding: "utf8"
@@ -70964,7 +71087,7 @@ function gitRepoRoot(cwd) {
   return r.status === 0 ? (r.stdout ?? "").trim() : null;
 }
 function gitMainRepoRoot(cwd) {
-  const common = (0, import_node_child_process13.spawnSync)("git", ["rev-parse", "--git-common-dir"], {
+  const common = (0, import_node_child_process14.spawnSync)("git", ["rev-parse", "--git-common-dir"], {
     cwd,
     stdio: "pipe",
     encoding: "utf8"
@@ -71017,7 +71140,7 @@ function rollbackLauncherWorktree(mainRepoRoot, worktreePath, branchName, delete
     return "refused-live";
   }
   const ledgerPath = canonicalWorktreePath(worktreePath);
-  const removal = (0, import_node_child_process13.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], {
+  const removal = (0, import_node_child_process14.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], {
     cwd: mainRepoRoot,
     stdio: "pipe"
   });
@@ -71030,7 +71153,7 @@ function rollbackLauncherWorktree(mainRepoRoot, worktreePath, branchName, delete
   }
   removeLaunchLedger(import_node_os15.default.homedir(), ledgerPath);
   if (!deleteBranch) return "removed";
-  const branchRemoval = (0, import_node_child_process13.spawnSync)("git", ["branch", "-D", branchName], {
+  const branchRemoval = (0, import_node_child_process14.spawnSync)("git", ["branch", "-D", branchName], {
     cwd: mainRepoRoot,
     stdio: "pipe"
   });
@@ -71066,7 +71189,7 @@ function ensureWorktreeSpecialists(worktreePath, mainRepoPath) {
 }
 function normalizeParentHooksPath(mainRepoRoot) {
   try {
-    const result = (0, import_node_child_process13.spawnSync)("git", ["-C", mainRepoRoot, "config", "--get", "core.hooksPath"], {
+    const result = (0, import_node_child_process14.spawnSync)("git", ["-C", mainRepoRoot, "config", "--get", "core.hooksPath"], {
       stdio: "pipe",
       encoding: "utf8"
     });
@@ -71076,13 +71199,13 @@ function normalizeParentHooksPath(mainRepoRoot) {
     if (import_node_path26.default.isAbsolute(current)) return;
     if (current !== ".beads/hooks" && current !== "./.beads/hooks") return;
     const absolute = import_node_path26.default.join(mainRepoRoot, ".beads", "hooks");
-    (0, import_node_child_process13.spawnSync)("git", ["-C", mainRepoRoot, "config", "core.hooksPath", absolute], { stdio: "pipe" });
+    (0, import_node_child_process14.spawnSync)("git", ["-C", mainRepoRoot, "config", "core.hooksPath", absolute], { stdio: "pipe" });
   } catch {
   }
 }
 function markPathSkipWorktree(worktreePath, pathspec) {
   try {
-    const trackedResult = (0, import_node_child_process13.spawnSync)("git", ["-C", worktreePath, "ls-files", "--", pathspec], {
+    const trackedResult = (0, import_node_child_process14.spawnSync)("git", ["-C", worktreePath, "ls-files", "--", pathspec], {
       cwd: worktreePath,
       stdio: "pipe",
       encoding: "utf8"
@@ -71090,7 +71213,7 @@ function markPathSkipWorktree(worktreePath, pathspec) {
     if (trackedResult.status !== 0) return;
     const trackedPaths = (trackedResult.stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     if (trackedPaths.length === 0) return;
-    (0, import_node_child_process13.spawnSync)("git", ["-C", worktreePath, "update-index", "--skip-worktree", "--", ...trackedPaths], {
+    (0, import_node_child_process14.spawnSync)("git", ["-C", worktreePath, "update-index", "--skip-worktree", "--", ...trackedPaths], {
       cwd: worktreePath,
       stdio: "pipe",
       encoding: "utf8"
@@ -71214,7 +71337,7 @@ function callerPaneId(env3 = process.env) {
 function currentPaneRole() {
   const paneId = callerPaneId();
   if (!paneId) return "";
-  const option = (0, import_node_child_process13.spawnSync)("tmux", ["show-options", "-p", "-t", paneId, "-qv", "@agent_role"], {
+  const option = (0, import_node_child_process14.spawnSync)("tmux", ["show-options", "-p", "-t", paneId, "-qv", "@agent_role"], {
     stdio: "pipe",
     encoding: "utf8"
   });
@@ -71386,6 +71509,7 @@ async function launchWorktreeSession(opts) {
     process.exit(1);
   }
   let resolvedRole = null;
+  let scrutinyDecision;
   let renderedTask;
   let composedTurn1Body = "";
   let resolvedParentSession;
@@ -71395,6 +71519,19 @@ async function launchWorktreeSession(opts) {
   if (roleName) {
     try {
       resolvedRole = resolveRole2(roleName, mainRepoRoot, runtime, Boolean(model));
+      if (issue2 && resolvedRole.modelByScrutiny) {
+        const scrutiny = applyScrutinyModel({
+          role: resolvedRole,
+          runtime,
+          issue: issue2,
+          explicitModel: effectiveModel(model, opts.passthrough ?? []),
+          cwd: mainRepoRoot,
+          isClaudeRunnable: (candidate) => isClaudeRunnableModel(candidate),
+          claudeBridgeModelId
+        });
+        resolvedRole.model = scrutiny.model;
+        scrutinyDecision = scrutiny.decision;
+      }
       if (opts.subordinate) {
         const coordinatorCheck = checkSubordinateRole({
           runtime,
@@ -71529,9 +71666,9 @@ async function launchWorktreeSession(opts) {
     const roleSlug = resolvedRole ? slugifyForSession(resolvedRole.name) : null;
     const sessionName = roleSlug ? `role-${runtime}-${roleSlug}${issue2 ? `-${slugifyForSession(issue2)}` : ""}` : `${runtime}-${slugifyForSession(slug)}`;
     const reuseSocket = resolvedPlacement.socketArgs;
-    const sessionExists = (0, import_node_child_process13.spawnSync)("tmux", [...reuseSocket, "has-session", "-t", `=${sessionName}`], { stdio: "pipe" }).status === 0;
+    const sessionExists = (0, import_node_child_process14.spawnSync)("tmux", [...reuseSocket, "has-session", "-t", `=${sessionName}`], { stdio: "pipe" }).status === 0;
     if (sessionExists) {
-      const paneQuery = (0, import_node_child_process13.spawnSync)("tmux", [...reuseSocket, "list-panes", "-t", sessionName, "-F", "#{pane_id}"], {
+      const paneQuery = (0, import_node_child_process14.spawnSync)("tmux", [...reuseSocket, "list-panes", "-t", sessionName, "-F", "#{pane_id}"], {
         stdio: "pipe",
         encoding: "utf8"
       });
@@ -71541,7 +71678,7 @@ async function launchWorktreeSession(opts) {
 `);
         process.exit(0);
       }
-      const attachResult = (0, import_node_child_process13.spawnSync)("tmux", [...reuseSocket, ...chooseAttachCommand(sessionName, Boolean(process.env.TMUX))], {
+      const attachResult = (0, import_node_child_process14.spawnSync)("tmux", [...reuseSocket, ...chooseAttachCommand(sessionName, Boolean(process.env.TMUX))], {
         stdio: "inherit"
       });
       process.exit(attachResult.status ?? 0);
@@ -71624,7 +71761,7 @@ async function launchWorktreeSession(opts) {
       }
       resolvedParentSession = resolved;
     }
-    const branchExistedBefore = (0, import_node_child_process13.spawnSync)("git", ["rev-parse", "--verify", branchName], {
+    const branchExistedBefore = (0, import_node_child_process14.spawnSync)("git", ["rev-parse", "--verify", branchName], {
       cwd: mainRepoRoot,
       stdio: "pipe"
     }).status === 0;
@@ -71637,12 +71774,12 @@ async function launchWorktreeSession(opts) {
 `));
       process.exit(1);
     }
-    const branchExistsNow = (0, import_node_child_process13.spawnSync)("git", ["rev-parse", "--verify", branchName], {
+    const branchExistsNow = (0, import_node_child_process14.spawnSync)("git", ["rev-parse", "--verify", branchName], {
       cwd: mainRepoRoot,
       stdio: "pipe"
     }).status === 0;
     const gitArgs = branchExistsNow ? ["worktree", "add", worktreePath, branchName] : ["worktree", "add", "-b", branchName, worktreePath, base.ref];
-    const gitResult = (0, import_node_child_process13.spawnSync)("git", gitArgs, {
+    const gitResult = (0, import_node_child_process14.spawnSync)("git", gitArgs, {
       cwd: mainRepoRoot,
       stdio: structuredOutput ? "pipe" : "inherit"
     });
@@ -71651,7 +71788,7 @@ async function launchWorktreeSession(opts) {
         if (!structuredOutput) console.log(kleur_default.dim("  git worktree add failed, trying bd worktree create"));
       }
       if (!branchExistsNow) {
-        const branchAtBase = (0, import_node_child_process13.spawnSync)("git", ["branch", branchName, base.ref], {
+        const branchAtBase = (0, import_node_child_process14.spawnSync)("git", ["branch", branchName, base.ref], {
           cwd: mainRepoRoot,
           stdio: "pipe"
         });
@@ -71667,7 +71804,7 @@ async function launchWorktreeSession(opts) {
           process.exit(1);
         }
       }
-      const bdResult = (0, import_node_child_process13.spawnSync)("bd", ["worktree", "create", worktreePath, "--branch", branchName], {
+      const bdResult = (0, import_node_child_process14.spawnSync)("bd", ["worktree", "create", worktreePath, "--branch", branchName], {
         cwd: mainRepoRoot,
         stdio: structuredOutput ? "pipe" : "inherit"
       });
@@ -71770,7 +71907,7 @@ async function launchWorktreeSession(opts) {
     identityEnv: opts.identityEnv
   };
   if (resolvedRole) {
-    await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: "role", role: resolvedRole, renderedTask, requestedRole: roleName });
+    await launchTmuxSession({ ...common, repoRoot: mainRepoRoot, mode: "role", role: resolvedRole, renderedTask, requestedRole: roleName, scrutinyDecision });
     return;
   }
   const carriesLaunchState = Boolean(prompt) || Boolean(issue2) || Boolean(model) || Boolean(thinking) || explicitSkillPaths.length > 0 || guardedPassthrough.length > 0 || !attach || Boolean(newSession) || Boolean(opts.window) || Boolean(existing) || Boolean(opts.pane) || Boolean(opts.workers) || Boolean(opts.session) || Boolean(opts.windowName) || Boolean(opts.layout) || opts.follow === false;
@@ -71806,7 +71943,7 @@ async function launchWorktreeSession(opts) {
   const directAgentEnv = buildAgentEnv(directPaneOptions);
   const directPane = callerPaneId();
   if (directPane) applyPaneOptions(directPane, directPaneOptions, void 0, { mainRoot: mainRepoRoot });
-  const launchResult2 = (0, import_node_child_process13.spawnSync)(runtimeCmd, runtimeArgs, {
+  const launchResult2 = (0, import_node_child_process14.spawnSync)(runtimeCmd, runtimeArgs, {
     cwd: worktreePath,
     stdio: "inherit",
     env: { ...stripInheritedLaunchEnv(stripDispatcherEnv(opts.identityEnv ?? process.env)), ...launcherModelResolution(runtime, runtimeArgs, { worktreePath, mainRepoRoot, env: process.env, refuse: refuseModelAfterRollback({ mainRepoRoot, worktreePath, branchName, branchCreatedByLauncher }) }), ...claudeMcpEnv(runtime), ...directSessionEnv, ...directAgentEnv, ...directDispatcher.env, ...directIdentity.env, ...piInitialPromptEnv(runtime, hasInitialPrompt), PWD: worktreePath }
@@ -71815,7 +71952,7 @@ async function launchWorktreeSession(opts) {
 }
 function resolveParentSession(target, socketArgs = []) {
   if (/^\$\d+$/.test(target)) return target;
-  const r = (0, import_node_child_process13.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", target, "#{session_id}"], {
+  const r = (0, import_node_child_process14.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", target, "#{session_id}"], {
     stdio: "pipe",
     encoding: "utf8"
   });
@@ -71827,7 +71964,7 @@ function emitAgentRoleLaunched(fields) {
   const picker = process.env.XTMUX_PICKER || import_node_path26.default.join(import_node_os15.default.homedir(), ".local", "bin", "tmux-session-picker");
   if (!(0, import_node_fs12.existsSync)(picker)) return;
   const kvArgs = Object.entries(fields).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${v}`);
-  (0, import_node_child_process13.spawnSync)(picker, ["log", "emit", "agent.role.launched", ...kvArgs], {
+  (0, import_node_child_process14.spawnSync)(picker, ["log", "emit", "agent.role.launched", ...kvArgs], {
     stdio: "ignore"
   });
   if (fields.task_prompt_renderer) {
@@ -71840,7 +71977,7 @@ function emitAgentRoleLaunched(fields) {
       "task_prompt_hash",
       "task_prompt_components"
     ].flatMap((key) => fields[key] ? [`${key}=${fields[key]}`] : []);
-    (0, import_node_child_process13.spawnSync)(picker, ["log", "emit", "agent.role.task-rendered", ...taskFields], {
+    (0, import_node_child_process14.spawnSync)(picker, ["log", "emit", "agent.role.task-rendered", ...taskFields], {
       stdio: "ignore"
     });
   }
@@ -71905,7 +72042,7 @@ async function launchTmuxSession(args) {
   let windowPaneId = "";
   let createdSessionName = "";
   const seatTmux = (argv) => {
-    (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, ...argv], { stdio: "ignore" });
+    (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, ...argv], { stdio: "ignore" });
   };
   const discardLaunch = () => {
     if (!effectiveWindow && !placementTargeted) {
@@ -72071,7 +72208,7 @@ async function launchTmuxSession(args) {
       const sessionEnv = buildSessionIdentityEnv(resolveCurrentTmuxSessionIdentity());
       const paneId2 = callerPaneId();
       if (!paneId2) throw new ProvisioningRefusal("Could not resolve current pane id");
-      const previousInstanceId = issue2 ? ((0, import_node_child_process13.spawnSync)("tmux", ["show-options", "-p", "-t", paneId2, "-qv", "@agent_instance_id"], {
+      const previousInstanceId = issue2 ? ((0, import_node_child_process14.spawnSync)("tmux", ["show-options", "-p", "-t", paneId2, "-qv", "@agent_instance_id"], {
         encoding: "utf8",
         stdio: "pipe"
       }).stdout ?? "").trim() : "";
@@ -72079,6 +72216,7 @@ async function launchTmuxSession(args) {
       runtimeLive = true;
       disarmSignals();
       if (args.mode === "role") {
+        if (args.scrutinyDecision) recordLaunchDecision(args.scrutinyDecision, args.repoRoot ?? worktreePath);
         emitAgentRoleLaunched({
           pane: paneId2,
           session: currentTmuxSessionId(),
@@ -72093,7 +72231,7 @@ async function launchTmuxSession(args) {
         });
       }
       if (!issue2) {
-        const runtimeResult = (0, import_node_child_process13.spawnSync)(runtimeExecutable, plan.runtimeArgs, {
+        const runtimeResult = (0, import_node_child_process14.spawnSync)(runtimeExecutable, plan.runtimeArgs, {
           cwd: worktreePath,
           stdio: "inherit",
           env: { ...launchEnv, ...modelEnv, ...claudeMcpEnv(runtime), ...agentEnv, ...sessionEnv, ...dispatcherEnv, ...launchIdentity.env, ...initialPromptEnv, PWD: worktreePath }
@@ -72101,7 +72239,7 @@ async function launchTmuxSession(args) {
         process.exit(runtimeResult.status ?? 0);
       }
       const readyAfterMs2 = Date.now();
-      const runtimeProcess = (0, import_node_child_process13.spawn)(runtimeExecutable, plan.runtimeArgs, {
+      const runtimeProcess = (0, import_node_child_process14.spawn)(runtimeExecutable, plan.runtimeArgs, {
         cwd: worktreePath,
         stdio: "inherit",
         env: { ...launchEnv, ...modelEnv, ...claudeMcpEnv(runtime), ...agentEnv, ...sessionEnv, ...dispatcherEnv, ...launchIdentity.env, ...initialPromptEnv, PWD: worktreePath }
@@ -72114,12 +72252,12 @@ async function launchTmuxSession(args) {
       process.exit(await runtimeExit);
     }
     const sessionExists = (name) => {
-      const r = (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${name}`], { stdio: "pipe" });
+      const r = (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${name}`], { stdio: "pipe" });
       return r.status === 0;
     };
     if (!window && sessionExists(plan.sessionName)) {
       if (reuse) {
-        const paneQuery = (0, import_node_child_process13.spawnSync)("tmux", [
+        const paneQuery = (0, import_node_child_process14.spawnSync)("tmux", [
           ...seatSocket,
           "list-panes",
           "-t",
@@ -72134,7 +72272,7 @@ async function launchTmuxSession(args) {
           process.exit(0);
         }
         const attachCmd2 = chooseAttachCommand(plan.sessionName, insideTmux);
-        const attachResult2 = (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, ...attachCmd2], { stdio: "inherit" });
+        const attachResult2 = (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, ...attachCmd2], { stdio: "inherit" });
         process.exit(attachResult2.status ?? 0);
       }
       let suffixed = plan.sessionName;
@@ -72197,7 +72335,7 @@ async function launchTmuxSession(args) {
       newSessionName: plan.sessionName
     });
     const createdSessionId = () => effectiveWindow || placementTargeted ? null : resolveTmuxSessionId(plan.sessionName, (argv) => {
-      const result = (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, ...argv], { encoding: "utf8", stdio: "pipe" });
+      const result = (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, ...argv], { encoding: "utf8", stdio: "pipe" });
       return { status: result.status, stdout: String(result.stdout ?? "") };
     });
     const expectedPlacementSessionId = effectiveWindow || placementTargeted ? windowIdentity?.sessionId ?? null : null;
@@ -72217,7 +72355,7 @@ async function launchTmuxSession(args) {
     let createHookWarning = "";
     const readyAfterMs = Date.now();
     if (args.mode === "bare") {
-      const newSess = (0, import_node_child_process13.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(runtimeCmdString, paneEnv)], { stdio: "pipe", encoding: "utf8" });
+      const newSess = (0, import_node_child_process14.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(runtimeCmdString, paneEnv)], { stdio: "pipe", encoding: "utf8" });
       const placedPane = effectiveWindow || placementTargeted ? createdPaneId(newSess.stdout) : "";
       if (newSess.status !== 0 && !placedPaneExists(placedPane)) failNewSession((newSess.stderr ?? "").trim());
       createHookWarning = noteHookOnlyFailure(newSess.status, newSess.stderr, placedPane);
@@ -72227,11 +72365,11 @@ async function launchTmuxSession(args) {
       disarmSignals();
       const bareSessionId = createdSessionId();
       if (bareSessionId) {
-        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, bareSessionId], { stdio: "pipe" });
+        (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, bareSessionId], { stdio: "pipe" });
       }
     } else {
       runtimeBuffer = createRuntimeBufferName();
-      const newSess = (0, import_node_child_process13.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(buildBufferedRuntimeCommand(runtimeBuffer), paneEnv)], {
+      const newSess = (0, import_node_child_process14.spawnSync)("tmux", [...createArgs, ...envArgs, withPaneUnsets(buildBufferedRuntimeCommand(runtimeBuffer), paneEnv)], {
         stdio: "pipe",
         encoding: "utf8"
       });
@@ -72242,7 +72380,7 @@ async function launchTmuxSession(args) {
       else createdSessionName = plan.sessionName;
       runtimeLive = true;
       disarmSignals();
-      const consumerReady = (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "wait-for", `${runtimeBuffer}-consumer-ready`], {
+      const consumerReady = (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "wait-for", `${runtimeBuffer}-consumer-ready`], {
         stdio: "pipe",
         encoding: "utf8",
         timeout: TMUX_CONSUMER_READY_TIMEOUT_MS,
@@ -72254,37 +72392,38 @@ async function launchTmuxSession(args) {
       }
       const roleSessionId = createdSessionId();
       if (roleSessionId) {
-        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, roleSessionId], { stdio: "pipe" });
+        (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "set-environment", "-t", plan.sessionName, XTRM_SESSION_ID_VAR, roleSessionId], { stdio: "pipe" });
       }
       const bufferedPayload = JSON.stringify({
         runtimeCmd: runtimeExecutable,
         runtimeArgs: plan.runtimeArgs,
         sessionEnv: windowIdentity ? buildSessionIdentityEnv(windowIdentity) : buildSessionIdentityEnv({ sessionId: roleSessionId, sessionName: plan.sessionName })
       });
-      const loaded = (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "load-buffer", "-b", runtimeBuffer, "-"], {
+      const loaded = (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "load-buffer", "-b", runtimeBuffer, "-"], {
         input: bufferedPayload,
         stdio: ["pipe", "pipe", "pipe"],
         encoding: "utf8"
       });
-      const signaled = loaded.status === 0 ? (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "wait-for", "-S", `${runtimeBuffer}-ready`], { stdio: "pipe", encoding: "utf8" }) : null;
+      const signaled = loaded.status === 0 ? (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "wait-for", "-S", `${runtimeBuffer}-ready`], { stdio: "pipe", encoding: "utf8" }) : null;
       if (loaded.status !== 0 || signaled?.status !== 0) {
         const stderr = (loaded.stderr ?? signaled?.stderr)?.trim() || "unknown error";
         throw new ProvisioningRefusal(`tmux prompt transport failed: ${stderr}`);
       }
     }
-    const paneId = effectiveWindow || placementTargeted ? windowPaneId : ((0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", plan.sessionName, "-F", "#{pane_id}"], {
+    const paneId = effectiveWindow || placementTargeted ? windowPaneId : ((0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", plan.sessionName, "-F", "#{pane_id}"], {
       stdio: "pipe",
       encoding: "utf8"
     }).stdout ?? "").trim().split("\n")[0] ?? "";
     if (!paneId) throw new ProvisioningRefusal("Could not resolve pane id for new session");
-    applyPaneOptions(paneId, plan.paneOptions, (command, argv) => (0, import_node_child_process13.spawnSync)(command, [...seatSocket, ...argv], { stdio: "pipe" }));
+    applyPaneOptions(paneId, plan.paneOptions, (command, argv) => (0, import_node_child_process14.spawnSync)(command, [...seatSocket, ...argv], { stdio: "pipe" }));
     if (effectiveWindow || placementTargeted) {
-      (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId, "-T", sessionDisplayName], { stdio: "pipe" });
+      (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId, "-T", sessionDisplayName], { stdio: "pipe" });
     }
     if (issue2) await assignIssueToRuntime(issue2, runtime, paneId, worktreePath, { readyAfterMs });
     const placedIdentity = effectiveWindow || placementTargeted ? resolveTmuxSessionIdentity(paneId, seatSocket) ?? windowIdentity : null;
     const launchedSessionName = effectiveWindow || placementTargeted ? placedIdentity?.sessionName ?? placement.session ?? "" : plan.sessionName;
     if (args.mode === "role") {
+      if (args.scrutinyDecision) recordLaunchDecision(args.scrutinyDecision, args.repoRoot ?? worktreePath);
       emitAgentRoleLaunched({
         pane: paneId,
         session: launchedSessionName,
@@ -72299,7 +72438,7 @@ async function launchTmuxSession(args) {
       });
     }
     if (effectiveWindow || placementTargeted) {
-      if (placement.layout) (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
+      if (placement.layout) (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
       if (structuredOutput) {
         if (!paneId || !placedIdentity?.sessionName) {
           throw new ProvisioningRefusal("Could not resolve the placed pane and its session");
@@ -72336,15 +72475,15 @@ async function launchTmuxSession(args) {
         stdoutIsTty: Boolean(process.stdout.isTTY),
         dispatched: dispatchedCaller()
       })) {
-        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", placedSession], { stdio: "pipe" });
-        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
-        (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId], { stdio: "pipe" });
+        (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", placedSession], { stdio: "pipe" });
+        (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
+        (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId], { stdio: "pipe" });
       }
       process.exit(0);
     }
     if (!attach) {
       if (structuredOutput) {
-        const sessionIdResult = (0, import_node_child_process13.spawnSync)("tmux", [
+        const sessionIdResult = (0, import_node_child_process14.spawnSync)("tmux", [
           ...seatSocket,
           "list-sessions",
           "-F",
@@ -72380,7 +72519,7 @@ async function launchTmuxSession(args) {
       process.exit(0);
     }
     const attachCmd = chooseAttachCommand(plan.sessionName, insideTmux);
-    const attachResult = (0, import_node_child_process13.spawnSync)("tmux", [...seatSocket, ...attachCmd], {
+    const attachResult = (0, import_node_child_process14.spawnSync)("tmux", [...seatSocket, ...attachCmd], {
       stdio: "inherit"
     });
     process.exit(attachResult.status ?? 0);
@@ -72947,7 +73086,7 @@ Examples:
   cmd.command("status").description("Show Claude CLI version and .xtrm hook wiring status").action(async () => {
     console.log(t.bold("\n  Claude Code Status\n"));
     try {
-      const version3 = (0, import_node_child_process14.execSync)("claude --version", { encoding: "utf8", stdio: "pipe" }).trim();
+      const version3 = (0, import_node_child_process15.execSync)("claude --version", { encoding: "utf8", stdio: "pipe" }).trim();
       console.log(t.success(`  \u2713 claude CLI: ${version3}`));
     } catch {
       console.log(kleur_default.red("  \u2717 claude CLI not found"));
@@ -72962,7 +73101,7 @@ Examples:
       console.log(kleur_default.yellow("  \u26A0 .xtrm hook wiring missing \u2014 run: xt claude install"));
     }
     try {
-      (0, import_node_child_process14.execSync)("bd --version", { stdio: "ignore" });
+      (0, import_node_child_process15.execSync)("bd --version", { stdio: "ignore" });
       console.log(t.success("  \u2713 beads (bd) available"));
     } catch {
       console.log(kleur_default.dim("  \u25CB beads (bd) not installed"));
@@ -72974,7 +73113,7 @@ Examples:
     console.log(t.bold("\n  Claude Code Doctor\n"));
     let allOk = true;
     try {
-      (0, import_node_child_process14.execSync)("claude --version", { stdio: "ignore" });
+      (0, import_node_child_process15.execSync)("claude --version", { stdio: "ignore" });
       console.log(t.success("  \u2713 claude CLI available"));
     } catch {
       console.log(kleur_default.red("  \u2717 claude CLI not found \u2014 install Claude Code"));
@@ -73004,7 +73143,7 @@ Examples:
 // src/commands/pi.ts
 init_kleur();
 var import_path8 = __toESM(require("path"), 1);
-var import_node_child_process18 = require("child_process");
+var import_node_child_process19 = require("child_process");
 var import_fs_extra23 = __toESM(require_lib(), 1);
 init_repo_root();
 init_theme();
@@ -73012,7 +73151,7 @@ init_theme();
 // src/commands/pi-install.ts
 init_kleur();
 var import_path6 = __toESM(require("path"), 1);
-var import_node_child_process16 = require("child_process");
+var import_node_child_process17 = require("child_process");
 init_theme();
 init_pi_runtime();
 
@@ -73082,7 +73221,7 @@ init_skills_layout();
 
 // src/core/global-skills-bootstrap.ts
 var import_node_crypto11 = __toESM(require("crypto"), 1);
-var import_node_child_process15 = require("child_process");
+var import_node_child_process16 = require("child_process");
 var import_node_os16 = __toESM(require("os"), 1);
 var import_fs_extra19 = __toESM(require_lib(), 1);
 var import_node_path31 = __toESM(require("path"), 1);
@@ -73413,7 +73552,7 @@ async function createVerifiedSkillsBackup(globalSkillsRoot, backupRootOverride) 
   const sidecarPath2 = `${archivePath}.sha256.json`;
   const parentDir = import_node_path31.default.dirname(globalSkillsRoot);
   const sourceBasename = import_node_path31.default.basename(globalSkillsRoot);
-  const result = (0, import_node_child_process15.spawnSync)("tar", ["-czf", archivePath, "-C", parentDir, sourceBasename], { stdio: "pipe" });
+  const result = (0, import_node_child_process16.spawnSync)("tar", ["-czf", archivePath, "-C", parentDir, sourceBasename], { stdio: "pipe" });
   if (result.status !== 0) {
     throw new Error(`Failed to create skills backup archive: ${result.stderr.toString() || "unknown error"}`);
   }
@@ -74238,7 +74377,7 @@ function printGlobalPromptSyncSummary(result) {
 // src/commands/pi-install.ts
 function ensurePnpm(dryRun) {
   if (isPnpmInstalled()) {
-    const v = (0, import_node_child_process16.spawnSync)("pnpm", ["--version"], { encoding: "utf8", stdio: "pipe" });
+    const v = (0, import_node_child_process17.spawnSync)("pnpm", ["--version"], { encoding: "utf8", stdio: "pipe" });
     console.log(t.success(`  \u2713 pnpm ${v.stdout.trim()} already installed`));
     return;
   }
@@ -74247,7 +74386,7 @@ function ensurePnpm(dryRun) {
     console.log(kleur_default.dim("  [DRY RUN] npm install -g pnpm"));
     return;
   }
-  const r = (0, import_node_child_process16.spawnSync)("npm", ["install", "-g", "pnpm"], { stdio: "inherit" });
+  const r = (0, import_node_child_process17.spawnSync)("npm", ["install", "-g", "pnpm"], { stdio: "inherit" });
   if (r.status !== 0) {
     console.log(kleur_default.yellow("  \u26A0 Failed to install pnpm. Run: npm install -g pnpm"));
   } else {
@@ -74256,7 +74395,7 @@ function ensurePnpm(dryRun) {
 }
 async function runPiInstall(dryRun = false, isGlobal = false, projectRoot, options = {}) {
   if (!projectRoot) {
-    const r = (0, import_node_child_process16.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
+    const r = (0, import_node_child_process17.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
       cwd: process.cwd(),
       encoding: "utf8",
       stdio: "pipe"
@@ -74267,7 +74406,7 @@ async function runPiInstall(dryRun = false, isGlobal = false, projectRoot, optio
   if (!isPiInstalled()) {
     console.log(kleur_default.yellow("  pi not found \u2014 installing oh-pi globally..."));
     if (!dryRun) {
-      const r = (0, import_node_child_process16.spawnSync)("npm", ["install", "-g", "oh-pi"], { stdio: "inherit" });
+      const r = (0, import_node_child_process17.spawnSync)("npm", ["install", "-g", "oh-pi"], { stdio: "inherit" });
       if (r.status !== 0) {
         console.error(kleur_default.red("  \u2717 Failed to install oh-pi. Run: npm install -g oh-pi\n"));
         return {
@@ -74284,7 +74423,7 @@ async function runPiInstall(dryRun = false, isGlobal = false, projectRoot, optio
     }
     console.log(t.success("  \u2713 pi installed"));
   } else {
-    const v = (0, import_node_child_process16.spawnSync)("pi", ["--version"], { encoding: "utf8" });
+    const v = (0, import_node_child_process17.spawnSync)("pi", ["--version"], { encoding: "utf8" });
     console.log(t.success(`  \u2713 pi ${v.stdout.trim()} already installed`));
   }
   ensurePnpm(dryRun);
@@ -74320,7 +74459,7 @@ init_kleur();
 var import_prompts2 = __toESM(require_prompts3(), 1);
 var import_fs_extra22 = __toESM(require_lib(), 1);
 var import_path7 = __toESM(require("path"), 1);
-var import_node_child_process17 = require("child_process");
+var import_node_child_process18 = require("child_process");
 init_theme();
 init_pi_runtime();
 function fillTemplate(template, values) {
@@ -74348,12 +74487,12 @@ function readExistingPiValues(piAgentDir) {
 }
 function ensurePnpm2() {
   if (isPnpmInstalled()) {
-    const v = (0, import_node_child_process17.spawnSync)("pnpm", ["--version"], { encoding: "utf8", stdio: "pipe" });
+    const v = (0, import_node_child_process18.spawnSync)("pnpm", ["--version"], { encoding: "utf8", stdio: "pipe" });
     console.log(t.success(`  \u2713 pnpm ${v.stdout.trim()} already installed`));
     return;
   }
   console.log(kleur_default.yellow("\n  pnpm not found \u2014 installing via npm..."));
-  const r = (0, import_node_child_process17.spawnSync)("npm", ["install", "-g", "pnpm"], { stdio: "inherit" });
+  const r = (0, import_node_child_process18.spawnSync)("npm", ["install", "-g", "pnpm"], { stdio: "inherit" });
   if (r.status !== 0) {
     console.log(kleur_default.yellow("  \u26A0 Failed to install pnpm. Run: npm install -g pnpm"));
   } else {
@@ -74389,14 +74528,14 @@ function createInstallPiCommand() {
       console.log(t.bold("\n  Pi Coding Agent Setup\n"));
       if (!isPiInstalled()) {
         console.log(kleur_default.yellow("  pi not found \u2014 installing oh-pi globally...\n"));
-        const r = (0, import_node_child_process17.spawnSync)("npm", ["install", "-g", "oh-pi"], { stdio: "inherit" });
+        const r = (0, import_node_child_process18.spawnSync)("npm", ["install", "-g", "oh-pi"], { stdio: "inherit" });
         if (r.status !== 0) {
           console.error(kleur_default.red("\n  Failed to install oh-pi. Run: npm install -g oh-pi\n"));
           process.exit(1);
         }
         console.log(t.success("  \u2713 pi installed\n"));
       } else {
-        const v = (0, import_node_child_process17.spawnSync)("pi", ["--version"], { encoding: "utf8" });
+        const v = (0, import_node_child_process18.spawnSync)("pi", ["--version"], { encoding: "utf8" });
         console.log(t.success(`  \u2713 pi ${v.stdout.trim()} already installed
 `));
       }
@@ -74488,7 +74627,7 @@ var RETIRED_PI_COMMANDS = /* @__PURE__ */ new Set(["install"]);
 var RETIRED_PI_INSTALL_REDIRECT = "xt pi install is retired \u2014 run: xt update --apply --repo <path> (planned removal: v0.13.0)";
 var EXTENSION_PACKAGE_ID = "npm:@jaggerxtrm/pi-extensions";
 function resolveProjectRoot() {
-  const gitResult = (0, import_node_child_process18.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
+  const gitResult = (0, import_node_child_process19.spawnSync)("git", ["rev-parse", "--show-toplevel"], {
     cwd: process.cwd(),
     encoding: "utf8",
     stdio: "pipe"
@@ -74625,7 +74764,7 @@ Examples:
   cmd.addCommand(piSetup);
   cmd.command("status").description("Check Pi version and extension deployment drift").action(async () => {
     console.log(t.bold("\n  Pi Runtime Status\n"));
-    const piResult = (0, import_node_child_process18.spawnSync)("pi", ["--version"], { encoding: "utf8", stdio: "pipe" });
+    const piResult = (0, import_node_child_process19.spawnSync)("pi", ["--version"], { encoding: "utf8", stdio: "pipe" });
     if (piResult.status === 0) {
       console.log(t.success(`  \u2713 pi ${piResult.stdout.trim()} installed`));
     } else {
@@ -74696,14 +74835,14 @@ Examples:
     console.error("xt pi doctor is deprecated \u2014 use: xt doctor (planned removal: v0.13.0)");
     console.log(t.bold("\n  Pi Doctor\n"));
     let allOk = true;
-    const piResult = (0, import_node_child_process18.spawnSync)("pi", ["--version"], { encoding: "utf8", stdio: "pipe" });
+    const piResult = (0, import_node_child_process19.spawnSync)("pi", ["--version"], { encoding: "utf8", stdio: "pipe" });
     if (piResult.status === 0) {
       console.log(t.success(`  \u2713 pi ${piResult.stdout.trim()} installed`));
     } else {
       console.log(kleur_default.red("  \u2717 pi not found \u2014 run: xt pi setup"));
       allOk = false;
     }
-    const pnpmResult = (0, import_node_child_process18.spawnSync)("pnpm", ["--version"], { encoding: "utf8", stdio: "pipe" });
+    const pnpmResult = (0, import_node_child_process19.spawnSync)("pnpm", ["--version"], { encoding: "utf8", stdio: "pipe" });
     if (pnpmResult.status === 0) {
       console.log(t.success(`  \u2713 pnpm ${pnpmResult.stdout.trim()} installed`));
     } else {
@@ -74823,7 +74962,7 @@ var import_node_os18 = __toESM(require("os"), 1);
 var import_node_path34 = __toESM(require("path"), 1);
 var import_node_crypto15 = require("crypto");
 var import_node_fs14 = require("fs");
-var import_node_child_process19 = require("child_process");
+var import_node_child_process20 = require("child_process");
 
 // src/core/codex-runtime.ts
 var OWNED_OR_FORBIDDEN_FLAGS = /* @__PURE__ */ new Set([
@@ -75107,11 +75246,11 @@ function slugify2(value) {
   return slug.slice(0, 64) || "codex";
 }
 function gitRoot(cwd) {
-  const result = (0, import_node_child_process19.spawnSync)("git", ["rev-parse", "--show-toplevel"], { cwd, stdio: "pipe", encoding: "utf8" });
+  const result = (0, import_node_child_process20.spawnSync)("git", ["rev-parse", "--show-toplevel"], { cwd, stdio: "pipe", encoding: "utf8" });
   return result.status === 0 ? (result.stdout ?? "").trim() || null : null;
 }
 function mainGitRoot(cwd) {
-  const result = (0, import_node_child_process19.spawnSync)("git", ["rev-parse", "--git-common-dir"], { cwd, stdio: "pipe", encoding: "utf8" });
+  const result = (0, import_node_child_process20.spawnSync)("git", ["rev-parse", "--git-common-dir"], { cwd, stdio: "pipe", encoding: "utf8" });
   if (result.status !== 0) return null;
   const raw = (result.stdout ?? "").trim();
   if (!raw) return null;
@@ -75119,7 +75258,7 @@ function mainGitRoot(cwd) {
   return common.endsWith(`${import_node_path34.default.sep}.git`) ? import_node_path34.default.dirname(common) : common;
 }
 function resolveCodexExecutable() {
-  const result = (0, import_node_child_process19.spawnSync)("sh", ["-c", 'command -v "$1"', "xtrm", "codex"], {
+  const result = (0, import_node_child_process20.spawnSync)("sh", ["-c", 'command -v "$1"', "xtrm", "codex"], {
     stdio: "pipe",
     encoding: "utf8"
   });
@@ -75130,7 +75269,7 @@ function resolveCodexExecutable() {
 function callerSessionIdentity(session, socketArgs) {
   const socket = socketArgs;
   const probe2 = (args) => {
-    const result = (0, import_node_child_process19.spawnSync)("tmux", [...socket, ...args], { stdio: "pipe", encoding: "utf8" });
+    const result = (0, import_node_child_process20.spawnSync)("tmux", [...socket, ...args], { stdio: "pipe", encoding: "utf8" });
     return result.status === 0 ? (result.stdout ?? "").trim() : "";
   };
   if (session) {
@@ -75148,7 +75287,7 @@ function createdPaneId2(stdout) {
 }
 function resolvePaneWindowId2(paneId, socketArgs) {
   if (!/^%\d+$/.test(paneId)) return null;
-  const result = (0, import_node_child_process19.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", paneId, "#{window_id}"], {
+  const result = (0, import_node_child_process20.spawnSync)("tmux", [...socketArgs, "display-message", "-p", "-t", paneId, "#{window_id}"], {
     encoding: "utf8",
     stdio: "pipe"
   });
@@ -75184,7 +75323,7 @@ function skillNames(paths) {
   });
 }
 function renderCodexTask(role, issue2, cwd) {
-  const result = (0, import_node_child_process19.spawnSync)("sp", [
+  const result = (0, import_node_child_process20.spawnSync)("sp", [
     "render-task",
     role,
     "--issue-ref",
@@ -75210,11 +75349,11 @@ function renderCodexTask(role, issue2, cwd) {
   return output2.initial_prompt;
 }
 function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, socketArgs, buffer, profile, deleteBranch = true, paneId = null) {
-  if (buffer) (0, import_node_child_process19.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer], { stdio: "ignore" });
+  if (buffer) (0, import_node_child_process20.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer], { stdio: "ignore" });
   if (paneId === null) {
-    (0, import_node_child_process19.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName}`], { stdio: "ignore" });
+    (0, import_node_child_process20.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName}`], { stdio: "ignore" });
   } else if (paneId) {
-    (0, import_node_child_process19.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", paneId], { stdio: "ignore" });
+    (0, import_node_child_process20.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", paneId], { stdio: "ignore" });
   }
   const liveness = worktreeInUse(worktreePath, { exemptPids: callerProcessIds() });
   if (liveness.live) {
@@ -75226,9 +75365,9 @@ function cleanupCreatedLaunch(mainRoot, worktreePath, branchName, sessionName, s
     return;
   }
   const ledgerPath = canonicalWorktreePath(worktreePath);
-  const removal = (0, import_node_child_process19.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], { cwd: mainRoot, stdio: "pipe" });
+  const removal = (0, import_node_child_process20.spawnSync)("git", ["worktree", "remove", "--force", worktreePath], { cwd: mainRoot, stdio: "pipe" });
   if (removal.status === 0 || !(0, import_node_fs14.existsSync)(worktreePath)) removeLaunchLedger(import_node_os18.default.homedir(), ledgerPath);
-  if (deleteBranch) (0, import_node_child_process19.spawnSync)("git", ["branch", "-D", branchName], { cwd: mainRoot, stdio: "pipe" });
+  if (deleteBranch) (0, import_node_child_process20.spawnSync)("git", ["branch", "-D", branchName], { cwd: mainRoot, stdio: "pipe" });
   if (profile) removeCodexTrustProfile(profile, worktreePath);
 }
 async function waitForCodexSession(sessionsRoot, cwd, launchedAfterMs) {
@@ -75247,15 +75386,15 @@ async function launchCodexWorktreeSession(opts) {
   let createdPaneForCleanup = null;
   const killCreatedTarget = (sessionName2, socketArgs) => {
     if (createdPaneForCleanup === null) {
-      (0, import_node_child_process19.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName2}`], { stdio: "ignore" });
+      (0, import_node_child_process20.spawnSync)("tmux", [...socketArgs, "kill-session", "-t", `=${sessionName2}`], { stdio: "ignore" });
       return;
     }
     if (createdPaneForCleanup) {
-      (0, import_node_child_process19.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", createdPaneForCleanup], { stdio: "ignore" });
+      (0, import_node_child_process20.spawnSync)("tmux", [...socketArgs, "kill-pane", "-t", createdPaneForCleanup], { stdio: "ignore" });
     }
   };
   const cleanupLaunch = existing ? (_mainRoot, _worktreePath, _branchName, sessionName2, socketArgs, buffer2) => {
-    if (buffer2) (0, import_node_child_process19.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer2], { stdio: "ignore" });
+    if (buffer2) (0, import_node_child_process20.spawnSync)("tmux", [...socketArgs, "delete-buffer", "-b", buffer2], { stdio: "ignore" });
     killCreatedTarget(sessionName2, socketArgs);
   } : (mainRoot2, worktreePath2, branchName2, sessionName2, socketArgs, buffer2, profile) => cleanupCreatedLaunch(
     mainRoot2,
@@ -75342,9 +75481,9 @@ async function launchCodexWorktreeSession(opts) {
   const trustProfile = codexTrustProfile(codexHome, worktreePath);
   const pathCheck = existing ? { ok: true } : checkStructuredLaunchPaths({ json: structured, worktreePath, branchName });
   if (!pathCheck.ok) fail2("invalid_launch_path", pathCheck.error);
-  const refCheck = (0, import_node_child_process19.spawnSync)("git", ["check-ref-format", "--branch", branchName], { cwd: mainRoot, stdio: "pipe" });
+  const refCheck = (0, import_node_child_process20.spawnSync)("git", ["check-ref-format", "--branch", branchName], { cwd: mainRoot, stdio: "pipe" });
   if (refCheck.status !== 0) fail2("invalid_branch_name", `invalid worktree branch '${branchName}'`);
-  const existingBranch = (0, import_node_child_process19.spawnSync)("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
+  const existingBranch = (0, import_node_child_process20.spawnSync)("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
     cwd: mainRoot,
     stdio: "pipe"
   });
@@ -75369,7 +75508,7 @@ async function launchCodexWorktreeSession(opts) {
     requestedSkills = resolveRequestedSkills(mainRoot, opts.skills ?? [], "codex");
     if (opts.role) {
       roleName = opts.role;
-      const view = (0, import_node_child_process19.spawnSync)("sp", ["view", opts.role, "--raw", "--surface", "codex"], {
+      const view = (0, import_node_child_process20.spawnSync)("sp", ["view", opts.role, "--raw", "--surface", "codex"], {
         cwd: mainRoot,
         stdio: "pipe",
         encoding: "utf8",
@@ -75409,7 +75548,7 @@ async function launchCodexWorktreeSession(opts) {
     passthrough: passthrough.argv
   });
   const sessionName = roleName ? `role-codex-${slugify2(roleName)}${opts.issue ? `-${slugify2(opts.issue)}` : ""}` : `codex-${slugify2(slug)}`;
-  if (createsSession && (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${sessionName}`], { stdio: "pipe" }).status === 0) {
+  if (createsSession && (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "has-session", "-t", `=${sessionName}`], { stdio: "pipe" }).status === 0) {
     fail2("session_exists", `tmux session already exists: ${sessionName}`);
   }
   if (!structured) {
@@ -75423,14 +75562,14 @@ async function launchCodexWorktreeSession(opts) {
   if (!existing) {
     const base = fetchWorktreeBase(mainRoot, opts.base);
     if (!base.ok) fail2("worktree_base_unresolved", `Could not resolve worktree base: ${base.error}`);
-    const codexGit = (0, import_node_child_process19.spawnSync)("git", ["worktree", "add", "-b", branchName, worktreePath, base.ref], {
+    const codexGit = (0, import_node_child_process20.spawnSync)("git", ["worktree", "add", "-b", branchName, worktreePath, base.ref], {
       cwd: mainRoot,
       stdio: structured ? "pipe" : "inherit"
     });
     if (!codexGit.error && codexGit.status === 0) {
       created = true;
     } else {
-      const partialBranch = (0, import_node_child_process19.spawnSync)(
+      const partialBranch = (0, import_node_child_process20.spawnSync)(
         "git",
         ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`],
         { cwd: mainRoot, stdio: "pipe" }
@@ -75439,7 +75578,7 @@ async function launchCodexWorktreeSession(opts) {
         cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
         fail2("launch_failed_after_provisioning", `git worktree creation left partial state at ${worktreePath}`);
       }
-      const branchAtBase = (0, import_node_child_process19.spawnSync)("git", ["branch", branchName, base.ref], {
+      const branchAtBase = (0, import_node_child_process20.spawnSync)("git", ["branch", branchName, base.ref], {
         cwd: mainRoot,
         stdio: structured ? "pipe" : "inherit"
       });
@@ -75447,7 +75586,7 @@ async function launchCodexWorktreeSession(opts) {
         cleanupLaunch(mainRoot, worktreePath, branchName, sessionName, seatSocket, buffer);
         fail2("launch_failed_after_provisioning", `Could not start branch ${branchName} at ${base.ref}`);
       }
-      const bdFallback = (0, import_node_child_process19.spawnSync)("bd", ["worktree", "create", worktreePath, "--branch", branchName], {
+      const bdFallback = (0, import_node_child_process20.spawnSync)("bd", ["worktree", "create", worktreePath, "--branch", branchName], {
         cwd: mainRoot,
         stdio: structured ? "pipe" : "inherit"
       });
@@ -75465,14 +75604,14 @@ async function launchCodexWorktreeSession(opts) {
     }
     try {
       (0, import_node_fs14.rmSync)(import_node_path34.default.join(worktreePath, ".beads"), { recursive: true, force: true });
-      const tracked = (0, import_node_child_process19.spawnSync)("git", ["-C", worktreePath, "ls-files", "--", ".beads"], {
+      const tracked = (0, import_node_child_process20.spawnSync)("git", ["-C", worktreePath, "ls-files", "--", ".beads"], {
         cwd: worktreePath,
         stdio: "pipe",
         encoding: "utf8"
       });
       const paths = (tracked.stdout ?? "").split(/\r?\n/).filter(Boolean);
       if (paths.length > 0) {
-        (0, import_node_child_process19.spawnSync)("git", ["-C", worktreePath, "update-index", "--skip-worktree", "--", ...paths], {
+        (0, import_node_child_process20.spawnSync)("git", ["-C", worktreePath, "update-index", "--skip-worktree", "--", ...paths], {
           cwd: worktreePath,
           stdio: "pipe",
           encoding: "utf8"
@@ -75545,7 +75684,7 @@ async function launchCodexWorktreeSession(opts) {
   const envArgs = Object.entries(paneEnv).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
   let windowPaneId = "";
   const killWindow = () => {
-    if (windowPaneId) (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "kill-pane", "-t", windowPaneId], { stdio: "ignore" });
+    if (windowPaneId) (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "kill-pane", "-t", windowPaneId], { stdio: "ignore" });
   };
   const cleanupOnSignal = () => {
     killWindow();
@@ -75592,7 +75731,7 @@ async function launchCodexWorktreeSession(opts) {
 `);
     return `tmux reported '${reason}' after creating ${candidate}`;
   };
-  const launched = (0, import_node_child_process19.spawnSync)("tmux", [...createArgs, ...envArgs, paneCommand], { stdio: "pipe", encoding: "utf8" });
+  const launched = (0, import_node_child_process20.spawnSync)("tmux", [...createArgs, ...envArgs, paneCommand], { stdio: "pipe", encoding: "utf8" });
   const placedPane = effectiveWindow || placementTargeted ? createdPaneId2(launched.stdout) : "";
   if (launched.status !== 0 && !placedPaneExists(placedPane)) {
     cleanupAndFail((launched.stderr ?? "").trim() || `tmux ${createArgs[0]} failed`);
@@ -75602,28 +75741,28 @@ async function launchCodexWorktreeSession(opts) {
     windowPaneId = placedPane;
     createdPaneForCleanup = placedPane;
   }
-  const consumer = (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "wait-for", `${buffer}-consumer-ready`], {
+  const consumer = (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "wait-for", `${buffer}-consumer-ready`], {
     stdio: "pipe",
     encoding: "utf8",
     timeout: 5e3,
     killSignal: "SIGTERM"
   });
   if (consumer.status !== 0) cleanupAndFail("Codex prompt consumer did not become ready");
-  const loaded = (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "load-buffer", "-b", buffer, "-"], {
+  const loaded = (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "load-buffer", "-b", buffer, "-"], {
     input: JSON.stringify({ runtimeCmd: executable, runtimeArgs: runtimePlan.argv }),
     stdio: ["pipe", "pipe", "pipe"],
     encoding: "utf8"
   });
-  const signaled = loaded.status === 0 ? (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "wait-for", "-S", `${buffer}-ready`], { stdio: "pipe", encoding: "utf8" }) : null;
+  const signaled = loaded.status === 0 ? (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "wait-for", "-S", `${buffer}-ready`], { stdio: "pipe", encoding: "utf8" }) : null;
   if (loaded.status !== 0 || signaled?.status !== 0) cleanupAndFail("Codex prompt transport failed");
-  const paneId = effectiveWindow || placementTargeted ? windowPaneId : ((0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", sessionName, "-F", "#{pane_id}"], {
+  const paneId = effectiveWindow || placementTargeted ? windowPaneId : ((0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "list-panes", "-t", sessionName, "-F", "#{pane_id}"], {
     stdio: "pipe",
     encoding: "utf8"
   }).stdout ?? "").trim().split(/\r?\n/, 1)[0] ?? "";
   if (!/^%[0-9]+$/.test(paneId)) cleanupAndFail("Could not resolve Codex pane id");
-  applyPaneOptions(paneId, paneOptions, (command, argv) => (0, import_node_child_process19.spawnSync)(command, [...seatSocket, ...argv], { stdio: "pipe" }), { mainRoot });
+  applyPaneOptions(paneId, paneOptions, (command, argv) => (0, import_node_child_process20.spawnSync)(command, [...seatSocket, ...argv], { stdio: "pipe" }), { mainRoot });
   if ((effectiveWindow || placementTargeted) && placement.layout) {
-    (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
+    (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "select-layout", "-t", paneId, placement.layout], { stdio: "pipe" });
   }
   const session = await waitForCodexSession(import_node_path34.default.join(codexHome, "sessions"), worktreePath, launchedAfterMs);
   const launchedAt = new Date(launchedAfterMs).toISOString();
@@ -75657,7 +75796,7 @@ async function launchCodexWorktreeSession(opts) {
     if (structured) {
       if (!followSession) cleanupAndFail("Could not resolve placed tmux session identity");
       const placementKind = placement.kind === "pane" ? "pane" : (placement.kind === "workers" || placement.kind === "named-window") && placement.existingWindow ? "pane" : "window";
-      const version3 = (0, import_node_child_process19.spawnSync)(executable, ["--version"], {
+      const version3 = (0, import_node_child_process20.spawnSync)(executable, ["--version"], {
         cwd: worktreePath,
         stdio: "pipe",
         encoding: "utf8",
@@ -75693,13 +75832,13 @@ async function launchCodexWorktreeSession(opts) {
       stdoutIsTty: Boolean(process.stdout.isTTY),
       dispatched: dispatchedCaller()
     })) {
-      (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", followSession], { stdio: "pipe" });
-      (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
-      (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId], { stdio: "pipe" });
+      (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "switch-client", "-t", followSession], { stdio: "pipe" });
+      (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "select-window", "-t", paneId], { stdio: "pipe" });
+      (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "select-pane", "-t", paneId], { stdio: "pipe" });
     }
     process.exit(0);
   }
-  const sessionQuery = (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, "list-sessions", "-F", LIVE_SESSION_LISTING_FORMAT], {
+  const sessionQuery = (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, "list-sessions", "-F", LIVE_SESSION_LISTING_FORMAT], {
     stdio: "pipe",
     encoding: "utf8"
   });
@@ -75708,7 +75847,7 @@ async function launchCodexWorktreeSession(opts) {
   removeSignalCleanup();
   if (!attach) {
     if (structured) {
-      const version3 = (0, import_node_child_process19.spawnSync)(executable, ["--version"], {
+      const version3 = (0, import_node_child_process20.spawnSync)(executable, ["--version"], {
         cwd: worktreePath,
         stdio: "pipe",
         encoding: "utf8",
@@ -75735,7 +75874,7 @@ async function launchCodexWorktreeSession(opts) {
     }
     process.exit(0);
   }
-  const attached = (0, import_node_child_process19.spawnSync)("tmux", [...seatSocket, ...chooseAttachCommand(sessionName, Boolean(process.env.TMUX))], { stdio: "inherit" });
+  const attached = (0, import_node_child_process20.spawnSync)("tmux", [...seatSocket, ...chooseAttachCommand(sessionName, Boolean(process.env.TMUX))], { stdio: "inherit" });
   process.exit(attached.status ?? 0);
 }
 
@@ -76419,7 +76558,7 @@ async function readPiHookSettings(settingsPath) {
 }
 
 // src/core/service-skills-ensure.ts
-var import_node_child_process20 = require("child_process");
+var import_node_child_process21 = require("child_process");
 var import_node_path36 = __toESM(require("path"), 1);
 var import_fs_extra26 = __toESM(require_lib(), 1);
 init_skills_layout();
@@ -76482,7 +76621,7 @@ async function ensureServiceSkills(projectRoot, opts) {
     const packPath = pack ? import_node_path36.default.join(projectRoot, PACKS_REL, pack) : "";
     const packJsonPath = packPath ? import_node_path36.default.join(packPath, "PACK.json") : "";
     const originalPackMetadata = packJsonPath && await import_fs_extra26.default.pathExists(packJsonPath) ? await import_fs_extra26.default.readJson(packJsonPath).catch(() => null) : null;
-    const run5 = (0, import_node_child_process20.spawnSync)("python3", [migrator, repoName], {
+    const run5 = (0, import_node_child_process21.spawnSync)("python3", [migrator, repoName], {
       cwd: projectRoot,
       encoding: "utf8",
       // Pass the project root explicitly (the CLI knows it) so the migrator never
@@ -76521,7 +76660,7 @@ async function ensurePostMergeDriftHook(projectRoot, notes) {
   if (!await import_fs_extra26.default.pathExists(installer)) {
     return;
   }
-  const run5 = (0, import_node_child_process20.spawnSync)("python3", [installer, "--hooks-only"], {
+  const run5 = (0, import_node_child_process21.spawnSync)("python3", [installer, "--hooks-only"], {
     cwd: projectRoot,
     encoding: "utf8",
     env: { ...process.env, CLAUDE_PROJECT_DIR: projectRoot }
@@ -78472,7 +78611,7 @@ init_repo_root();
 init_confirmation();
 
 // src/core/dependency-maintenance.ts
-var import_node_child_process21 = require("child_process");
+var import_node_child_process22 = require("child_process");
 var import_node_fs19 = __toESM(require("fs"), 1);
 var import_node_path43 = __toESM(require("path"), 1);
 init_kleur();
@@ -78480,7 +78619,7 @@ var TOOLS = [
   { id: "sb", cli: "sb", packageName: "@jaggerxtrm/substrate", versionArgs: ["--version"] }
 ];
 function run2(command, args, cwd, timeout = 1e4) {
-  return (0, import_node_child_process21.spawnSync)(command, args, {
+  return (0, import_node_child_process22.spawnSync)(command, args, {
     cwd,
     encoding: "utf8",
     stdio: "pipe",
@@ -80455,7 +80594,7 @@ function createCleanCommand() {
 
 // src/commands/end.ts
 init_kleur();
-var import_node_child_process24 = require("child_process");
+var import_node_child_process25 = require("child_process");
 var import_node_fs22 = require("fs");
 var import_node_os24 = __toESM(require("os"), 1);
 var import_node_path47 = require("path");
@@ -80473,15 +80612,15 @@ function worktreeHoldsWork(cwd) {
   return { holds: false, reason: "clean after scaffolding exclusions; nothing unpushed" };
 }
 function git4(args, cwd) {
-  const r = (0, import_node_child_process24.spawnSync)("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process25.spawnSync)("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 function bd(args, cwd) {
-  const r = (0, import_node_child_process24.spawnSync)("bd", args, { cwd, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process25.spawnSync)("bd", args, { cwd, encoding: "utf8", stdio: "pipe" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
 }
 function sb(args, cwd) {
-  const r = (0, import_node_child_process24.spawnSync)("sb", args, { cwd, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process25.spawnSync)("sb", args, { cwd, encoding: "utf8", stdio: "pipe" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
 }
 function resolveIssueMeta(id, cwd) {
@@ -80510,7 +80649,7 @@ function linkPrToIssue(id, prUrl, cwd) {
   bd(["update", id, "--notes", `PR: ${prUrl}`], cwd);
 }
 function npm(args, cwd) {
-  const r = (0, import_node_child_process24.spawnSync)("npm", args, { cwd, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process25.spawnSync)("npm", args, { cwd, encoding: "utf8", stdio: "pipe" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 function resolveMainRepoRoot(cwd) {
@@ -80532,7 +80671,7 @@ function clearStatuslineClaim(repoRoot) {
 function cleanupWorktreePath(worktreePath, repoRoot) {
   const warnings = [];
   const ledgerPath = canonicalWorktreePath(worktreePath);
-  const removeResult = (0, import_node_child_process24.spawnSync)(
+  const removeResult = (0, import_node_child_process25.spawnSync)(
     "git",
     ["worktree", "remove", worktreePath, "--force"],
     { cwd: repoRoot, encoding: "utf8", stdio: "pipe" }
@@ -80541,7 +80680,7 @@ function cleanupWorktreePath(worktreePath, repoRoot) {
     const errorText = (removeResult.stderr ?? "").trim();
     if (errorText) warnings.push(errorText);
   }
-  const pruneResult = (0, import_node_child_process24.spawnSync)("git", ["worktree", "prune", "--expire", "now"], {
+  const pruneResult = (0, import_node_child_process25.spawnSync)("git", ["worktree", "prune", "--expire", "now"], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: "pipe"
@@ -80873,7 +81012,7 @@ function createEndCommand() {
     console.log(kleur_default.dim("  Creating PR..."));
     const prArgs = ["pr", "create", "--title", prTitle, "--body", prBody];
     if (opts.draft) prArgs.push("--draft");
-    const prResult = (0, import_node_child_process24.spawnSync)("gh", prArgs, { cwd, encoding: "utf8", stdio: "pipe" });
+    const prResult = (0, import_node_child_process25.spawnSync)("gh", prArgs, { cwd, encoding: "utf8", stdio: "pipe" });
     if (prResult.status !== 0) {
       console.error(kleur_default.red(`
   \u2717 PR creation failed:
@@ -80949,7 +81088,7 @@ function createEndCommand() {
 
 // src/commands/worktree.ts
 init_kleur();
-var import_node_child_process27 = require("child_process");
+var import_node_child_process28 = require("child_process");
 var import_node_fs25 = require("fs");
 var import_node_os27 = require("os");
 var import_node_path50 = require("path");
@@ -80957,13 +81096,13 @@ init_theme();
 init_confirmation();
 
 // src/core/worktree-release-pane.ts
-var import_node_child_process26 = require("child_process");
+var import_node_child_process27 = require("child_process");
 var import_node_fs24 = require("fs");
 var import_node_os26 = require("os");
 var import_node_path49 = require("path");
 
 // src/core/worktree-release.ts
-var import_node_child_process25 = require("child_process");
+var import_node_child_process26 = require("child_process");
 var import_node_crypto18 = require("crypto");
 var import_node_fs23 = require("fs");
 var import_node_os25 = require("os");
@@ -81048,7 +81187,7 @@ function appendLog2(line) {
   }
 }
 function git5(args, cwd, timeoutMs = 3e4) {
-  const r = (0, import_node_child_process25.spawnSync)("git", args, { cwd, encoding: "utf8", stdio: "pipe", timeout: timeoutMs });
+  const r = (0, import_node_child_process26.spawnSync)("git", args, { cwd, encoding: "utf8", stdio: "pipe", timeout: timeoutMs });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 function parseStatusZ(stdout) {
@@ -81345,7 +81484,7 @@ function pushedStateWith(worktree, branch, head, lookup) {
   for (const ref of ["origin/HEAD", "origin/main", "origin/master"]) {
     const exists = git5(["rev-parse", "--verify", "--quiet", ref], worktree);
     if (!exists.ok || !exists.out) continue;
-    const ancestor = (0, import_node_child_process25.spawnSync)("git", ["merge-base", "--is-ancestor", "HEAD", ref], {
+    const ancestor = (0, import_node_child_process26.spawnSync)("git", ["merge-base", "--is-ancestor", "HEAD", ref], {
       cwd: worktree,
       encoding: "utf8",
       stdio: "pipe"
@@ -81356,7 +81495,7 @@ function pushedStateWith(worktree, branch, head, lookup) {
   return lookup(worktree, branch, head);
 }
 function lookupPullRequest(worktree, branch, head) {
-  const gh = (0, import_node_child_process25.spawnSync)("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "state,headRefOid,number", "--limit", "5"], {
+  const gh = (0, import_node_child_process26.spawnSync)("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "state,headRefOid,number", "--limit", "5"], {
     cwd: worktree,
     encoding: "utf8",
     stdio: "pipe",
@@ -81438,7 +81577,7 @@ function checkRelease(opts) {
   const exempt = launcherLinks(worktree, repoRoot);
   facts.exemptLinks = [...exempt];
   const ctx = { worktree, repoRoot, exemptLinks: exempt };
-  const status2 = (0, import_node_child_process25.spawnSync)("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+  const status2 = (0, import_node_child_process26.spawnSync)("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], {
     cwd: worktree,
     encoding: "utf8",
     stdio: "pipe",
@@ -81455,7 +81594,7 @@ function checkRelease(opts) {
       }
     }
   }
-  const ignored = (0, import_node_child_process25.spawnSync)("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+  const ignored = (0, import_node_child_process26.spawnSync)("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
     cwd: worktree,
     encoding: "utf8",
     stdio: "pipe",
@@ -81471,7 +81610,7 @@ function checkRelease(opts) {
   }
   facts.dirty = [...new Set(facts.dirty)];
   facts.ignoredWork = [...new Set(facts.ignoredWork)];
-  const untracked = (0, import_node_child_process25.spawnSync)("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+  const untracked = (0, import_node_child_process26.spawnSync)("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
     cwd: worktree,
     encoding: "utf8",
     stdio: "pipe",
@@ -81674,7 +81813,7 @@ var PANE_FORMAT2 = [
 ].join(FIELD_SEP);
 var PANE_FIELD_COUNT = 8;
 function tmux(args, socketArgs = [], timeoutMs = 15e3) {
-  const r = (0, import_node_child_process26.spawnSync)("tmux", [...socketArgs, ...args], { encoding: "utf8", stdio: "pipe", timeout: timeoutMs });
+  const r = (0, import_node_child_process27.spawnSync)("tmux", [...socketArgs, ...args], { encoding: "utf8", stdio: "pipe", timeout: timeoutMs });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
 }
 function sleep(ms) {
@@ -81804,7 +81943,7 @@ function readPaneInfo(paneId, socketArgs = []) {
   };
 }
 function mainRootFor(worktreePath) {
-  const r = (0, import_node_child_process26.spawnSync)("git", ["rev-parse", "--git-common-dir"], { cwd: worktreePath, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process27.spawnSync)("git", ["rev-parse", "--git-common-dir"], { cwd: worktreePath, encoding: "utf8", stdio: "pipe" });
   if (r.status !== 0) return null;
   const common = (r.stdout ?? "").trim();
   if (!common) return null;
@@ -81832,7 +81971,7 @@ function addAllowed(pid, allowed, ppids) {
   for (const child of processTree(pid, ppids)) allowed.add(child);
 }
 function headOf(worktree) {
-  const r = (0, import_node_child_process26.spawnSync)("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process27.spawnSync)("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8", stdio: "pipe" });
   return r.status === 0 ? (r.stdout ?? "").trim() || null : null;
 }
 var CONFIRM_TIMEOUT_MS = 12e4;
@@ -81853,16 +81992,16 @@ function confirmWith(spawn4, { client, prompt }) {
   if (result.error || result.status !== 0) return "declined";
   return (result.stdout ?? "").includes(CONFIRM_MARKER) ? "confirmed" : "declined";
 }
-var confirmRelease = (input2) => confirmWith(import_node_child_process26.spawnSync, input2);
+var confirmRelease = (input2) => confirmWith(import_node_child_process27.spawnSync, input2);
 function trackedInWorktree(worktree, relPath) {
-  const result = (0, import_node_child_process26.spawnSync)("git", ["-C", worktree, "ls-files", "--error-unmatch", "--", relPath], {
+  const result = (0, import_node_child_process27.spawnSync)("git", ["-C", worktree, "ls-files", "--error-unmatch", "--", relPath], {
     encoding: "utf8",
     stdio: "pipe"
   });
   return result.status === 0;
 }
 function runGitRemove(repoRoot, worktree) {
-  return (0, import_node_child_process26.spawnSync)("git", ["worktree", "remove", worktree], {
+  return (0, import_node_child_process27.spawnSync)("git", ["worktree", "remove", worktree], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: "pipe"
@@ -82502,7 +82641,7 @@ function gatherKeybindingProbes() {
 
 // src/commands/worktree.ts
 function git6(args, cwd) {
-  const r = (0, import_node_child_process27.spawnSync)("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process28.spawnSync)("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
   return {
     ok: r.status === 0,
     out: (r.stdout ?? "").trim(),
@@ -82586,7 +82725,7 @@ function listXtWorktrees(repoRoot) {
       wt.launchedAt = meta3.launchedAt;
     } catch {
     }
-    const logR = (0, import_node_child_process27.spawnSync)("git", ["log", "-1", "--format=%ci%s", "HEAD"], {
+    const logR = (0, import_node_child_process28.spawnSync)("git", ["log", "-1", "--format=%ci%s", "HEAD"], {
       cwd: wt.path,
       encoding: "utf8",
       stdio: "pipe"
@@ -82632,7 +82771,7 @@ function runGitWorktreePrune(repoRoot) {
   };
 }
 function isMergedIntoMain(branch, repoRoot, head, spawn4 = (args) => {
-  const r = (0, import_node_child_process27.spawnSync)("git", args, { cwd: repoRoot, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process28.spawnSync)("git", args, { cwd: repoRoot, encoding: "utf8", stdio: "pipe" });
   return { status: r.status, stdout: r.stdout };
 }) {
   const branchShort = branch.replace("refs/heads/", "");
@@ -82831,7 +82970,7 @@ function buildPrStatus(branch, pr, repoRoot, error62) {
 }
 function getPrStatus(branch, repoRoot) {
   const branchShort = normalizeBranchName(branch);
-  const r = (0, import_node_child_process27.spawnSync)("gh", [
+  const r = (0, import_node_child_process28.spawnSync)("gh", [
     "pr",
     "list",
     "--head",
@@ -83490,7 +83629,7 @@ function applyReap(plan, options = {}) {
   return { plan: { ...plan, mode: "apply" }, outcomes };
 }
 function resolveXtBinary() {
-  const which = (0, import_node_child_process27.spawnSync)("which", ["xt"], { encoding: "utf8", stdio: "pipe" });
+  const which = (0, import_node_child_process28.spawnSync)("which", ["xt"], { encoding: "utf8", stdio: "pipe" });
   if (which.status === 0 && which.stdout.trim()) return which.stdout.trim();
   return `${process.execPath} ${process.argv[1] ?? "xt"}`;
 }
@@ -83535,7 +83674,7 @@ WantedBy=timers.target
   }
   const messages = [];
   for (const args of [["--user", "daemon-reload"], ["--user", "enable", "--now", "xt-worktree-reap.timer"]]) {
-    const r = (0, import_node_child_process27.spawnSync)("systemctl", args, { encoding: "utf8", stdio: "pipe" });
+    const r = (0, import_node_child_process28.spawnSync)("systemctl", args, { encoding: "utf8", stdio: "pipe" });
     messages.push(r.status === 0 ? `systemctl ${args.join(" ")} ok` : `systemctl ${args.join(" ")} failed: ${(r.stderr ?? "").trim() || "unknown error"}`);
   }
   return { units, messages };
@@ -84095,7 +84234,7 @@ function clearStatuslineClaim2(repoRoot) {
 // src/commands/attach.ts
 init_kleur();
 var import_prompts5 = __toESM(require_prompts3(), 1);
-var import_node_child_process29 = require("child_process");
+var import_node_child_process30 = require("child_process");
 var import_node_fs27 = require("fs");
 var import_node_os29 = require("os");
 var import_node_path52 = require("path");
@@ -84103,7 +84242,7 @@ init_theme();
 init_pi_runtime();
 
 // src/utils/worktree-pane-issue.ts
-var import_node_child_process28 = require("child_process");
+var import_node_child_process29 = require("child_process");
 var PANE_LISTING_FORMAT = [
   tmuxField("pane_current_path"),
   tmuxField("@agent_worktree"),
@@ -84114,7 +84253,7 @@ var PANE_LISTING_FIELD_COUNT = 4;
 var PANE_PROBE_TIMEOUT_MS = 2e3;
 function listAgentPanes(timeoutMs = PANE_PROBE_TIMEOUT_MS) {
   try {
-    const result = (0, import_node_child_process28.spawnSync)("tmux", ["list-panes", "-a", "-F", PANE_LISTING_FORMAT], {
+    const result = (0, import_node_child_process29.spawnSync)("tmux", ["list-panes", "-a", "-F", PANE_LISTING_FORMAT], {
       encoding: "utf8",
       stdio: "pipe",
       timeout: timeoutMs,
@@ -84330,7 +84469,7 @@ function currentPaneId(env3 = process.env) {
   if (!env3.TMUX) return null;
   const fromEnv = (env3.TMUX_PANE ?? "").trim();
   if (PANE_ID.test(fromEnv)) return fromEnv;
-  const probe2 = (0, import_node_child_process29.spawnSync)("tmux", ["display-message", "-p", "#{pane_id}"], { stdio: "pipe", encoding: "utf8" });
+  const probe2 = (0, import_node_child_process30.spawnSync)("tmux", ["display-message", "-p", "#{pane_id}"], { stdio: "pipe", encoding: "utf8" });
   const paneId = (probe2.stdout ?? "").trim();
   return PANE_ID.test(paneId) ? paneId : null;
 }
@@ -84711,19 +84850,19 @@ starts a new one with the same launch settings. Example: xt attach worker-name -
     const paneId = currentPaneId();
     if (paneId) {
       for (const key of RESTORED_PANE_KEYS) {
-        (0, import_node_child_process29.spawnSync)("tmux", ["set-option", "-p", "-u", "-t", paneId, key], { stdio: "pipe" });
+        (0, import_node_child_process30.spawnSync)("tmux", ["set-option", "-p", "-u", "-t", paneId, key], { stdio: "pipe" });
       }
       for (const { key, value } of restoredOptions) {
-        (0, import_node_child_process29.spawnSync)("tmux", ["set-option", "-p", "-t", paneId, key, value], { stdio: "pipe" });
+        (0, import_node_child_process30.spawnSync)("tmux", ["set-option", "-p", "-t", paneId, key, value], { stdio: "pipe" });
       }
       if (restoredName) {
-        (0, import_node_child_process29.spawnSync)("tmux", ["select-pane", "-t", paneId, "-T", restoredName], { stdio: "pipe" });
+        (0, import_node_child_process30.spawnSync)("tmux", ["select-pane", "-t", paneId, "-T", restoredName], { stdio: "pipe" });
       }
       console.log(kleur_default.dim(`  restored: ${restoredOptions.map((option) => `${option.key}=${option.value}`).join(" ")}`));
     } else if (!launchForRestore) {
       console.log(kleur_default.dim("  restored: nothing (no launch record; outside tmux)"));
     }
-    const result = (0, import_node_child_process29.spawnSync)(runtime, resumeArgs, {
+    const result = (0, import_node_child_process30.spawnSync)(runtime, resumeArgs, {
       cwd: target.path,
       stdio: "inherit",
       env: buildAttachEnv(process.env, runtime, restoredDispatcher, holderFromWorktreePath(target.path), target.path, restoredOptions, restoredRoleIdentity)
@@ -84752,7 +84891,7 @@ init_kleur();
 var import_fs_extra41 = __toESM(require_lib(), 1);
 var import_node_os30 = __toESM(require("os"), 1);
 var import_node_path53 = __toESM(require("path"), 1);
-var import_node_child_process30 = require("child_process");
+var import_node_child_process31 = require("child_process");
 var SHIM_MARKER = "# xtrm-acli-agent-shim v1";
 var DEFAULT_SITE = "mercuryintel.atlassian.net";
 function jiraIdentityPaths(home = import_node_os30.default.homedir()) {
@@ -85110,7 +85249,7 @@ exec "$real" "$@"
 `;
 }
 var defaultRun = (cmd, args, opts) => {
-  const r = (0, import_node_child_process30.spawnSync)(cmd, args, { env: opts.env, input: opts.input, encoding: "utf8" });
+  const r = (0, import_node_child_process31.spawnSync)(cmd, args, { env: opts.env, input: opts.input, encoding: "utf8" });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 };
 function isOurShim(file2) {
@@ -85304,7 +85443,7 @@ init_kleur();
 var import_node_fs31 = require("fs");
 var import_node_os33 = __toESM(require("os"), 1);
 var import_node_path56 = __toESM(require("path"), 1);
-var import_node_child_process31 = require("child_process");
+var import_node_child_process32 = require("child_process");
 
 // src/core/pr-issue-link.ts
 function parseEnvelope(stdout) {
@@ -85434,9 +85573,9 @@ function markerGuidance(ref) {
   ];
 }
 function defaultRunSb() {
-  const { spawnSync: spawnSync56 } = require("child_process");
+  const { spawnSync: spawnSync57 } = require("child_process");
   return (cmd, args, opts) => {
-    const result = spawnSync56(cmd, args, {
+    const result = spawnSync57(cmd, args, {
       encoding: "utf8",
       input: opts.input ?? void 0,
       cwd: opts.cwd,
@@ -86146,7 +86285,7 @@ function realGh() {
   return (process.env.XTRM_REAL_GH ?? "").trim() || "gh";
 }
 function ghView(args, cwd) {
-  const result = (0, import_node_child_process31.spawnSync)(realGh(), args, {
+  const result = (0, import_node_child_process32.spawnSync)(realGh(), args, {
     encoding: "utf8",
     cwd,
     stdio: ["ignore", "pipe", "pipe"],
@@ -86871,16 +87010,16 @@ function isCacheValid(cache, entries, ttlMs = DEFAULT_TTL_MS) {
 
 // src/commands/docs-cross-check-gh.ts
 init_kleur();
-var import_node_child_process32 = require("child_process");
+var import_node_child_process33 = require("child_process");
 function isGhAvailable() {
-  return (0, import_node_child_process32.spawnSync)("gh", ["--version"], { stdio: "pipe", encoding: "utf8" }).status === 0;
+  return (0, import_node_child_process33.spawnSync)("gh", ["--version"], { stdio: "pipe", encoding: "utf8" }).status === 0;
 }
 function fetchRecentPrs(repoRoot, days) {
   if (!isGhAvailable()) {
     console.log(kleur_default.yellow("  \u26A0 gh CLI not found \u2014 skipping PR data (install gh to enable cross-check)"));
     return [];
   }
-  const r = (0, import_node_child_process32.spawnSync)("gh", [
+  const r = (0, import_node_child_process33.spawnSync)("gh", [
     "pr",
     "list",
     "--state",
@@ -86910,12 +87049,12 @@ function fetchRecentPrs(repoRoot, days) {
 }
 
 // src/commands/docs-cross-check-bd.ts
-var import_node_child_process33 = require("child_process");
+var import_node_child_process34 = require("child_process");
 init_kleur();
 var _bdAvailable = null;
 function isBdAvailable() {
   if (_bdAvailable !== null) return _bdAvailable;
-  const r = (0, import_node_child_process33.spawnSync)("bd", ["--version"], { stdio: "pipe", encoding: "utf8" });
+  const r = (0, import_node_child_process34.spawnSync)("bd", ["--version"], { stdio: "pipe", encoding: "utf8" });
   _bdAvailable = r.status === 0;
   return _bdAvailable;
 }
@@ -86927,7 +87066,7 @@ function fetchClosedBdIssues(days) {
     logBdWarning("fetchClosedBdIssues: bd CLI not available, skipping issue fetch");
     return [];
   }
-  const r = (0, import_node_child_process33.spawnSync)("bd", [
+  const r = (0, import_node_child_process34.spawnSync)("bd", [
     "query",
     `status=closed AND updated>${days}d`,
     "--json"
@@ -87455,7 +87594,7 @@ ${content}`;
 
 // src/commands/debug.ts
 init_kleur();
-var import_node_child_process34 = require("child_process");
+var import_node_child_process35 = require("child_process");
 var import_node_fs32 = require("fs");
 var import_node_path57 = require("path");
 var committedLabel = (outcome) => outcome === "error" ? "ACMT-" : "ACMT+";
@@ -87598,7 +87737,7 @@ function buildWhere(opts, base) {
 }
 function queryEvents(dbPath, where, limit) {
   const sql = `SELECT id,ts,session_id,runtime,worktree,kind,tool_name,outcome,issue_id,duration_ms,data FROM events${where ? ` WHERE ${where}` : ""} ORDER BY id ASC LIMIT ${limit}`;
-  const result = (0, import_node_child_process34.spawnSync)("sqlite3", [dbPath, "-json", sql], {
+  const result = (0, import_node_child_process35.spawnSync)("sqlite3", [dbPath, "-json", sql], {
     stdio: ["pipe", "pipe", "pipe"],
     encoding: "utf8",
     timeout: 5e3
@@ -87655,10 +87794,10 @@ function createDebugCommand() {
 init_kleur();
 var import_fs_extra45 = __toESM(require_lib(), 1);
 var import_path24 = __toESM(require("path"), 1);
-var import_node_child_process35 = require("child_process");
+var import_node_child_process36 = require("child_process");
 init_theme();
 function run3(cmd, args, cwd) {
-  const r = (0, import_node_child_process35.spawnSync)(cmd, args, { cwd, encoding: "utf8", stdio: "pipe" });
+  const r = (0, import_node_child_process36.spawnSync)(cmd, args, { cwd, encoding: "utf8", stdio: "pipe" });
   return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
 }
 function detectDefaultBranch2(cwd) {
@@ -88099,10 +88238,10 @@ var import_node_os37 = __toESM(require("os"), 1);
 var import_node_path62 = __toESM(require("path"), 1);
 
 // src/core/review-prepare/runner.ts
-var import_node_child_process36 = require("child_process");
+var import_node_child_process37 = require("child_process");
 var MAX_BUFFER = 256 * 1024 * 1024;
 var spawnRunner = (cmd, args, opts = {}) => {
-  const r = (0, import_node_child_process36.spawnSync)(cmd, args, {
+  const r = (0, import_node_child_process37.spawnSync)(cmd, args, {
     cwd: opts.cwd,
     env: opts.env ?? process.env,
     encoding: "utf8",
@@ -90222,7 +90361,7 @@ function createSkillsCommand() {
 // src/commands/claude-sync.ts
 var import_fs_extra47 = __toESM(require_lib(), 1);
 var import_node_path64 = __toESM(require("path"), 1);
-var import_node_child_process37 = require("child_process");
+var import_node_child_process38 = require("child_process");
 init_kleur();
 var SENTINEL_RE = /<!-- XTRM-MANAGED:(\S+) start v=(\S+) -->\n([\s\S]*?)\n<!-- XTRM-MANAGED:\1 end -->/g;
 function parseFrontmatter2(text2) {
@@ -90313,7 +90452,7 @@ function renderFragmentBody(frag, ctx) {
 function detectRepoContext(cwd) {
   let repoName = import_node_path64.default.basename(cwd);
   try {
-    const top = (0, import_node_child_process37.execSync)("git rev-parse --show-toplevel", { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const top = (0, import_node_child_process38.execSync)("git rev-parse --show-toplevel", { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     if (top) repoName = import_node_path64.default.basename(top);
   } catch {
   }
@@ -90518,7 +90657,7 @@ var import_prompts6 = __toESM(require_prompts3(), 1);
 
 // src/core/claude-route.ts
 var import_node_fs39 = require("fs");
-var import_node_child_process38 = require("child_process");
+var import_node_child_process39 = require("child_process");
 var import_node_os39 = require("os");
 var import_node_path65 = __toESM(require("path"), 1);
 init_zod();
@@ -90720,7 +90859,7 @@ function getClaudeRouteStatus(location = resolveClaudeRouteConfigLocation(), rea
   };
 }
 function resolveKnownSpecialistNames(run5 = (command, args) => {
-  const result = (0, import_node_child_process38.spawnSync)(command, args, { encoding: "utf-8", timeout: 5e3 });
+  const result = (0, import_node_child_process39.spawnSync)(command, args, { encoding: "utf-8", timeout: 5e3 });
   return { status: result.status, stdout: result.stdout ?? "" };
 }) {
   const result = run5("sp", ["list", "--json"]);
@@ -90944,11 +91083,11 @@ function createClaudeRouteCommand() {
 // src/commands/doctor.ts
 var import_fs_extra50 = __toESM(require_lib(), 1);
 var import_node_path71 = __toESM(require("path"), 1);
-var import_node_child_process41 = require("child_process");
+var import_node_child_process42 = require("child_process");
 init_kleur();
 
 // src/core/bundle-freshness.ts
-var import_node_child_process39 = require("child_process");
+var import_node_child_process40 = require("child_process");
 var import_node_fs40 = require("fs");
 var import_node_path66 = require("path");
 var CHECKOUT_WRITE_WINDOW_MS = 5e3;
@@ -91148,7 +91287,7 @@ function commitVerdict(git10, bundleRelPath, sourceRelDir, ctx) {
 function runGit2(cliRoot, args) {
   const env3 = { ...process.env };
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"]) delete env3[key];
-  const result = (0, import_node_child_process39.spawnSync)("git", ["-C", cliRoot, ...args], { encoding: "utf8", env: env3 });
+  const result = (0, import_node_child_process40.spawnSync)("git", ["-C", cliRoot, ...args], { encoding: "utf8", env: env3 });
   return { status: result.status, stdout: typeof result.stdout === "string" ? result.stdout : "" };
 }
 function realGit(cliRoot) {
@@ -91666,7 +91805,7 @@ function getClaudeChannelStatus(paths) {
 
 // src/utils/npm-latest.ts
 var import_node_fs42 = require("fs");
-var import_node_child_process40 = require("child_process");
+var import_node_child_process41 = require("child_process");
 var import_node_path70 = __toESM(require("path"), 1);
 var import_node_os42 = __toESM(require("os"), 1);
 var XTRM_PACKAGES = [
@@ -91698,7 +91837,7 @@ function writeCache2(file2, data) {
   }
 }
 function defaultNpmView(pkg) {
-  const result = (0, import_node_child_process40.spawnSync)("npm", ["view", pkg, "version", "--registry", NPMJS_REGISTRY], {
+  const result = (0, import_node_child_process41.spawnSync)("npm", ["view", pkg, "version", "--registry", NPMJS_REGISTRY], {
     encoding: "utf8",
     stdio: "pipe",
     timeout: NPM_VIEW_TIMEOUT_MS
@@ -91708,7 +91847,7 @@ function defaultNpmView(pkg) {
   return v.length > 0 ? v : null;
 }
 function defaultInstalledResolver(pkg) {
-  const rootResult = (0, import_node_child_process40.spawnSync)("npm", ["root", "-g"], {
+  const rootResult = (0, import_node_child_process41.spawnSync)("npm", ["root", "-g"], {
     encoding: "utf8",
     stdio: "pipe",
     timeout: NPM_VIEW_TIMEOUT_MS
@@ -91833,7 +91972,7 @@ ${kleur_default.bold(`\u2500\u2500 ${label} ${line}`)}`);
 function runSelfCheck(cwd) {
   const cliEntry = process.argv[1];
   if (!cliEntry) return null;
-  const result = (0, import_node_child_process41.spawnSync)(process.execPath, [cliEntry, "claude-sync", "--check", "--json", "--cwd", cwd], {
+  const result = (0, import_node_child_process42.spawnSync)(process.execPath, [cliEntry, "claude-sync", "--check", "--json", "--cwd", cwd], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -92408,9 +92547,9 @@ ${kleur_default.bold("xt doctor")}
     else if (bundle.state === "stale") warn(formatBundleFreshness(bundle));
     else console.log(kleur_default.dim(`  ${formatBundleFreshness(bundle)}`));
     section2("Runtime availability");
-    const claudeAvailable = (0, import_node_child_process41.spawnSync)("claude", ["--version"], { stdio: "ignore" }).status === 0;
-    const piAvailable = (0, import_node_child_process41.spawnSync)("pi", ["--version"], { stdio: "ignore" }).status === 0;
-    const pnpmAvailable = (0, import_node_child_process41.spawnSync)("pnpm", ["--version"], { stdio: "ignore" }).status === 0;
+    const claudeAvailable = (0, import_node_child_process42.spawnSync)("claude", ["--version"], { stdio: "ignore" }).status === 0;
+    const piAvailable = (0, import_node_child_process42.spawnSync)("pi", ["--version"], { stdio: "ignore" }).status === 0;
+    const pnpmAvailable = (0, import_node_child_process42.spawnSync)("pnpm", ["--version"], { stdio: "ignore" }).status === 0;
     claudeAvailable ? ok("claude CLI available") : warn(CLAUDE_CLI_MISSING_MESSAGE);
     if (satisfiesNodeFloor()) {
       ok(`Node ${process.versions.node} meets the Claude Code bridge floor (>= ${PI_CLAUDE_BRIDGE_MIN_NODE_MAJOR})`);
@@ -92502,7 +92641,7 @@ function createBootstrapCommand() {
 
 // src/commands/update.ts
 init_kleur();
-var import_node_child_process42 = require("child_process");
+var import_node_child_process43 = require("child_process");
 var import_node_path75 = __toESM(require("path"), 1);
 var import_fs_extra55 = __toESM(require_lib(), 1);
 init_pi_runtime();
@@ -93037,7 +93176,7 @@ function commitAllReposPatch(repoRoot) {
   return { ok: true, message: `committed ${hash2.stdout.trim()}` };
 }
 function spawnGit(repoRoot, args) {
-  return (0, import_node_child_process42.spawnSync)("git", args, {
+  return (0, import_node_child_process43.spawnSync)("git", args, {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: "pipe",
@@ -93170,17 +93309,17 @@ function createUpdateCommand() {
 // src/commands/release.ts
 init_kleur();
 var import_node_fs44 = require("fs");
-var import_node_child_process44 = require("child_process");
+var import_node_child_process45 = require("child_process");
 var import_node_path77 = __toESM(require("path"), 1);
 
 // src/core/xt-reports.ts
 var import_node_fs43 = require("fs");
-var import_node_child_process43 = require("child_process");
+var import_node_child_process44 = require("child_process");
 var import_node_path76 = __toESM(require("path"), 1);
 var DEFAULT_CAP_BYTES = 5e4;
 var REPORT_DIR = ".xtrm/reports";
 function getCommitDate(ref, cwd) {
-  return (0, import_node_child_process43.execFileSync)("git", ["log", "-1", "--format=%cs", ref], {
+  return (0, import_node_child_process44.execFileSync)("git", ["log", "-1", "--format=%cs", ref], {
     cwd,
     encoding: "utf8"
   }).trim();
@@ -93249,7 +93388,7 @@ var RELEASE_SCOPE_PATTERNS = [
   /^dist(?:\/|$)/
 ];
 function run4(cmd, args, cwd) {
-  const result = (0, import_node_child_process44.spawnSync)(cmd, args, { cwd, encoding: "utf8", stdio: "pipe" });
+  const result = (0, import_node_child_process45.spawnSync)(cmd, args, { cwd, encoding: "utf8", stdio: "pipe" });
   return {
     status: result.status ?? 1,
     stdout: result.stdout ?? "",
@@ -94104,7 +94243,7 @@ function renderHuman2(report) {
 init_kleur();
 var import_fs_extra61 = __toESM(require_lib(), 1);
 var import_node_path83 = __toESM(require("path"), 1);
-var import_node_child_process47 = require("child_process");
+var import_node_child_process48 = require("child_process");
 var import_yaml5 = __toESM(require_dist3(), 1);
 init_repo_root();
 
@@ -94176,10 +94315,10 @@ function toChangeContractNode({ spec, effectiveScrutiny }) {
 }
 
 // src/spec/dispatch.ts
-var import_node_child_process45 = require("child_process");
+var import_node_child_process46 = require("child_process");
 function dispatchPlanner(plannerBeadId, opts = {}) {
   const sp = opts.spBinary ?? process.env.XT_SPEC_SP_BINARY ?? "sp";
-  const r = (0, import_node_child_process45.spawnSync)(sp, ["run", "planner", "--bead", plannerBeadId, "--background", "--json"], {
+  const r = (0, import_node_child_process46.spawnSync)(sp, ["run", "planner", "--bead", plannerBeadId, "--background", "--json"], {
     encoding: "utf8"
   });
   if (r.status !== 0) {
@@ -94360,7 +94499,7 @@ function createSpecApplyCommand() {
 }
 function bdCreatePlannerBead(args) {
   const bd2 = process.env.XT_SPEC_BD_BINARY ?? "bd";
-  const r = (0, import_node_child_process47.spawnSync)(
+  const r = (0, import_node_child_process48.spawnSync)(
     bd2,
     ["create", "--type", "task", "--priority", "1", "--title", args.title, "--description", args.description, "--json"],
     { encoding: "utf8" }
@@ -94383,7 +94522,7 @@ var import_node_path84 = __toESM(require("path"), 1);
 var import_yaml6 = __toESM(require_dist3(), 1);
 
 // src/spec/drift.ts
-var import_node_child_process48 = require("child_process");
+var import_node_child_process49 = require("child_process");
 async function computeStatus(spec, opts = {}) {
   const bd2 = opts.bdBinary ?? process.env.XT_SPEC_BD_BINARY ?? "bd";
   const epic = spec.links.epic ?? null;
@@ -94433,7 +94572,7 @@ async function computeStatus(spec, opts = {}) {
   };
 }
 function bdShow(bd2, id) {
-  const r = (0, import_node_child_process48.spawnSync)(bd2, ["show", id, "--json"], { encoding: "utf8" });
+  const r = (0, import_node_child_process49.spawnSync)(bd2, ["show", id, "--json"], { encoding: "utf8" });
   if (r.status !== 0) return null;
   try {
     return JSON.parse(r.stdout);
@@ -94442,7 +94581,7 @@ function bdShow(bd2, id) {
   }
 }
 function bdChildrenDiff(bd2, epic, knownChildren) {
-  const r = (0, import_node_child_process48.spawnSync)(bd2, ["children", epic, "--json"], { encoding: "utf8" });
+  const r = (0, import_node_child_process49.spawnSync)(bd2, ["children", epic, "--json"], { encoding: "utf8" });
   if (r.status !== 0) return [];
   try {
     const parsed = JSON.parse(r.stdout);
@@ -94453,7 +94592,7 @@ function bdChildrenDiff(bd2, epic, knownChildren) {
   }
 }
 function bdCycles(bd2, epic) {
-  const r = (0, import_node_child_process48.spawnSync)(bd2, ["dep", "cycles", "--scope", epic, "--json"], { encoding: "utf8" });
+  const r = (0, import_node_child_process49.spawnSync)(bd2, ["dep", "cycles", "--scope", epic, "--json"], { encoding: "utf8" });
   if (r.status !== 0) return [];
   try {
     const parsed = JSON.parse(r.stdout);
@@ -94520,7 +94659,7 @@ var import_node_path85 = __toESM(require("path"), 1);
 var import_yaml7 = __toESM(require_dist3(), 1);
 
 // src/spec/archive-gate.ts
-var import_node_child_process49 = require("child_process");
+var import_node_child_process50 = require("child_process");
 async function checkArchiveGate(spec, opts = {}) {
   const bd2 = opts.bdBinary ?? process.env.XT_SPEC_BD_BINARY ?? "bd";
   const failures = [];
@@ -94565,7 +94704,7 @@ async function checkArchiveGate(spec, opts = {}) {
   return { ok: failures.length === 0, failures };
 }
 function bdStatus(bd2, id) {
-  const r = (0, import_node_child_process49.spawnSync)(bd2, ["show", id, "--json"], { encoding: "utf8" });
+  const r = (0, import_node_child_process50.spawnSync)(bd2, ["show", id, "--json"], { encoding: "utf8" });
   if (r.status !== 0) return null;
   try {
     return JSON.parse(r.stdout).status ?? null;
@@ -94574,7 +94713,7 @@ function bdStatus(bd2, id) {
   }
 }
 function bdKv(bd2, key) {
-  const r = (0, import_node_child_process49.spawnSync)(bd2, ["kv", "get", key], { encoding: "utf8" });
+  const r = (0, import_node_child_process50.spawnSync)(bd2, ["kv", "get", key], { encoding: "utf8" });
   if (r.status !== 0) return null;
   const value = r.stdout.trim();
   return value.length > 0 ? value : null;
@@ -95603,7 +95742,7 @@ function createHooksCommand() {
 // src/commands/version.ts
 var import_node_fs45 = require("fs");
 var import_node_path87 = require("path");
-var import_node_child_process50 = require("child_process");
+var import_node_child_process51 = require("child_process");
 init_kleur();
 function readInstallPackageJson() {
   const candidates = [
@@ -95626,7 +95765,7 @@ function detectSource(installRoot) {
 }
 function readGitCommit(installRoot) {
   if (!(0, import_node_fs45.existsSync)((0, import_node_path87.resolve)(installRoot, ".git"))) return null;
-  const result = (0, import_node_child_process50.spawnSync)("git", ["rev-parse", "HEAD"], {
+  const result = (0, import_node_child_process51.spawnSync)("git", ["rev-parse", "HEAD"], {
     cwd: installRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"]
@@ -95636,7 +95775,7 @@ function readGitCommit(installRoot) {
 }
 function readGitDirty(installRoot) {
   if (!(0, import_node_fs45.existsSync)((0, import_node_path87.resolve)(installRoot, ".git"))) return null;
-  const result = (0, import_node_child_process50.spawnSync)("git", ["status", "--porcelain"], {
+  const result = (0, import_node_child_process51.spawnSync)("git", ["status", "--porcelain"], {
     cwd: installRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"]
@@ -95719,11 +95858,11 @@ function createVersionCommand() {
 init_kleur();
 
 // src/core/topology-projection.ts
-var import_node_child_process51 = require("child_process");
+var import_node_child_process52 = require("child_process");
 var import_node_os45 = require("os");
 var import_node_path88 = __toESM(require("path"), 1);
 var import_node_util3 = require("util");
-var execFileAsync = (0, import_node_util3.promisify)(import_node_child_process51.execFile);
+var execFileAsync = (0, import_node_util3.promisify)(import_node_child_process52.execFile);
 var SEP2 = TMUX_FIELD_SEP;
 var PANE_FIELDS = [
   "pane_id",
@@ -96476,13 +96615,13 @@ terminal content, so it can never reach the durable event journal.`).action(asyn
 
 // src/commands/reap.ts
 init_kleur();
-var import_node_child_process53 = require("child_process");
+var import_node_child_process54 = require("child_process");
 var import_node_fs47 = require("fs");
 var import_node_os46 = require("os");
 var import_node_path90 = require("path");
 
 // src/core/session-reap.ts
-var import_node_child_process52 = require("child_process");
+var import_node_child_process53 = require("child_process");
 var import_node_fs46 = require("fs");
 var import_node_path89 = require("path");
 var DEFAULT_SESSION_IDLE_MS = 15 * 6e4;
@@ -96699,7 +96838,7 @@ function productionDeps(options = {}) {
   const env3 = { ...options.env ?? process.env };
   env3.SUBSTRATE_HOLDER ||= SESSION_REAP_ACTOR;
   const runner = withTmuxArgs(options.runner ?? defaultRunner, tmuxArgs);
-  const run5 = (bin, args, input2) => (0, import_node_child_process52.spawnSync)(bin, args, { encoding: "utf8", stdio: "pipe", env: env3, input: input2, timeout: 2e4 });
+  const run5 = (bin, args, input2) => (0, import_node_child_process53.spawnSync)(bin, args, { encoding: "utf8", stdio: "pipe", env: env3, input: input2, timeout: 2e4 });
   return {
     // No condition depends on a pull request, so GitHub is never queried.
     collect: () => collectProjection({ includeGithub: false, runner, githubSkipReason: "not needed by xt reap --sessions" }),
@@ -96886,7 +97025,7 @@ A dry run prints every agent pane with the reason it is closed or kept.`).action
       console.log(t.success(`  \u2713 wrote ${unit.path}`));
     }
     for (const args of [["--user", "daemon-reload"], ["--user", "enable", "--now", "xt-reap-sessions.timer"]]) {
-      const r = (0, import_node_child_process53.spawnSync)("systemctl", args, { encoding: "utf8", stdio: "pipe" });
+      const r = (0, import_node_child_process54.spawnSync)("systemctl", args, { encoding: "utf8", stdio: "pipe" });
       console.log(kleur_default.dim(r.status === 0 ? `    systemctl ${args.join(" ")} ok` : `    systemctl ${args.join(" ")} failed: ${(r.stderr ?? "").trim() || "unknown error"}`));
     }
     console.log("");
@@ -99567,7 +99706,7 @@ function activeBranch(entries) {
 
 // src/core/agent-host-launch.ts
 var import_node_crypto22 = require("crypto");
-var import_node_child_process54 = require("child_process");
+var import_node_child_process55 = require("child_process");
 var import_node_fs50 = require("fs");
 var import_node_path92 = __toESM(require("path"), 1);
 var LAUNCH_ENV = "XTRM_AGENT_LAUNCH";
@@ -99596,7 +99735,7 @@ var LaunchRejection = class extends Error {
   code;
 };
 var runProcess = (file2, args, options) => new Promise((resolve11) => {
-  (0, import_node_child_process54.execFile)(
+  (0, import_node_child_process55.execFile)(
     file2,
     [...args],
     { cwd: options.cwd, env: options.env, timeout: options.timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: "utf8" },
@@ -99804,7 +99943,7 @@ function firstLine4(text2) {
 }
 
 // src/core/agent-host-references.ts
-var import_node_child_process55 = require("child_process");
+var import_node_child_process56 = require("child_process");
 var import_node_crypto23 = require("crypto");
 var import_node_fs51 = require("fs");
 var import_promises = require("fs/promises");
@@ -100035,7 +100174,7 @@ ${statText}
 }
 function git8(cwd, args) {
   return new Promise((resolve11, reject) => {
-    (0, import_node_child_process55.execFile)(
+    (0, import_node_child_process56.execFile)(
       "git",
       ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
       {
@@ -101225,7 +101364,7 @@ function boundText(text2) {
 }
 
 // src/core/agent-host-session-index.ts
-var import_node_child_process56 = require("child_process");
+var import_node_child_process57 = require("child_process");
 var import_node_fs53 = require("fs");
 var import_promises2 = require("fs/promises");
 var import_node_os48 = __toESM(require("os"), 1);
@@ -101707,7 +101846,7 @@ function remoteUrl(configOut) {
 }
 function git9(cwd, args) {
   return new Promise((resolve11, reject) => {
-    (0, import_node_child_process56.execFile)(
+    (0, import_node_child_process57.execFile)(
       "git",
       ["-C", cwd, ...args],
       // SIGKILL: execFile's timeout only signals; a child ignoring SIGTERM kept the callback pending.
@@ -101876,7 +102015,7 @@ function bounded2(value, max) {
 }
 
 // src/core/topology-feed.ts
-var import_node_child_process57 = require("child_process");
+var import_node_child_process58 = require("child_process");
 var import_node_crypto24 = require("crypto");
 var import_node_readline2 = require("readline");
 var TOPOLOGY_UPDATE_MAX_BYTES = 64 * 1024;
@@ -102129,7 +102268,7 @@ var TopologyFeed = class {
     if (!target) return;
     const env3 = { ...process.env };
     delete env3.TMUX;
-    const child = (0, import_node_child_process57.spawn)("tmux", [...this.tmuxArgs, ...TMUX_CONTROL.attach, target], {
+    const child = (0, import_node_child_process58.spawn)("tmux", [...this.tmuxArgs, ...TMUX_CONTROL.attach, target], {
       stdio: ["pipe", "pipe", "ignore"],
       env: env3
     });
@@ -102754,7 +102893,7 @@ function safeUnlink(file2) {
 }
 
 // src/core/agent-host-ensure.ts
-var import_node_child_process58 = require("child_process");
+var import_node_child_process59 = require("child_process");
 var import_node_crypto25 = require("crypto");
 var import_node_fs55 = require("fs");
 var import_node_http2 = __toESM(require("http"), 1);
@@ -102892,7 +103031,7 @@ async function startDetachedHost(infoPath, options, deadline, log) {
   const { fd: logFd, start: logStart } = openHostLog(logPath);
   let child;
   try {
-    child = (0, import_node_child_process58.spawn)(command, [...entry, "host", "start", ...options.hostArgs ?? []], {
+    child = (0, import_node_child_process59.spawn)(command, [...entry, "host", "start", ...options.hostArgs ?? []], {
       detached: true,
       stdio: ["ignore", logFd, logFd],
       env: options.env ?? hostSpawnEnv(process.env)

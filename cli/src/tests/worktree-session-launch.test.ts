@@ -32,12 +32,12 @@ function exitByThrow(): ReturnType<typeof vi.spyOn> {
 const PACK_NAME = 'service-knowledge';
 const RUNTIME_NAME_LONG = 'infra-xt-claude-sk-reconcile-infra-service-knowledge';
 
-function canonicalSpec(paths: string[], model = 'claude-opus-5'): string {
+function canonicalSpec(paths: string[], model = 'claude-opus-5', modelByScrutiny?: Record<string, string>): string {
     return JSON.stringify({
         specialist: {
             metadata: { name: 'sync-role', version: '1.0.0', category: 'testing', description: 'd' },
             execution: {
-                mode: 'tool', model, timeout_ms: 0, stall_timeout_ms: 600000,
+                mode: 'tool', model, ...(modelByScrutiny ? { model_by_scrutiny: modelByScrutiny } : {}), timeout_ms: 0, stall_timeout_ms: 600000,
                 max_retries: 0, interactive: false, response_format: 'markdown', output_type: 'workflow',
                 permission_required: 'MEDIUM', requires_worktree: true, bare: false, auto_commit: 'never',
             },
@@ -67,7 +67,7 @@ interface LaunchHarness {
     calls: { branchDeleteCalls: number; worktreeRemoveCalls: number; worktreeCreateArgs: string; piSpawn: number; updateIndex: number; spCwdsHeartbeat: number };
     spCwds: string[];
     profileBefore: string[];
-    callLog: Array<{ command: string; argv: string[]; cwd: string; env?: Record<string, string | undefined> }>;
+    callLog: Array<{ command: string; argv: string[]; cwd: string; env?: Record<string, string | undefined>; input?: string }>;
     spViewCalls: Array<{ argv: string[]; cwd: string }>;
     envBefore: Record<string, string | undefined>;
     cwdBeforeOriginal: string;
@@ -102,6 +102,12 @@ interface LaunchHarness {
      * a success; a variant models a failed, missing or hung sb.
      */
     sbResult?: { status?: number | null; stdout?: string; stderr?: string; error?: { code: string; message?: string } };
+    /** SPECIALISTS-4542: the role's `execution.model_by_scrutiny`, as `sp view --raw` emits it. */
+    roleModelByScrutiny?: Record<string, string>;
+    /** SPECIALISTS-4542: the SCRUTINY `sb issue show --json` answers for the launched Issue. */
+    issueScrutiny?: string;
+    /** SPECIALISTS-4542: what `sb journal append` answers; a failure must be visible, not silent. */
+    journalResult?: { status: number | null; stderr?: string };
     error: string;
 }
 
@@ -112,7 +118,7 @@ interface LaunchResult {
     newSessionArgs: string[] | null;
     spCwds: string[];
     profileBefore: string[];
-    callLog: Array<{ command: string; argv: string[]; cwd: string; env?: Record<string, string | undefined> }>;
+    callLog: Array<{ command: string; argv: string[]; cwd: string; env?: Record<string, string | undefined>; input?: string }>;
     spViewCalls: Array<{ argv: string[]; cwd: string }>;
     envBefore: Record<string, string | undefined>;
     cwdBeforeOriginal: string;
@@ -180,7 +186,7 @@ async function runLaunch(h: LaunchHarness, opts: Record<string, unknown>): Promi
     let capturedPayload: { runtimeCmd?: string; runtimeArgs?: string[] } | null = null;
     let newSessionArgs: string[] | null = null;
     const spCwds: string[] = [];
-    const allCalls: Array<{ command: string; argv: string[]; cwd: string; env?: Record<string, string | undefined> }> = [];
+    const allCalls: Array<{ command: string; argv: string[]; cwd: string; env?: Record<string, string | undefined>; input?: string }> = [];
     const spViewCalls: Array<{ argv: string[]; cwd: string }> = [];
 
     const specPaths = h.roleSpecPaths ?? rolePathsFor(homeRoot);
@@ -189,7 +195,7 @@ async function runLaunch(h: LaunchHarness, opts: Record<string, unknown>): Promi
                 // CORE-2802 review (finding 5): the binding is asserted, never merely stripped.
         if (command === 'tmux' && args[0] === '-S') { expect(args[1]).toMatch(/^(?:\/|tmux-)/); args = args.slice(2); }
         const joined = (args ?? []).join(' ');
-        allCalls.push({ command, argv: args ?? [], cwd: (mo.cwd as string | undefined) ?? process.cwd(), env: mo.env as Record<string, string | undefined> | undefined });
+        allCalls.push({ command, argv: args ?? [], cwd: (mo.cwd as string | undefined) ?? process.cwd(), env: mo.env as Record<string, string | undefined> | undefined, ...(typeof mo.input === 'string' ? { input: mo.input } : {}) });
         if (command === 'sp' && args[0] === 'view') {
             spCwds.push((mo.cwd as string | undefined) ?? '');
             if (h.oldSp && args.includes('--surface')) {
@@ -199,7 +205,7 @@ async function runLaunch(h: LaunchHarness, opts: Record<string, unknown>): Promi
             }
             spViewCalls.push({ argv: args, cwd: (mo.cwd as string | undefined) ?? '' });
             // CORE-2760: a role that declares no model leaves the launch with nothing to resolve.
-            return { status: 0, stdout: canonicalSpec(specPaths, h.roleModel ?? 'claude-opus-5'), stderr: '' };
+            return { status: 0, stdout: canonicalSpec(specPaths, h.roleModel ?? 'claude-opus-5', h.roleModelByScrutiny), stderr: '' };
         }
         if (command === 'sp' && args[0] === 'render-skill-prefix' && args[1] === '--help') {
             return h.oldSp ? { status: 1, stdout: '', stderr: "unknown option '--help'" } : { status: 0, stdout: '', stderr: '' };
@@ -293,6 +299,14 @@ async function runLaunch(h: LaunchHarness, opts: Record<string, unknown>): Promi
         }
         if (command === 'tmux' && (args[0] === 'wait-for' || args[0] === 'delete-buffer' || args[0] === 'kill-session')) {
             return { status: 0, stdout: '', stderr: '' };
+        }
+        if (command === 'sb' && args[0] === 'issue' && args[1] === 'show') {
+            return h.issueScrutiny
+                ? { status: 0, stdout: JSON.stringify({ ok: true, data: { humanRef: args[2], contract: { scrutiny: h.issueScrutiny } } }), stderr: '' }
+                : { status: 1, stdout: '', stderr: 'unresolvable ref' };
+        }
+        if (command === 'sb' && args[0] === 'journal') {
+            return { stdout: '', stderr: '', ...(h.journalResult ?? { status: 0 }) };
         }
         if (command === 'sb') {
             // CORE-2728: a issue launch records who dispatched it. Never a real store.
@@ -1433,6 +1447,108 @@ describe('launch records the dispatcher on the Substrate binding (CORE-2728)', (
  * pieces: exit 1, the three remedies the refusal names, no child process carrying `PI_MODEL`, and no
  * worktree or launcher-created branch left registered.
  */
+// SPECIALISTS-4542: `--role <role> --issue <ref>` launches on the model for the Issue's SCRUTINY.
+// Real launchWorktreeSession, mocked process surface: the assertions are the argv the runtime is
+// started with and the sb calls the launcher makes.
+describe('launcher model from the Issue scrutiny (SPECIALISTS-4542)', () => {
+    const TABLE = {
+        LOW: 'opencode-go/deepseek-v4.1-flash',
+        MEDIUM: 'opencode-go/deepseek-v4.1-flash',
+        HIGH: 'anthropic/claude-sonnet-5-5',
+        CRITICAL: 'anthropic/claude-sonnet-5-5',
+    };
+
+    async function launchWithIssue(over: Partial<LaunchHarness>, opts: Record<string, unknown> = {}) {
+        const h = harnessOpts({ roleModelByScrutiny: TABLE, ...over });
+        const stderr: string[] = [];
+        vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => {
+            stderr.push(String(chunk));
+            return true;
+        }) as never);
+        const r = await runLaunch(h, {
+            name: 'demo',
+            runtime: 'claude',
+            role: 'sync-role',
+            issue: 'CORE-4542',
+            newSession: true,
+            attach: false,
+            skills: [],
+            dispatcherParticipant: 'g04z',
+            ...opts,
+        });
+        return { ...h, ...r, stderr: stderr.join('') };
+    }
+
+    const modelArg = (r: { payload: string | null }): string | undefined => {
+        const args = JSON.parse(r.payload as string).runtimeArgs as string[];
+        const i = args.indexOf('--model');
+        return i >= 0 ? args[i + 1] : undefined;
+    };
+    const journalCalls = (r: { callLog: LaunchResult['callLog'] }) =>
+        r.callLog.filter((c) => c.command === 'sb' && c.argv[0] === 'journal');
+
+    it('a HIGH Issue launches the claude seat on the Sonnet entry', async () => {
+        const r = await launchWithIssue({ issueScrutiny: 'HIGH' });
+        expect(r.error).toMatch(/exit:0/);
+        expect(modelArg(r)).toBe('claude-sonnet-5-5');
+        expect(journalCalls(r)).toHaveLength(0);
+    });
+
+    it('a LOW Issue keeps the role model, because Claude Code cannot run the flash entry', async () => {
+        const r = await launchWithIssue({ issueScrutiny: 'LOW' });
+        expect(r.error).toMatch(/exit:0/);
+        expect(modelArg(r)).toBe('claude-opus-5');
+        expect(r.stderr).toContain('Claude Code cannot run');
+    });
+
+    it('without --issue the table is not consulted and the role model stands', async () => {
+        const r = await launchWithIssue({ issueScrutiny: 'HIGH' }, { issue: undefined });
+        expect(r.error).toMatch(/exit:0/);
+        expect(modelArg(r)).toBe('claude-opus-5');
+        expect(r.callLog.some((c) => c.command === 'sb' && c.argv[0] === 'issue')).toBe(false);
+    });
+
+    it('an unreadable Issue keeps the role model and warns', async () => {
+        const r = await launchWithIssue({ issueScrutiny: undefined });
+        expect(r.error).toMatch(/exit:0/);
+        expect(modelArg(r)).toBe('claude-opus-5');
+        expect(r.stderr).toContain('model_by_scrutiny not applied');
+    });
+
+    it('an explicit --model wins and one decision is journaled AFTER the seat is created', async () => {
+        const r = await launchWithIssue({ issueScrutiny: 'HIGH' }, { model: 'claude-haiku-4-5' });
+        expect(r.error).toMatch(/exit:0/);
+        expect(modelArg(r)).toBe('claude-haiku-4-5');
+        const journal = journalCalls(r);
+        expect(journal).toHaveLength(1);
+        expect(journal[0].argv).toEqual(['journal', 'append', 'CORE-4542', '--kind', 'decision', '--summary-file', '-']);
+        expect(journal[0].input).toContain('claude-haiku-4-5');
+        const created = r.callLog.findIndex((c) => c.command === 'tmux' && c.argv[0] === 'new-session');
+        expect(created).toBeGreaterThanOrEqual(0);
+        expect(r.callLog.indexOf(journal[0])).toBeGreaterThan(created);
+    });
+
+    it('a launch refused after model selection journals no decision', async () => {
+        // --subordinate on a role that is not an interactive coordinator is refused by
+        // checkSubordinateRole, which runs AFTER the role resolves and the model is selected.
+        const r = await launchWithIssue({ issueScrutiny: 'HIGH' }, { model: 'claude-haiku-4-5', subordinate: true, parent: '$7' });
+        expect(r.error).not.toMatch(/exit:0/);
+        expect(r.error).toContain('declares execution.interactive=false');
+        expect(r.callLog.some((c) => c.command === 'tmux' && c.argv[0] === 'new-session')).toBe(false);
+        expect(journalCalls(r)).toHaveLength(0);
+    });
+
+    it('a failed decision write is visible and does not fail the launch', async () => {
+        const r = await launchWithIssue(
+            { issueScrutiny: 'HIGH', journalResult: { status: 1, stderr: 'store locked' } },
+            { model: 'claude-haiku-4-5' },
+        );
+        expect(r.error).toMatch(/exit:0/);
+        expect(journalCalls(r)).toHaveLength(1);
+        expect(r.stderr).toContain('could not record the model decision on CORE-4542');
+    });
+});
+
 describe('CORE-2760: a model refusal leaves no worktree, no branch and no PI_MODEL', () => {
     function captureStderr(): string[] {
         const chunks: string[] = [];
