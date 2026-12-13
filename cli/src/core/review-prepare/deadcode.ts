@@ -56,8 +56,9 @@ function runKnip(ctx: ReviewContext, dir: string): ToolOutcome {
         cwd: dir,
         timeoutMs: timeoutFor(ctx, 45_000),
     });
-    if (r.error) return { ok: false, reason: failureReason(r, 'knip') };
-    // knip prints config-load problems to stderr and exits 2 while still emitting valid JSON.
+    // With --no-exit-code a clean or dirty run exits 0. A non-zero exit is a degraded run (for example a
+    // workspace config that cannot load, exit 2): its findings are not comparable, so the tool is not run.
+    if (r.error || r.status !== 0) return { ok: false, reason: failureReason(r, 'knip') };
     const findings = parseKnip(r.stdout);
     if (findings === null) return { ok: false, reason: failureReason(r, 'knip') };
     return { ok: true, findings };

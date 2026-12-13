@@ -40,7 +40,7 @@ export interface SymbolAnalysis {
  * falls back to the ast-grep sweep and says why.
  */
 export function chooseMethod(ctx: ReviewContext): { method: ImpactMethod; reason: string | null; index: IndexInfo | null } {
-    const strict = ctx.run('codegraph', ['status', '--strict', '--path', ctx.repoRoot], { cwd: ctx.repoRoot, timeoutMs: timeoutFor(ctx, 20_000) });
+    const strict = ctx.run('codegraph', ['status', '--strict', ctx.repoRoot], { cwd: ctx.repoRoot, timeoutMs: timeoutFor(ctx, 20_000) });
     if (strict.error) return { method: 'ast-grep-sweep', reason: `codegraph unavailable: ${strict.error}`, index: null };
     if (strict.status !== 0) return { method: 'ast-grep-sweep', reason: `codegraph status --strict exited ${strict.status} (index missing or stale)`, index: null };
     const headRev = git(ctx.run, ctx.repoRoot, ['rev-parse', 'HEAD'], 10_000).stdout.trim();
@@ -49,7 +49,7 @@ export function chooseMethod(ctx: ReviewContext): { method: ImpactMethod; reason
         return { method: 'ast-grep-sweep', reason: 'codegraph index is current but the checkout is not the commit under review', index: null };
     }
     let lastIndexed: string | null = null;
-    const js = ctx.run('codegraph', ['status', '--json', '--path', ctx.repoRoot], { cwd: ctx.repoRoot, timeoutMs: timeoutFor(ctx, 20_000) });
+    const js = ctx.run('codegraph', ['status', '--json', ctx.repoRoot], { cwd: ctx.repoRoot, timeoutMs: timeoutFor(ctx, 20_000) });
     try {
         const parsed = JSON.parse(js.stdout) as { lastIndexed?: string };
         lastIndexed = parsed.lastIndexed ?? null;

@@ -9,7 +9,7 @@ export interface LangSpec {
     exts: string[];
 }
 
-export const LANGS: LangSpec[] = [
+const LANGS: LangSpec[] = [
     { id: 'typescript', sg: 'typescript', exts: ['.ts', '.mts', '.cts'] },
     { id: 'tsx', sg: 'tsx', exts: ['.tsx'] },
     { id: 'javascript', sg: 'javascript', exts: ['.js', '.mjs', '.cjs', '.jsx'] },
@@ -20,7 +20,7 @@ export const LANGS: LangSpec[] = [
 /** Build output and vendored code: tracked in some repos, never reviewed as source. */
 const GENERATED_PATH = /(^|\/)(dist|build|target|node_modules|vendor|\.next|coverage)\//;
 
-export function isGeneratedPath(file: string): boolean {
+function isGeneratedPath(file: string): boolean {
     return GENERATED_PATH.test(file) || /\.min\.[cm]?js$/.test(file);
 }
 
@@ -217,11 +217,6 @@ export function findReferences(run: Runner, root: string, names: string[], langs
         }
     }
     return refs;
-}
-
-/** References that are real uses: not the definition's own span and not inside it (recursion). */
-export function externalRefs(def: SymbolDef, refs: Ref[]): Ref[] {
-    return refs.filter(r => !(r.file === def.file && r.line >= def.line && r.line <= def.endLine));
 }
 
 function moduleNames(file: string): string[] {

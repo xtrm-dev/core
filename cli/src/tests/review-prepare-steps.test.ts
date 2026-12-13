@@ -256,6 +256,17 @@ describe('ocr step', () => {
 });
 
 describe('impact method gate', () => {
+    /**
+     * `codegraph status` as commander parses it: only --strict and --json are options, the project
+     * path is a positional argument, and any other flag exits 1 with "unknown option".
+     */
+    const STATUS_OPTIONS = new Set(['--strict', '--json']);
+    function codegraphStatus(args: string[], ok: (args: string[]) => RunResult): RunResult {
+        if (args[0] !== 'status') return ok(args);
+        const unknown = args.slice(1).find(a => a.startsWith('-') && !STATUS_OPTIONS.has(a));
+        return unknown ? done('', 1, `error: unknown option '${unknown}'`) : ok(args);
+    }
+
     it('falls back to the sweep when codegraph is not installed', () => {
         const c = chooseMethod(makeCtx({ run: fakeRunner(() => undefined) }));
         expect(c).toMatchObject({ method: 'ast-grep-sweep', index: null });
@@ -270,7 +281,7 @@ describe('impact method gate', () => {
 
     it('falls back when the index is fresh but the checkout is not the commit under review', () => {
         const run = fakeRunner((cmd, args) => {
-            if (cmd === 'codegraph') return done('');
+            if (cmd === 'codegraph') return codegraphStatus(args, () => done(''));
             if (cmd === 'git' && args.includes('rev-parse')) return done(`${SHA_A}\n`);
             if (cmd === 'git') return done('');
             return undefined;
@@ -282,16 +293,29 @@ describe('impact method gate', () => {
 
     it('uses codegraph, with the index commit, when strict passes on the reviewed commit', () => {
         const run = fakeRunner((cmd, args) => {
-            if (cmd === 'codegraph' && args.includes('--json')) return done(JSON.stringify({ lastIndexed: '2026-12-13T00:00:00Z' }));
-            if (cmd === 'codegraph') return done('');
+            if (cmd === 'codegraph') {
+                return codegraphStatus(args, a => (a.includes('--json') ? done(JSON.stringify({ lastIndexed: '2026-12-13T00:00:00Z' })) : done('')));
+            }
             if (cmd === 'git' && args.includes('rev-parse')) return done(`${SHA_B}\n`);
             if (cmd === 'git') return done('');
             return undefined;
         });
-        expect(chooseMethod(makeCtx({ run }))).toEqual({
+        const ctx = makeCtx({ run });
+        expect(chooseMethod(ctx)).toEqual({
             method: 'codegraph', reason: null, index: { commit: SHA_B, lastIndexed: '2026-12-13T00:00:00Z' },
         });
-        expect(run.calls.find(c => c.startsWith('codegraph status --strict'))).toBeDefined();
+        // The project path is the positional argument; --path is not a status option (CORE-2915 review F1).
+        expect(run.calls.filter(c => c.startsWith('codegraph status'))).toEqual([
+            `codegraph status --strict ${ctx.repoRoot}`,
+            `codegraph status --json ${ctx.repoRoot}`,
+        ]);
+    });
+
+    it('does not mistake a rejected flag for a stale index: the fake refuses --path like the real CLI', () => {
+        const run = fakeRunner(cmd => (cmd === 'codegraph' ? codegraphStatus(['status', '--strict', '--path', '/x'], () => done('')) : undefined));
+        const c = chooseMethod(makeCtx({ run }));
+        expect(c.method).toBe('ast-grep-sweep');
+        expect(run.calls[0]).not.toContain('--path');
     });
 });
 
@@ -356,6 +380,28 @@ describe('dead-code step', () => {
         if (res.status !== 'ok') throw new Error(res.reason);
         expect(res.tools.every(t => t.reason === 'the diff touches no files of this language')).toBe(true);
         expect(run.calls).toEqual([]);
+    });
+
+    it('reports knip as not run, with the stderr reason, when it exits 2 on a config load error (review F2)', () => {
+        const files = parseUnifiedDiff(['diff --git a/a.ts b/a.ts', '--- a/a.ts', '+++ b/a.ts', '@@ -1 +1 @@', '+x'].join('\n'));
+        const headDir = path.join(scratch, 'head');
+        fs.mkdirSync(headDir);
+        fs.writeFileSync(path.join(headDir, 'package.json'), '{}');
+        const run: Runner = (cmd, args) => {
+            if (cmd === 'knip' && args[0] === '--version') return done('6.55.0');
+            if (cmd === 'knip') {
+                // knip still prints a JSON report on stdout while the workspace config fails to load.
+                return done(JSON.stringify({ issues: [{ file: 'a.ts', exports: [{ name: 'noise', line: 1 }] }] }), 2,
+                    'ERROR: Error loading cli/vitest.config.ts (Cannot find module \'vitest/config\')\n');
+            }
+            return missing(cmd);
+        };
+        const res = runDeadCodeStep(makeCtx({ files, run, tree: () => headDir }), noAnalysis);
+        if (res.status !== 'ok') throw new Error(res.reason);
+        const knip = res.tools.find(t => t.tool === 'knip');
+        expect(knip).toMatchObject({ status: 'not_run', head_findings: 0, new_findings: 0 });
+        expect(knip?.reason).toMatch(/^knip exited 2: ERROR: Error loading cli\/vitest\.config\.ts/);
+        expect(res.findings).toEqual([]);
     });
 
     it('reports only findings that head has and base does not', () => {
