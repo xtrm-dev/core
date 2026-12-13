@@ -37,6 +37,7 @@ import {
 import { TMUX_FIELD_SEP, splitTmuxFields, tmuxField } from '../core/tmux-format.js';
 import { dispatchedCaller, placementCreateArgs, placementTargetRefusal, resolvePlacement, validateLayout, type LaunchConfigWarning, type PlacementKind, type ResolvedPlacement } from './tmux-placement.js';
 import { loadRoleMap, resolveAgentRole } from '../core/identity-roles.js';
+import { applyScrutinyModel, parseModelByScrutiny, type ModelByScrutiny } from '../core/role-model-by-scrutiny.js';
 
 /**
  * Hard ceiling for the turn-1 shell command length. tmux new-session refuses
@@ -324,6 +325,9 @@ export interface ResolvedRole {
      * Tri-state: undefined means the installed Specialists release does not
      * declare it, which must stay permissive. xtrm-6hey0.3. */
     interactive?: boolean;
+    /** specialist.execution.model_by_scrutiny — Issue SCRUTINY -> model table (SPECIALISTS-4542).
+     * Read from `sp view --raw`; this launcher holds no copy of the mapping. */
+    modelByScrutiny?: ModelByScrutiny;
 }
 
 // Specialist configs — and the operator's ~/.config/specialists/user.json
@@ -1816,7 +1820,7 @@ export function parseSpecialistJson(name: string, raw: string, mainRepoRoot: str
     // execution.{model,thinking_level,extensions} — all optional. CLI flags win
     // over these at launch time; specialists set them as sensible defaults.
     const execution = (spec as { execution?: unknown }).execution as
-        | { model?: unknown; thinking_level?: unknown; extensions?: unknown; interactive?: unknown }
+        | { model?: unknown; thinking_level?: unknown; extensions?: unknown; interactive?: unknown; model_by_scrutiny?: unknown }
         | undefined;
     const model = typeof execution?.model === 'string' && execution.model ? execution.model : undefined;
     const thinkingLevel = typeof execution?.thinking_level === 'string' && execution.thinking_level ? execution.thinking_level : undefined;
@@ -1832,7 +1836,8 @@ export function parseSpecialistJson(name: string, raw: string, mainRepoRoot: str
     // null, a string) reads as "not declared" so an older Specialists release
     // stays launchable. xtrm-6hey0.3.
     const interactive = typeof execution?.interactive === 'boolean' ? execution.interactive : undefined;
-    return { name, systemPrompt, skillPaths, model, thinkingLevel, extensions, interactive };
+    const modelByScrutiny = parseModelByScrutiny(execution?.model_by_scrutiny);
+    return { name, systemPrompt, skillPaths, model, thinkingLevel, extensions, interactive, ...(modelByScrutiny ? { modelByScrutiny } : {}) };
 }
 
 function isUnsupportedSurfaceOption(stderr: string): boolean {
@@ -3692,6 +3697,20 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
     if (roleName) {
         try {
             resolvedRole = resolveRole(roleName, mainRepoRoot, runtime, Boolean(model));
+
+            // SPECIALISTS-4542: with --issue, a role that declares model_by_scrutiny launches on
+            // the model for the Issue's SCRUTINY. An explicit --model (flag or passthrough tail)
+            // wins and is journaled; any gap keeps the role model.
+            if (issue && resolvedRole.modelByScrutiny) {
+                resolvedRole.model = applyScrutinyModel({
+                    role: resolvedRole,
+                    runtime,
+                    issue,
+                    explicitModel: effectiveModel(model, opts.passthrough ?? []),
+                    cwd: mainRepoRoot,
+                    isClaudeRunnable: (candidate) => isClaudeRunnableModel(candidate),
+                }).model;
+            }
 
             // The P1-05 checks that need the resolved role. Placed immediately
             // after `sp view` answers and long before worktree creation, so a
