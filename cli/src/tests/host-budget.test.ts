@@ -103,7 +103,7 @@ describe('host budget gate (CORE-2920)', () => {
         });
 
         it('passes exactly at the limits', () => {
-            const verdict = check({ psi: 'full avg10=10.00 avg60=0\n', memAvailableKb: 4 * GIB_KB, load: '15.00 1 1 1/1 1', comms: Array(17).fill('pi') }, cap18());
+            const verdict = check({ psi: 'full avg10=10.00 avg60=0\n', memAvailableKb: 4 * GIB_KB, load: '20.00 1 1 1/1 1', comms: Array(17).fill('pi') }, cap18());
             expect(verdict.ok).toBe(true);
         });
 
@@ -119,10 +119,16 @@ describe('host budget gate (CORE-2920)', () => {
             expect(verdict.failures[0]).toMatchObject({ reading: '3.50 GiB', threshold: '>= 4 GiB' });
         });
 
+        it('production load between 15 and 20 passes: the launch gate is load1 <= 20 (operator, 2026-12-03)', () => {
+            expect(check({ load: '15.01 1 1 1/1 1' }).ok).toBe(true);
+            expect(check({ load: '19.99 1 1 1/1 1' }).ok).toBe(true);
+            expect(DEFAULT_HOST_BUDGET.load1Max).toBe(20);
+        });
+
         it('refuses on load', () => {
-            const verdict = check({ load: '15.01 1 1 1/1 1' });
+            const verdict = check({ load: '20.01 1 1 1/1 1' });
             expect(verdict.failures.map((f) => f.reason)).toEqual(['load']);
-            expect(verdict.failures[0]).toMatchObject({ reading: '15.01', threshold: '<= 15' });
+            expect(verdict.failures[0]).toMatchObject({ reading: '20.01', threshold: '<= 20' });
         });
 
         it('refuses when the launch would pass the agent cap, naming the count by process', () => {
@@ -164,9 +170,9 @@ describe('host budget gate (CORE-2920)', () => {
             const verdict = check({ load: '22.5 1 1 1/1 1', comms: ['pi'] }, cap18());
             const text = formatHostBudgetRefusal(verdict, 'xt pi launch demo');
             expect(text).toContain('xt pi launch demo');
-            expect(text).toContain('load (load1) is above the limit (reading 22.50, required <= 15)');
+            expect(text).toContain('load (load1) is above the limit (reading 22.50, required <= 20)');
             expect(text).toContain('readings: psi_full_avg10=0.14 mem_available_gb=8 load1=22.50 agents=1');
-            expect(text).toContain('limits: psi_full_avg10<=10 mem_available>=4GiB load1<=15 agents<18');
+            expect(text).toContain('limits: psi_full_avg10<=10 mem_available>=4GiB load1<=20 agents<18');
             expect(text).toContain('--override-host-budget');
         });
 
@@ -312,15 +318,15 @@ describe('host budget gate (CORE-2920)', () => {
     describe('thresholds config', () => {
         it('holds the doctrine limits by default', () => {
             const { thresholds, warnings } = loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: path.join(tmp, 'none.json') }, tmp);
-            expect(thresholds).toMatchObject({ psiFullAvg10Max: 10, memAvailableMinGb: 4, load1Max: 15, agentCap: null });
+            expect(thresholds).toMatchObject({ psiFullAvg10Max: 10, memAvailableMinGb: 4, load1Max: 20, agentCap: null });
             expect(warnings).toEqual([]);
         });
 
         it('reads overrides from the one config file and ignores a bad entry with a warning', () => {
             const file = path.join(tmp, 'host-budget.json');
-            fs.writeFileSync(file, JSON.stringify({ load1Max: 20, agentCap: 'many', agentComms: ['pi'] }));
+            fs.writeFileSync(file, JSON.stringify({ load1Max: 25, agentCap: 'many', agentComms: ['pi'] }));
             const { thresholds, warnings } = loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: file }, tmp);
-            expect(thresholds.load1Max).toBe(20);
+            expect(thresholds.load1Max).toBe(25);
             expect(thresholds.agentCap).toBeNull(); // a bad value never turns the cap on
             expect(thresholds.agentComms).toEqual(['pi']);
             expect(warnings).toHaveLength(1);
@@ -343,7 +349,7 @@ describe('host budget gate (CORE-2920)', () => {
             const file = path.join(tmp, 'host-budget.json');
             fs.writeFileSync(file, '{nope');
             const { thresholds, warnings } = loadHostBudgetThresholds({ XTRM_HOST_BUDGET_CONFIG: file }, tmp);
-            expect(thresholds.load1Max).toBe(15);
+            expect(thresholds.load1Max).toBe(20);
             expect(warnings[0]).toContain('not valid JSON');
         });
 
@@ -370,7 +376,7 @@ describe('host budget gate (CORE-2920)', () => {
         it('refuses without an override', () => {
             const decision = enforceHostBudget({ subject: 'xt pi launch x' }, deps());
             expect(decision.action).toBe('refuse');
-            expect(decision.message).toContain('load (load1) is above the limit (reading 30, required <= 15)');
+            expect(decision.message).toContain('load (load1) is above the limit (reading 30, required <= 20)');
             expect(fs.existsSync(hostBudgetOverrideLogPath(tmp))).toBe(false);
         });
 

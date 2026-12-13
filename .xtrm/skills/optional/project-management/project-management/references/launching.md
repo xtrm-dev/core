@@ -255,7 +255,7 @@ specialist does not write Jira: it proposes, and the board helper writes on that
   - The launcher runs the launch gate; for fan-out loops run the class gate (SKILL I4) yourself. Do not dispatch when swap use rises or `full avg60` is above 5.
   - Hosted CI shares this VPS: stagger pushes, never re-trigger with empty commits or manual dispatches while runs queue, count running CI jobs in the
     memory check.
-- Cap: SKILL I4 (host cap of 18 live agent processes while the memory gate holds; there is no per-lead cap). Quota 429: pause dispatch, tell the operator in one line. Compacting a Pi worker: `references/continuity.md`.
+- Cap: SKILL I4 (a host cap on live agents is opt-in: off unless the operator sets `agentCap` in the host-budget config; there is no per-lead cap). Quota 429: pause dispatch, tell the operator in one line. Compacting a Pi worker: `references/continuity.md`.
 - Reviewer, investigator, release or monitor roles are specialists (or `xt` workers, SKILL D10) with their own issue.
 - Naming: a worker is `<story-key>-<slug>` (`PROJ-260-pi-runtime`): branch `xt/<name>`, window `claude-<name>` lower case, so the Jira key reaches
   branches, PRs and commits. Several projects in one config: every launch, timer and lead sets `PM_PROJECT=<name>` (`references/setup.md`, "Several

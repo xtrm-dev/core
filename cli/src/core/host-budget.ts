@@ -64,7 +64,7 @@ export type HostReadingName = (typeof HOST_READING_NAMES)[number];
 export const DEFAULT_HOST_BUDGET: HostBudgetThresholds = Object.freeze({
     psiFullAvg10Max: 10,
     memAvailableMinGb: 4,
-    load1Max: 15,
+    load1Max: 20,
     agentCap: null,
     agentComms: Object.freeze(['claude', 'pi', 'codex']) as unknown as string[],
     agentExcludeExePrefixes: Object.freeze(['/usr/lib/chatgpt/']) as unknown as string[],

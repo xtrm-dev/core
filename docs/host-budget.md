@@ -10,7 +10,7 @@ specialists dispatch run one gate themselves and refuse with the readings when i
 |---|---|---|---|
 | Memory pressure | `/proc/pressure/memory`, `full avg10` | above the limit | 10 |
 | Available memory | `/proc/meminfo`, `MemAvailable` | below the limit | 4 GiB |
-| Load | `/proc/loadavg`, first field | above the limit | 15 |
+| Load | `/proc/loadavg`, first field | above the limit | 20 (operator, 2026-12-03) |
 | Live agents | processes plus in-process activations (below) | at or above `agentCap` | **off** (opt-in) |
 
 ### The agent cap is opt-in
