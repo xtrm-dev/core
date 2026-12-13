@@ -72,7 +72,7 @@ Deliverable and window: <output; for a window: when (UTC), make target, DRY firs
 Substrate ref: <theme or issue ref> (sb issue show <ref>); work refs; related tickets (duplicates, depends-on)
 ```
 
-SKILL.md rule 53 (operator, 2026-11-06): these are the /planning sections in plain words. The ticket is a brief for a human, not a copy of the
+Contract fields in Jira (operator, 2026-11-06; SKILL I6): these are the /planning sections in plain words. The ticket is a brief for a human, not a copy of the
 Substrate journal: evidence and progress stay in the journal and in comments. One ticket per operator-visible deliverable or window, never one per
 worker task. A follow-up named to the operator exists first as a Jira row with window fields (or explicitly "dates only") and a Substrate issue.
 
@@ -167,7 +167,7 @@ Jira is the only calendar (operator, 2026-10-16): no Google Calendar events, no 
 ### PR readiness rule (mandatory)
 
 A PR that itself deploys (a make target, a restart, a schema change) **must** have a window Task covering its merge and deploy before merge-ready. A
-master-only PR needs no window of its own (SKILL.md rule 49): it rides the promotion that carries it and says so in its body. Pure docs, pure tests and
+master-only PR needs no window of its own (SKILL D6): it rides the promotion that carries it and says so in its body. Pure docs, pure tests and
 non-behavioural refactors carry label `no-window` (or a comment "no production window needed"). A PR with none is untracked and stays out of every
 promotion. Board checks flag open PRs lacking a covering window or a master-only note.
 
@@ -264,7 +264,7 @@ Comments still go through `post-guard.py`; `jira.py` refuses a direct `POST .../
 
 ## Comments: post-guard.py
 
-The one comment path (SKILL.md "Jira writes: one path, enforced in code"); the board helper runs it. An ad-hoc `jira.call('POST', ..., comment)`
+The one comment path (SKILL I3); the board helper runs it. An ad-hoc `jira.call('POST', ..., comment)`
 raises `RuntimeError` and writes nothing (before the guard, a hand-built ADF body posted c16623 on 2026-11-01 with no mention node and an operator
 question sat unnotified).
 

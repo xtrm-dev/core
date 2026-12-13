@@ -1,7 +1,8 @@
 # project-management doctrine v2 (draft, CORE-2905)
 
-Status: draft for the operator's review. Nothing here is installed. The live pack is
-`.xtrm/skills/optional/project-management/project-management/` and the live role prompts are `~/.specialists/user/{manager,lead,worker}.specialist.json`.
+Status: installed by CORE-2923 (pack version 2.0.0). This directory keeps the draft, the review page, the baseline and the role specs; the live
+pack is `.xtrm/skills/optional/project-management/project-management/` and the live role prompts are
+`~/.specialists/user/{manager,lead,worker}.specialist.json`, deployed from `specs/` (see `specs/DEPLOY.md`).
 
 ## Why
 

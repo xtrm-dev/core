@@ -913,7 +913,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/r46-apply.py": {
-          "hash": "40d53e4f0e79966c194eb3f84e49eeee153c504783d138a9b2c4c884cf374dd4",
+          "hash": "5c0f881456a3d93990653b3b888a2a1169f76a1e214f4ab9d81b2a406b3464a6",
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/reconcile-answers.py": {
@@ -981,7 +981,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/SKILL.md": {
-          "hash": "59397eb3be9b935a3f6ae03bffff2515cdb43733c208292e6b3baa6c1d05b6c0",
+          "hash": "bf86be23a425155379a7b7e24355db8286b0aebf78a23ff3c36eb97196c87600",
           "version": "0.15.3"
         },
         "project-management/board-audit/workflows/board-batch-verdicts-v3.json": {
@@ -1001,23 +1001,23 @@
           "version": "0.15.3"
         },
         "project-management/PACK.json": {
-          "hash": "7152d9a56cf5be3962d33d0c5b9430054ab43d3ed108b137a3dbbac0572e6c79",
+          "hash": "0c29af30fbf966ed3088898d9e46ad21529dbdd8a1471e9e5f1bf8e926ceea81",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/action_gate.py": {
-          "hash": "cc742fcf4ad763c3b48101cf36f5d08f2caa92bcbfa6172924d7c6b59498fae6",
+          "hash": "2145ff7c31cf472c536d126e48d3f8c518469ab084e4cff414cf6e383c897ae3",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/operator-questions.py": {
-          "hash": "39d3a791e1d8cfb5edfaee2a1c39da10c9311c6b916f9cd460f983c6be001490",
+          "hash": "1a00cdee50fbe787a9020e5e9383f11b0fc34d5a189affdbc7af3174b5afc392",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/pm_hook_common.py": {
-          "hash": "db4279e16debfa653db21d78e9a18b4f2485f0eb97e291380e87de8d6fb7876a",
+          "hash": "77765dffe6c40e8ead992ac0288728764ad0bda1bba0631c1dd9120df41f40e5",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/post_compact.py": {
-          "hash": "1dd8807bd6d91380c35a1e2a925755f2b3552b1255b8a1f6ae4e26b65bc5d285",
+          "hash": "4d498d841c1bb8cb2f0cbf881c94c742d068ba41724be1e926c15870c7111a60",
           "version": "0.15.3"
         },
         "project-management/project-management/hooks/promise-check.py": {
@@ -1029,35 +1029,39 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/continuity.md": {
-          "hash": "cc6674c785b16e1308b4d5ae00c0b01c6eaa6f115203c6d7b63fe0d571d09c29",
+          "hash": "6d576d842d28f834ceb5012fb4622311dba168e6cb23e2b324a88c0e13d5cefd",
           "version": "0.15.3"
         },
         "project-management/project-management/references/eval.md": {
-          "hash": "65c4f43bc23f67e58ae2216066121bcbd79378e9a875c92d05d39c65b7b777db",
+          "hash": "fb69619b9949dfd4bbdee231afe9eaef79686aa00f0e986087b7bf3ad6e2feb1",
           "version": "0.15.3"
         },
         "project-management/project-management/references/handover.md": {
-          "hash": "a2714b499252a8b3724df0289b3cc8119af9f8b797a9a08fb5d6fa0964f7c137",
+          "hash": "02523d287a358bd851e41c6d3ec86d8bd5b6ec14d30adc24d7d128b3bc9ab3f6",
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "e412751b69393bd4134a16234b8a2c54ba085dae26d14e114335cf5f58465d63",
+          "hash": "3d17d64266fc83f3f1300a6e0ef1b0e12ffd29e9471769c009b5a072f01383ec",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
-          "hash": "3323618899f52ed1b4e0bf1a627bb7d8cc396487e96ace1f82dea11ec84b521e",
+          "hash": "9761b1a921047c7090aa8bb15939f702f0a44357ca0ae2759b7a9b5d161c0f24",
           "version": "0.15.3"
         },
         "project-management/project-management/references/launching.md": {
-          "hash": "459d2a87c6826f61f2c6870d92bd46824204ca8818423c12d7a76b876e60b675",
+          "hash": "96bfae34414ad8ca5cd7585c1f4b308a56594f43a389965ad5c407367c120fbb",
           "version": "0.15.3"
         },
         "project-management/project-management/references/lead.md": {
-          "hash": "572642c2e2c261937894fc75650a73f0dac5f9885bed2ddc3a7c9cb7be2653e3",
+          "hash": "596438d2b1e5f1331a7427796305b1cbe8cf729cc02b273e982315187812445a",
           "version": "0.15.3"
         },
         "project-management/project-management/references/manager.md": {
-          "hash": "dd9c6e10222dd2571e1139442ef298d53ec367e2455d5c40d4d1e4876afb0967",
+          "hash": "be1c28afc3792981c2743c04c773ea47476263b436b5fcda1049b3c69fa60aae",
+          "version": "0.15.3"
+        },
+        "project-management/project-management/references/production.md": {
+          "hash": "e6281904b837826ec31e7331151093c67feb56a84af5b3b166bf5e9b3cfd9b33",
           "version": "0.15.3"
         },
         "project-management/project-management/references/project-start.md": {
@@ -1065,11 +1069,11 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/setup.md": {
-          "hash": "5a6090ff59f7af2e9ea32acf1728210b3b2a13e1b7f962f62fe52ef5e4d7bc9a",
+          "hash": "a37c8ab522957aec46afe148d43a601d1ad428bd54c965279db65c73c4bee3f9",
           "version": "0.15.3"
         },
         "project-management/project-management/references/substrate.md": {
-          "hash": "23e889012fdef25b672ceab0533b78c2430a50a24e3f4b8d1fb2186fc829cf2f",
+          "hash": "6e428c72d47f912f32aedd6a357f0d8ea61ca632cf4bfe139f3953f8e9930f47",
           "version": "0.15.3"
         },
         "project-management/project-management/references/worked-example.md": {
@@ -1077,11 +1081,11 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/worker.md": {
-          "hash": "a2b1089d7df181aec23397b3f08ce0d5839378d66b84b90063c6c538590ff3d0",
+          "hash": "4705180c2d6b82f1ef2b9acb6891a789762c2c9352734cfba60b0c9ff6750c8d",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/jira.py": {
-          "hash": "bc03fca049ddbe7c5f812a830713d7517ada8fa5468e78400e4ccda5fd0bc4dc",
+          "hash": "400aa1e0cfef6a5078216b47fb655011c3135cf76ba7df10a6f9aa1ee7a9bec5",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_check.py": {
@@ -1097,7 +1101,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_question.py": {
-          "hash": "e8436c740569ada3cd7bc6fc42528d7dcda7b243182cbc62671634f9764b7e53",
+          "hash": "30ee70c2517d3a0993fa747eaf9c5033c41ab5f49690d0612b4f6c8e42b6ff25",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_role.py": {
@@ -1109,11 +1113,11 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_tools.py": {
-          "hash": "471de303968494dd2dccefacc36127202eaace2c3df629440daa698c0e728dc1",
+          "hash": "98931747b1508704f0e785b53caf9e3899edb768dd39054c3ced4aa66672ea5a",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_wakes.py": {
-          "hash": "f11b58becddaa2533bfcb1048edd45e10ed83684cb826cdc346ef61821c5aa6a",
+          "hash": "a58e49fc19776878ede28a3df964453ad1d51d22d83c919e0538ef7c758c8354",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/post-guard.py": {
@@ -1129,11 +1133,11 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/window-lineage.py": {
-          "hash": "d850a528f44be5efa2f123819ef4dd0fc4ac8a03f0f9245e5959b5153dc30b03",
+          "hash": "3adbe78c82b371e8fe83438ba641c76748f2da8e0cf67cbfaf30dd811a2d99b4",
           "version": "0.15.3"
         },
         "project-management/project-management/SKILL.md": {
-          "hash": "aff29de36b9c8845eca7d022a175af2c50ea78d44a2a4b3b2804d15a7bd1bbe8",
+          "hash": "7906e4abea8eb472cb48f22e9c28299ca16c2a5aaedf26567e9b33c308db84fe",
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/references/integration.md": {
@@ -1149,7 +1153,7 @@
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/SKILL.md": {
-          "hash": "8a2c4eafcb2fc643aa21b2a7d44ddb3ce0dffd94fe76adfe94dff3ae16fba51b",
+          "hash": "0ef26082940597fa894004a8039c8e2f85555f7ed4c2e5cd30421079796451f7",
           "version": "0.15.3"
         },
         "README.txt": {

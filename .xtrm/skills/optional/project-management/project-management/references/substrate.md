@@ -1,7 +1,7 @@
 # Substrate (sb) for the manager, leads and workers
 
 Verified against sb 0.2.6 (source: the substrate package's `cli/sb.ts` help table and `docs/`).
-Before a verb you have not used this session, read its group help (SKILL.md rule 55). `sb help <group>` works (`sb help issue`, `sb help journal`, `sb help plan`). Per-verb help
+Before a verb you have not used this session, read its group help. `sb help <group>` works (`sb help issue`, `sb help journal`, `sb help plan`). Per-verb help
 (`sb help issue create`) fails in 0.2.6: read the group help. Check `sb --version` before trusting
 this page. Run `sb` inside a git checkout of the repo or pass `--project <id>`.
 
@@ -9,6 +9,22 @@ The linkage and renewal surface (`sb links check|sync`, `sb issue renew`, the cl
 substrate at or above the release after 0.2.6 (XTRM-747): `sb 0.2.6` does not have those verbs,
 so an older `sb` answers `unknown help topic`. The merge guard, `xt identity marker-check` and the
 `gh` shim ship with `xt` 0.15.3 and later.
+
+## Two systems, bound files
+
+| System | Holds | Written by |
+|---|---|---|
+| **Substrate** (`sb`) | contracts, plan, decisions, questions, evidence, handoffs | manager, leads and workers |
+| **Jira** | the operator's view: project, themes, sprints, human steps, calendar | the board helper, on the order of the manager or the owning lead |
+
+- **No shadow tracker** (SKILL I6): no `PLAN.md`, TODO list, journal file or handoff markdown that duplicates Substrate. Plan = project epic
+  contract and `sb issue tree`; log = the epic's journal; worker brief = the issue contract; goal prompt = latest `handoff` entry. An open
+  question = a `blocker` entry, answered by a later `decision`. Handoff = `sb journal append --kind handoff`, then `sb issue resume`.
+- **Scratch** under `$PM_STATE_DIR/<issue>/` is free and never the deliverable: its content reaches Substrate or Jira in the same step. A
+  **durable document** (ADR, PRD, design note, runbook) is committed through a PR and bound: a `decision` entry citing `path@sha`,
+  `sb issue edit --context-refs` at planning time (a new revision), `sb issue close --artifact` at closure, and a Jira attachment when the
+  operator should see it (the board helper, `jira.py attach`). A file kept beyond the session is bound to a ticket or an issue; anything unbound
+  is scratch.
 
 ## Issue kinds and hierarchy
 
@@ -118,7 +134,7 @@ With the merge guard on, a PR merges only with the reviewer App's review at its 
   session, so it attributes nothing: use `PI_SESSION_ID` on Pi or the Claude session id.
 
 Full identity picture (roles, App tokens, review routing): `using-xtrm`,
-`references/agent-identities.md`.
+`using-xtrm/references/agent-identities.md`.
 
 ## Journal: the project's memory
 

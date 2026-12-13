@@ -3,8 +3,9 @@
 Read after every compaction, before a resume or a day-boundary handover.
 
 - **The manager and the leads compact; the manager hands over at the day boundary** unless the operator says otherwise (operator, 2026-10-31,
-  MMD-2331 seq 1913; sun01-coord ruling 2026-11-01: the 24 h rotation of rule 35 stays for leads and workers). The handover is autonomous:
+  MMD-2331 seq 1913; sun01-coord ruling 2026-11-01: the 24 h rotation stays for leads and workers). The handover is autonomous:
   `references/handover.md`.
+
 - Compact 2-3 times a day at a quiet point, never within 20 min of a window: write a checkpoint `handoff` first
   (`sb journal append <ref> --kind handoff`), compact, re-arm `/goal`. Before a window, hold `breakpoint` past it: call its
   `breakpoint_hold` tool with `until` (`HH:MMZ`, 20 min after the window) and the reason. While held it sends no reminder and does
@@ -68,6 +69,15 @@ Read after every compaction, before a resume or a day-boundary handover.
 - `/new` in an `xt pi` pane drops its messaging name, skills and background tasks: the resume line re-loads skills (`/skill:<name>`), re-exports
   `SUBSTRATE_HOLDER`, names the handoff entry; the worker re-arms its own timers; tell peers the new name.
 
+## Lead rotation
+
+A lead compacts at a clear checkpoint and rotates at 24 h or when its context is rotted. It writes a `handoff` entry first, then launches
+its successor itself on the same issue with `--role lead` (syntax: `references/launching.md`, "Dispatch surface") and checks the successor's kit
+(`pm_session.py show --dir <worktree>`). The outgoing lead releases its claim, the successor claims, the outgoing deletes its own role file if it
+has one (`pm_role.py clear --dir <its worktree>`) and exits, and the successor reaps it, as in `references/handover.md`. A lead launch prompt and
+resume line say: "Load project-management; read references/lead.md first." Branch `xt/<name>`; session and holder names match; the
+`<epic>-<area>-lead` name is a convention and the routing fallback.
+
 ## Park and wake (operator ruling, 2026-11-22; CORE-2764, CORE-2765)
 
 A lead that only waits for hours holds about 0.85 GB for nothing. `scripts/pm_park.py` parks it and wakes it later from a systemd user
@@ -86,6 +96,10 @@ timer, which outlives every session (a cron held by a session dies with it).
   the park, answers-inbox rows naming the session, merged PRs), opens a tmux window in the same worktree, starts a FRESH session of the
   same runtime, name and role (not `--continue`), pastes the respawn nudge, then journals `wake`. After 3 failed attempts it journals a
   `blocker` for the manager. Stop a wrong park with `systemctl --user stop pm-park-<name>.timer`.
+  When `pm_park.py` wakes a parked lead, it starts `xt attach <worktree> --fresh` in the recorded `session:window` when that window still
+  exists. If the window is gone, omit the explicit target and let the project's block in `~/.xtrm/config/launch.json` choose the destination:
+  the `worker`, `lead` and `manager` keys place a re-launched seat (`references/launching.md`, "Tmux placement"). Do not join panes or apply
+  layouts by hand.
   A `--check` command is stored and journaled verbatim: never put a credential in it. Transient timers do not survive a reboot:
   `pm_park.py list` marks a parked record whose unit is missing (`MISSING`); re-park it or wake it by hand (`wake <name> --force`).
 - **Peers write to the journal of a parked session's issue, not to its socket:** a message to a dead socket is lost. `route_target.py --team`
