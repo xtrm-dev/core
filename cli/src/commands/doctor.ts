@@ -23,6 +23,7 @@ import { CLAUDE_CHANNEL_POLICY_JSON, defaultInstalledPluginsPath, defaultManaged
 import { CLAUDE_ROUTE_BLOCK_KEY, getClaudeRouteStatus, type ClaudeRouteStatus } from '../core/claude-route.js';
 import { checkXtrmUpdates, defaultCacheFile, formatUpdateRows, updatesSummary, type PackageStatus } from '../utils/npm-latest.js';
 import { renderCheckoutReport, runCheckoutPhase, type CheckoutReport } from '../core/checkout-bootstrap.js';
+import { installHint, inventoryReviewTools, type DependencyStatus } from '../core/machine-bootstrap.js';
 
 interface CheckJson {
   managed_sections: Array<{ name: string; version: string; canonical_version: string | null }>;
@@ -111,6 +112,38 @@ interface DoctorJson {
   claudeRoute: ClaudeRouteDoctorSection;
   /** CORE-2810: present only on a machine configured to install from local checkouts. */
   checkouts?: CheckoutReport;
+  /** CORE-2915: tools behind `xt review prepare`. Advisory; never affects the exit code. */
+  reviewTools: ReviewToolJson[];
+}
+
+interface ReviewToolJson {
+  id: string;
+  cli: string;
+  installed: boolean;
+  version: string | null;
+  install: string;
+}
+
+function buildReviewToolsSection(statuses: DependencyStatus[] = inventoryReviewTools()): ReviewToolJson[] {
+  return statuses.map(s => ({
+    id: s.dep.id,
+    cli: s.dep.cli,
+    installed: s.installed,
+    version: s.version ?? null,
+    install: installHint(s.dep),
+  }));
+}
+
+/** A missing review tool turns one `xt review prepare` step into a not_run entry, so it warns and never fails. */
+function renderReviewTools(tools: ReviewToolJson[]): void {
+  section('Review tools (xt review prepare)');
+  for (const t of tools) {
+    if (t.installed) ok(`${t.id}${t.version ? ` ${t.version}` : ''}`);
+    else {
+      warn(`${t.id} not installed — the matching review step is skipped`);
+      fix(t.install);
+    }
+  }
 }
 
 interface ClaudeRouteDoctorSection extends ClaudeRouteStatus {
@@ -792,6 +825,7 @@ export function createDoctorCommand(): Command {
       const legacyMigrationRequired = legacyMigration.status !== 'clean';
       const claudeChannels = buildClaudeChannelsSection();
       const claudeRoute = buildClaudeRouteSection(piPackages);
+      const reviewTools = buildReviewToolsSection();
       const bundle = readBundleFreshness({ cliRoot: path.resolve(__dirname, '..') });
       let checkouts: CheckoutReport | null = null;
       let checkoutDrift = 0;
@@ -820,6 +854,7 @@ export function createDoctorCommand(): Command {
         legacyMigration,
         claudeChannels,
         claudeRoute,
+        reviewTools,
         ...(checkouts ? { checkouts } : {}),
       };
 
@@ -860,6 +895,7 @@ export function createDoctorCommand(): Command {
       renderSubstrate(substrate);
       renderClaudeChannels(claudeChannels);
       renderClaudeRoute(claudeRoute);
+      renderReviewTools(reviewTools);
       renderLegacyMigration(legacyMigration);
       // CORE-2570: trailer hook presence
       const trailer = trailerHookVerdict(cwd);

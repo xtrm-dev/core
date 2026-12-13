@@ -41,6 +41,20 @@ vi.mock('../core/substrate.js', async () => {
   };
 });
 
+// CORE-2915: deterministic review-tool inventory (one present, one missing).
+vi.mock('../core/machine-bootstrap.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/machine-bootstrap.js')>();
+  const deps = actual.getManagedDependencies();
+  const pick = (id: string) => deps.find(d => d.id === id)!;
+  return {
+    ...actual,
+    inventoryReviewTools: () => [
+      { dep: pick('ast-grep'), installed: true, version: 'ast-grep 9.9.9' },
+      { dep: pick('knip'), installed: false },
+    ],
+  };
+});
+
 vi.mock('../core/drift.js', () => ({
   checkDrift: checkDriftMock,
 }));
@@ -183,6 +197,24 @@ describe('xt doctor command', () => {
 
     const textLogs = await runDoctorCli([]);
     expect(textLogs.join('\n')).toContain('missing src/index.ts; the specialists resolver cannot load it');
+  });
+
+  it('reports the review tools, and a missing one warns with its install command but never fails doctor (CORE-2915)', async () => {
+    getXtManagedPiPackageDoctorReportMock.mockResolvedValue(buildReport());
+    const exitCodeBefore = process.exitCode;
+
+    const text = (await runDoctorCli([])).join('\n');
+    expect(text).toContain('Review tools (xt review prepare)');
+    expect(text).toContain('ast-grep ast-grep 9.9.9');
+    expect(text).toContain('knip not installed');
+    expect(text).toContain('npm install -g knip');
+    expect(process.exitCode).toBe(exitCodeBefore);
+
+    const parsed = JSON.parse((await runDoctorCli(['--json']))[0]);
+    expect(parsed.reviewTools).toEqual([
+      { id: 'ast-grep', cli: 'ast-grep', installed: true, version: 'ast-grep 9.9.9', install: 'npm install -g @ast-grep/cli' },
+      { id: 'knip', cli: 'knip', installed: false, version: null, install: 'npm install -g knip' },
+    ]);
   });
 
   it('prints clean text and json when all xt pi packages are current', async () => {
