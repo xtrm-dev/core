@@ -112,21 +112,22 @@ def read_all(env, files=None):
 
 
 # ---------------------------------------------------------------- role gating
-@pytest.mark.parametrize("role,acts", [("manager", True), ("lead", True), ("board_helper", False), ("worker", False)])
-def test_role_file_gates_every_hook(env, role, acts):
+@pytest.mark.parametrize("role,resume,gates", [("manager", True, True), ("lead", True, True),
+                                               ("worker", False, True), ("board_helper", False, False)])
+def test_role_file_gates_every_hook(env, role, resume, gates):
     env.role_file(role)
-    assert bool(compact(env)) is acts
-    assert bool(compact(env, "startup")) is acts
-    assert bool(gate(env, "start")) is acts
-    assert bool(denied(pre(env))) is acts
+    assert bool(compact(env)) is resume
+    assert bool(compact(env, "startup")) is resume
+    assert bool(gate(env, "start")) is gates
+    assert bool(denied(pre(env))) is gates
 
 
-@pytest.mark.parametrize("launch,acts", [("manager", True), ("lead", True), ("worker", False),
-                                         ("board-helper", False)])
-def test_launch_role_gates_without_a_file(env, launch, acts, monkeypatch):
+@pytest.mark.parametrize("launch,resume,gates", [("manager", True, True), ("lead", True, True),
+                                                 ("worker", False, True), ("board-helper", False, False)])
+def test_launch_role_gates_without_a_file(env, launch, resume, gates, monkeypatch):
     monkeypatch.setenv("XTMUX_AGENT_ROLE", launch)
-    assert bool(compact(env)) is acts
-    assert bool(denied(pre(env))) is acts
+    assert bool(compact(env)) is resume
+    assert bool(denied(pre(env))) is gates
 
 
 def test_common_goal_in_both_modes(env):
@@ -140,18 +141,20 @@ def test_common_goal_in_both_modes(env):
         assert "Jira epic: PROJ-9" in out
 
 
-@pytest.mark.parametrize("name,acts", [("p-xt-claude-thu13-manager", True), ("EP-1-api-lead", True),
-                                       ("p-xt-pi-board-helper", False), ("EP-1-fix-parser", False)])
-def test_name_patterns_gate(env, name, acts, monkeypatch):
+@pytest.mark.parametrize("name,resume,gates", [("p-xt-claude-thu13-manager", True, True), ("EP-1-api-lead", True, True),
+                                               ("p-xt-pi-board-helper", False, False), ("EP-1-fix-parser", False, True)])
+def test_name_patterns_gate(env, name, resume, gates, monkeypatch):
     monkeypatch.setenv("SUBSTRATE_HOLDER", name)
-    assert bool(compact(env)) is acts
-    assert bool(denied(pre(env))) is acts
+    assert bool(compact(env)) is resume
+    assert bool(denied(pre(env))) is gates
 
 
 def test_xtrm_role_is_not_a_role_source(env, monkeypatch):
     monkeypatch.setenv("XTRM_ROLE", "manager")
     monkeypatch.setenv("SUBSTRATE_HOLDER", "plain")
-    assert compact(env) == "" and pre(env) == ""
+    assert compact(env) == ""                     # the resume steps stay manager and lead only
+    reason = denied(pre(env))                      # the gate reads the role as worker, not as XTRM_ROLE
+    assert reason and "worker.md" in reason and "manager.md" not in reason
 
 
 # ---------------------------------------------------------------- project scope
@@ -247,12 +250,14 @@ def test_missing_extra_file_is_ignored(env):
     assert "POST-COMPACTION RESUME" in compact(env)
 
 
-def test_default_refread_files_resolve_to_the_pack(env):
+def test_default_refread_files_are_the_skill_and_the_own_role_file(env):
     del env.cfg["refread_files"]
     env.write_cfg()
-    files = common.refread_files("manager")
-    assert [pathlib.Path(f).name for f in files] == ["manager.md", "lead.md", "launching.md"]
-    assert all(pathlib.Path(f).is_file() for f in files)
+    for role in ("manager", "lead", "worker"):
+        files = common.refread_files(role)
+        assert [pathlib.Path(f).name for f in files] == ["SKILL.md", role + ".md"]
+        assert all(pathlib.Path(f).is_file() for f in files)
+    assert common.refread_files("board_helper") == []       # a role with no entry reads nothing (not gated)
 
 
 def test_nudge_off_by_default_on_when_set(env, monkeypatch):
@@ -287,6 +292,33 @@ def test_reference_gate_denies_until_all_read_in_full(env):
     assert pre(env) == ""
 
 
+def test_reference_gate_lists_only_the_skill_and_the_own_role_file(env):
+    del env.cfg["refread_files"]
+    env.write_cfg()
+    for role in ("manager", "lead", "worker"):
+        env.role_file(role)
+        gate(env, "start")
+        reason = denied(pre(env))
+        assert reason and "SKILL.md" in reason and role + ".md" in reason
+        assert "launching.md" not in reason
+        for other in ("manager", "lead", "worker"):
+            if other != role:
+                assert other + ".md" not in reason
+        read_all(env, common.refread_files(role))
+        assert pre(env) == ""
+        gate(env, "start")                     # a compaction re-arms the same list
+        reason = denied(pre(env))
+        assert reason and "SKILL.md" in reason and role + ".md" in reason and "launching.md" not in reason
+
+
+def test_configured_refread_files_still_win(env):
+    env.role_file("lead")
+    env.set(refread_files={"lead": env.refs})
+    gate(env, "start")
+    reason = denied(pre(env))
+    assert reason and all(f in reason for f in env.refs)
+
+
 def test_gated_tools_and_commands_from_config(env):
     env.role_file("lead")
     gate(env, "start")
@@ -301,8 +333,8 @@ def test_gated_tools_and_commands_from_config(env):
 
 
 def test_lazy_arming_without_session_start(env):
-    env.role_file("worker")
-    assert pre(env) == ""                       # a worker never arms
+    env.role_file("board_helper")
+    assert pre(env) == ""                       # a role outside REFREAD_ROLES never arms
     env.role_file("manager")                    # role file written after SessionStart
     reason = denied(pre(env))
     assert reason and env.refs[0] in reason

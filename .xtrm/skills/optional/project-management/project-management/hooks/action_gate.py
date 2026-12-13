@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Action gate for project-management manager and lead sessions: references read, pending messages seen.
+"""Action gate for project-management manager, lead and worker sessions: references read, pending messages seen.
 
   --event start  SessionStart(startup|compact): arm the reference gate (write the pending list) and print one line.
   --event post   PostToolUse(Read): a Read that covers a whole pending file clears it.
   --event pre    PreToolUse(Bash|Agent|*specialist_dispatch): before a GATED action, two checks:
                  a) reference gate: every file in setting refread_files for this role must have been Read in full
-                    this session. Arms lazily when no state exists yet (a role file written after SessionStart
-                    still arms it). Emergency override: touch the session `.override` file named in the deny.
+                    this session (default: SKILL.md plus the role's own reference file, and nothing else). Arms lazily
+                    when no state exists yet (a role file written after SessionStart still arms it). Emergency
+                    override: touch the session `.override` file named in the deny.
                  b) pending-message guard: items pending for THIS session and younger than pending_max_age_s
                     (undelivered rows of the board lane's pending-routes.jsonl addressed to it, and its open
                     operator questions) deny the action ONCE with the list; a retry with the same items or a subset
                     passes. The deny is the delivery: it puts the items in context at commit time.
 
 GATED: a Bash command matching a regex in gated_commands, or a tool name matching an fnmatch pattern in gated_tools.
-Only role manager or lead (scripts/pm_role.py), only in a configured project. A listed reference file that does not
-exist never gates (warning at start, systemMessage at pre). Any internal error fails open (exit 0) and is appended to
-the hook state dir (pm_hook_common.cache_dir).log.
+Only role manager, lead or worker (scripts/pm_role.py, common.REFREAD_ROLES), only in a configured project. A listed
+reference file that does not exist never gates (warning at start, systemMessage at pre). Any internal error fails open
+(exit 0) and is appended to the hook state dir (pm_hook_common.cache_dir).log.
 """
 from __future__ import annotations
 
@@ -395,7 +396,7 @@ def run(argv: list[str], out=None) -> None:
     if scope == "none":
         return
     role = common.role()
-    if role not in common.GATED_ROLES:
+    if role not in common.REFREAD_ROLES:
         return
     sid = safe_session_id(payload.get("session_id"))
     if event == "start":

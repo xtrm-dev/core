@@ -179,8 +179,8 @@ republished; a host-load Monitor reporting high/ok transitions only.
 
 - zsh: `$R:path` applies the `:r` modifier; write `git show "${R}:path"`.
 - zsh `set -- $H` does not split: run merge scripts under `bash -c` with `read -r head base <<<"$H"` (11-04).
-- The refread gate blocks merges and dispatch until manager.md, launching.md and lead.md are Read in full in this
-  session; a Read before a compaction does not count after it (11-04).
+- The refread gate blocks merges and dispatch until `SKILL.md` and `manager.md` are Read in full in this session, and
+  nothing else; a Read before a compaction does not count after it (11-04; CORE-2921).
 - `gh pr edit --base` fails (Projects classic deprecation): `gh api -X PATCH repos/<o>/<r>/pulls/N -f base=<branch>` (11-04).
 - Never probe an env var by a remembered name: grep the constant in the code and pair the probe with a positive control (11-04).
 - A named peer can be "not reachable": resolve it again (`scripts/route_target.py <role>` or `--team`); still absent means the session is gone:
