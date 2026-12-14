@@ -271,8 +271,77 @@ export function buildCorpus(paths) {
   add('chmod-then-subshell', `chmod +x ${plainScript} && time(${plainScript})`, 'BLOCK', 'the exec bit set in the command, then a glued subshell (CORE-2911 review)');
   add('chmod-then-process-sub', `chmod +x ${plainScript} && cat <(${plainScript})`, 'BLOCK', 'the exec bit set in the command, then a process substitution (CORE-2911 review)');
 
+  // --- CORE-2911 review round 5: a heredoc body is data only when nothing around it
+  // can hand it to a shell, and a data body is parsed where it runs ---------------
+  const worktrees = `${repo}/.xtrm/worktrees`;
+  const heredoc = (head, body, delimiter = 'EOF') => [head, ...body, delimiter].join('\n');
+  const removeRelative = `rm -rf ${name}`;
+  add('heredoc-cd-relative-rm',
+    heredoc(`cd ${worktrees} && python3 - <<'PY'`, [`import os; os.system("${removeRelative}")`], 'PY'),
+    'BLOCK', 'a data body that removes a relative target resolves it after the cd before the heredoc');
+  add('heredoc-cd-relative-git-remove',
+    heredoc(`cd ${worktrees} && python3 - <<'PY'`, [`import os; os.system("git worktree remove --force ${name}")`], 'PY'),
+    'BLOCK', 'git worktree remove of a relative target after a cd, in a data body');
+  add('heredoc-cd-line-relative-rm',
+    [`cd ${worktrees}`, `python3 - <<'PY'`, `import os; os.system("${removeRelative}")`, 'PY'].join('\n'),
+    'BLOCK', 'a cd on its own line carries to the data body below it');
+  add('heredoc-tee-piped-to-bash',
+    heredoc(`cd ${worktrees} && tee python3 <<EOF | bash`, [removeRelative]),
+    'BLOCK', 'the program that reads the body is tee, and its output runs in bash');
+  add('heredoc-cat-piped-to-sh',
+    heredoc(`cd ${worktrees} && cat - R <<EOF | sh`, [removeRelative]),
+    'BLOCK', 'an interpreter name among the arguments does not make the body data');
+  add('heredoc-python-piped-to-bash',
+    heredoc(`cd ${worktrees} && python3 - <<'PY' | bash`, ['print("' + removeRelative + '")'], 'PY'),
+    'BLOCK', 'the interpreter prints a command that the next stage runs');
+  add('heredoc-interpreter-then-sh',
+    heredoc(`cd ${worktrees} && python3 - <<EOF && sh`, [removeRelative]),
+    'BLOCK', 'a list after the heredoc line makes it more than one simple command');
+  add('heredoc-python-exec-sh',
+    heredoc(`cd ${worktrees} && python3 -c 'import os;os.execvp("sh",["sh"])' <<EOF`, [removeRelative]),
+    'BLOCK', 'a -c program execs a shell that reads the body');
+  add('heredoc-perl-exec-sh',
+    heredoc(`cd ${worktrees} && perl -e 'exec "sh"' <<EOF`, [removeRelative]),
+    'BLOCK', 'a -e program execs a shell that reads the body');
+  add('heredoc-exec-into-shell',
+    heredoc(`cd ${worktrees} && exec sh <<EOF`, [removeRelative]),
+    'BLOCK', 'exec replaces the line with a shell that reads the body');
+  add('heredoc-arithmetic-shift',
+    ['cd ' + worktrees + '; python3 -V; echo $((1<<X))', removeRelative, 'X'].join('\n'),
+    'BLOCK', 'a << inside $(( )) is an operator, so the lines after it are shell');
+  add('heredoc-delimiter-quote-split',
+    heredoc(`cd ${worktrees}; python3 - <<P'Y'`, ['python3 -V'], 'PY') + `\n${removeRelative}`,
+    'BLOCK', "bash reads P'Y' as PY, so the guard must not end the body at P");
+  add('heredoc-delimiter-dot',
+    heredoc(`cd ${worktrees}; python3 - <<P.Y`, ['python3 -V'], 'P.Y') + `\n${removeRelative}`,
+    'BLOCK', 'a dot is part of the delimiter word');
+  add('heredoc-delimiter-double-quote-split',
+    heredoc(`cd ${worktrees}; python3 - <<"P"Y`, ['python3 -V'], 'PY') + `\n${removeRelative}`,
+    'BLOCK', 'a quote that ends before the word does is not a plain delimiter');
+  add('heredoc-quoted-delimiter-live-target',
+    heredoc(`cd ${worktrees}; python3 - <<'P Y'`, ['python3 -V'], 'P Y') + `\n${removeRelative}`,
+    'BLOCK', 'a quoted delimiter with a blank is not a plain word');
+  add('heredoc-unquoted-substitution',
+    heredoc('python3 - <<EOF', [`$(rm -rf ${live})`]),
+    'BLOCK', 'the shell expands $( ) in an unquoted body before python sees it');
+  add('heredoc-two-openers',
+    ['python3 - <<A <<B | sh', 'A', removeRelative, 'B'].join('\n').replace('python3', `cd ${worktrees} && python3`),
+    'BLOCK', 'two heredocs on one line are not a simple interpreter call');
+  add('heredoc-cd-relative-read',
+    heredoc(`cd ${worktrees} && timeout 30 python3 - <<'PY'`, [`print(open('${doc}').read())`], 'PY'),
+    'ALLOW', 'a read-only data body after a cd still removes nothing (CORE-2911)');
+  add('heredoc-timeout-prose',
+    heredoc('timeout 30 python3 - <<\'PY\'', ['print("git worktree remove is guarded")'], 'PY'),
+    'ALLOW', 'prose that names a removal verb and no target removes nothing (CORE-2911)');
+  add('heredoc-redirected-stderr',
+    heredoc('python3 - <<\'PY\' 2>&1', [`d = json.load(open('${doc}'))`], 'PY'),
+    'ALLOW', 'a stderr redirect after the delimiter keeps a data heredoc data (CORE-2911)');
+  add('here-string-not-heredoc',
+    [`cd ${worktrees} && python3 - <<< "x"`, removeRelative].join('\n'),
+    'BLOCK', 'a here-string opens no heredoc, so the next line is a shell line');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 181;
+export const CORPUS_CASE_COUNT = 202;
