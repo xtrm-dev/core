@@ -118,14 +118,28 @@ confirm the returned comment id carries the SHA.
 Windows: the two slot fields (ids in config `custom_fields`, see `project-management/references/jira.md`) carry full
 timestamps with an offset, start/due are plain dates, and all four are set together. The offset is per date, not per project (+0200 CEST until
 2026-10-25, +0100 CET after, in `$PM_TIMEZONE`): compute it with zoneinfo, write the offset the slot
-requires, and report UTC in the comment. A slot inside the halt band (config `window_bands`) on a
+requires, and report both forms (UTC and the stored local time) in the comment. A slot inside the halt band (config `window_bands`) on a
 day the venue is closed cannot run at all: check the venue calendar for the slot's date, not only the band.
 
-**Never print a stored timestamp truncated and label it Z.** the window-start field (`custom_fields.window_start`) comes back as
-`2026-10-27T08:00:00.000+0100`; slicing 19 characters yields `08:00` and reporting it as `08:00Z` shifts the
-window an hour (2026-10-26: three Tuesday windows were published an hour late in two cycle reports for
-exactly this reason). Convert with zoneinfo before it reaches any report, ledger or comment, and convert
-`updated` the same way — a recency list printed as `18:45Z` was `17:45Z`.
+**A stored window is a local-time pair with an offset, and the row is the operator's view: print both
+forms.** The window-start field (`custom_fields.window_start`) comes back as `2026-12-12T15:00:00.000+0100`,
+which is 14:00Z. Never slice it to `15:00` and label it `15:00Z`: that publishes the window an hour late.
+Every record, ledger row and comment that quotes a window prints both — `14:00-18:00Z / 15:00-19:00+0100` —
+so a reader cannot repeat the substitution in either direction. Convert with zoneinfo in the same command
+that prints the value, and convert `updated` the same way (a recency list printed as `18:45Z` was `17:45Z`;
+2026-10-26: three Tuesday windows published an hour late in two cycle reports for exactly this reason).
+
+Lived example (2026-12-08, two errors in one hour). The operator reads window rows by their title date, so
+the title was corrected from `(Sat 2026-12-05 14:00-18:00Z)` to the 12-12 slot. The manager's instruction
+said `15:00-19:00Z` — the *local* clock with a `Z` appended — and the lane's own 12:00Z record repeated the
+same slip on four rows. The old title's `14:00-18:00Z` was the correct one. The lane wrote the converted
+value and reported the deviation; the manager accepted it as the class of mistake to refuse. Lesson: when an
+order and a stored field disagree by exactly the session's offset, the field wins and the order gets
+corrected, never silently followed.
+
+Do not copy this rule into a role prompt by hand. The injected role prompt is generated from the pack, so a
+hand edit is undone by the next build; if the standing rule ever needs to appear there it arrives when the
+prompt is regenerated (manager ruling, 2026-12-08). This pack text is where a holder reads it.
 
 ## Substrate lane
 
