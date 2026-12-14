@@ -321,7 +321,7 @@ Jira writes — enrichment is a description edit, not a disposition.
   BOTH forms (`14:00-18:00Z / 15:00-19:00+0100`), and a `Z` value is written only after the
   same command converts the stored offset — never by copying the field text. Compute the
   offset per date with zoneinfo (CEST +0200 until 2026-10-25, CET +0100 after),
-  write the offset the slot requires, report UTC in comments. Stamp every time
+  write the offset the slot requires, report both forms in comments. Stamp every time
   from `date -u` in the SAME command as the write carrying it. The same trap bites
   queries: a JQL range on the window-start field compares in the value's STORED offset, so
   `10:00-11:00` local finds a 09:07Z window while `09:00-10:00` silently finds a

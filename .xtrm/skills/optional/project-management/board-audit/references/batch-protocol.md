@@ -118,7 +118,7 @@ confirm the returned comment id carries the SHA.
 Windows: the two slot fields (ids in config `custom_fields`, see `project-management/references/jira.md`) carry full
 timestamps with an offset, start/due are plain dates, and all four are set together. The offset is per date, not per project (+0200 CEST until
 2026-10-25, +0100 CET after, in `$PM_TIMEZONE`): compute it with zoneinfo, write the offset the slot
-requires, and report UTC in the comment. A slot inside the halt band (config `window_bands`) on a
+requires, and report both forms (UTC and the stored local time) in the comment. A slot inside the halt band (config `window_bands`) on a
 day the venue is closed cannot run at all: check the venue calendar for the slot's date, not only the band.
 
 **A stored window is a local-time pair with an offset, and the row is the operator's view: print both
@@ -139,8 +139,7 @@ corrected, never silently followed.
 
 Do not copy this rule into a role prompt by hand. The injected role prompt is generated from the pack, so a
 hand edit is undone by the next build; if the standing rule ever needs to appear there it arrives when the
-prompt is regenerated (tue08-manager ruling 2026-12-08). The pack text here and the lane conventions file are
-the two places a holder reads it.
+prompt is regenerated (manager ruling, 2026-12-08). This pack text is where a holder reads it.
 
 ## Substrate lane
 
