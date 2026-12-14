@@ -382,7 +382,7 @@ export function buildCorpus(paths) {
     heredoc(`P=-e; cd ${worktrees} && perl $P 'exec "sh"' <<'EOF'`, [computed]),
     'BLOCK', 'an argument the shell expands is not a stdin flag');
   add('heredoc-positional-parameters',
-    heredoc(`cd ${worktrees} && set -- -c 'import os;os.execvp("sh",["sh"])' && python3 "$@" <<'EOF'`, [computed]),
+    heredoc(`cd ${worktrees} && set -- -e 'exec "sh"' && perl "$@" <<'EOF'`, [computed]),
     'BLOCK', 'positional parameters can carry -c');
   add('heredoc-script-argument',
     heredoc(`cd ${worktrees} && python3 ${bin}/runner.py <<'EOF'`, [computed]),
