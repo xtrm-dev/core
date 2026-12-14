@@ -316,14 +316,20 @@ Jira writes — enrichment is a description edit, not a disposition.
   guess. The detector is the health-check JQLs in `project-management/references/jira.md`
   (windows with no dates, dates in titles, windows with no parent).
 - Titles carry no schedule dates; dates live in the start-date field, due date, and
-  the window-start/window-end fields (config `custom_fields`). The server renders times
-  in `$PM_TIMEZONE` (`+0000` shows as `+0200` in summer CEST) — compute the
+  the window-start/window-end fields (config `custom_fields`). The stored window is a
+  LOCAL-time pair with an offset, and the row is the operator's view: every record prints
+  BOTH forms (`14:00-18:00Z / 15:00-19:00+0100`), and a `Z` value is written only after the
+  same command converts the stored offset — never by copying the field text. Compute the
   offset per date with zoneinfo (CEST +0200 until 2026-10-25, CET +0100 after),
   write the offset the slot requires, report UTC in comments. Stamp every time
   from `date -u` in the SAME command as the write carrying it. The same trap bites
   queries: a JQL range on the window-start field compares in the value's STORED offset, so
   `10:00-11:00` local finds a 09:07Z window while `09:00-10:00` silently finds a
   different one. Query wide, then convert each row to UTC before trusting the match.
+  Lived example and the fuller rule: `references/batch-protocol.md`, "Date discipline"
+  (2026-12-08: a re-title order said `15:00-19:00Z` for a `15:00-19:00+0100` slot; following
+  it would have published the operator's password window an hour late — the lane wrote
+  `14:00-18:00Z` and reported the deviation).
 - **Prove the filter before trusting its result.** Every filter gets a known-positive control: run it
   against one item you can see by eye. An empty control means the filter is wrong, not that the board
   is empty. A path that does not exist, a project key that is not a Jira project, and `git log
