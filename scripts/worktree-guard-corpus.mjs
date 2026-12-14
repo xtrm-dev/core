@@ -340,8 +340,71 @@ export function buildCorpus(paths) {
     [`cd ${worktrees} && python3 - <<< "x"`, removeRelative].join('\n'),
     'BLOCK', 'a here-string opens no heredoc, so the next line is a shell line');
 
+  // --- CORE-2911 review round 6: a quote that spans lines, a name bash resolves at
+  // run time, a body that computes its target, a directory flag on the reader ------
+  const bin = '/tmp/xt-corpus-bin';
+  const computed = `echo ${name} | xargs rm -rf`;
+  const remove = `git worktree remove --force ${live}`;
+  add('heredoc-in-multiline-double-quote',
+    `git commit --allow-empty -m "docs: read data with\npython3 - <<PY\n" && ${remove}`,
+    'BLOCK', 'a heredoc-shaped line inside a double-quoted string is text, and the removal after it is not');
+  add('heredoc-in-multiline-single-quote',
+    `git commit -m 'note:\nnode - <<JS\n' ; rm -rf ${live}`,
+    'BLOCK', 'the same inside a single-quoted string');
+  add('heredoc-in-quote-then-delimiter-word',
+    `x='\npython3 - <<EOF\n'; ${remove}\nEOF=1`,
+    'BLOCK', 'a quoted opener and a later line that reads like its terminator');
+  add('heredoc-in-quote-with-terminator-line',
+    `echo "\npython3 - <<'PY'\n"; rm -rf ${live}\n: EOF\nEOF`,
+    'BLOCK', 'a quoted opener whose body would swallow the removal');
+  add('heredoc-body-computed-target',
+    heredoc(`cd ${worktrees} && python3 - <<'PY'`, [`import os; os.system('echo ${name} | xargs rm -rf')`], 'PY'),
+    'BLOCK', 'a data body that computes its target still removes it: only the bare verb is prose');
+  add('heredoc-function-named-python',
+    heredoc(`cd ${worktrees}; function python3 { sh; }; python3 - <<'EOF'`, [computed]),
+    'BLOCK', 'a function can stand behind the interpreter name');
+  add('heredoc-function-parens-named-python',
+    [`cd ${worktrees}`, 'python3() { sh; }', `python3 - <<'EOF'`, computed, 'EOF'].join('\n'),
+    'BLOCK', 'the POSIX function form');
+  add('heredoc-hash-names-python',
+    heredoc(`cd ${worktrees}; hash -p /bin/sh python3; python3 - <<'EOF'`, [computed]),
+    'BLOCK', 'hash -p binds the name to a shell');
+  add('heredoc-alias-names-python',
+    [`cd ${worktrees}; shopt -s expand_aliases; alias python3=sh`, `python3 - <<'EOF'`, computed, 'EOF'].join('\n'),
+    'BLOCK', 'an alias binds the name to a shell');
+  add('heredoc-linked-python',
+    heredoc(`ln -s /bin/sh ${bin}/python3 && cd ${worktrees} && ${bin}/python3 - <<'EOF'`, [computed]),
+    'BLOCK', 'a link named python3 is a shell, and a non-system path is not trusted');
+  add('heredoc-perl-big-e',
+    heredoc(`cd ${worktrees} && perl -E 'exec "sh"' <<'EOF'`, [computed]),
+    'BLOCK', '-E carries code for perl');
+  add('heredoc-flag-in-variable',
+    heredoc(`P=-e; cd ${worktrees} && perl $P 'exec "sh"' <<'EOF'`, [computed]),
+    'BLOCK', 'an argument the shell expands is not a stdin flag');
+  add('heredoc-positional-parameters',
+    heredoc(`cd ${worktrees} && set -- -c 'import os;os.execvp("sh",["sh"])' && python3 "$@" <<'EOF'`, [computed]),
+    'BLOCK', 'positional parameters can carry -c');
+  add('heredoc-script-argument',
+    heredoc(`cd ${worktrees} && python3 ${bin}/runner.py <<'EOF'`, [computed]),
+    'BLOCK', 'a script argument can exec a shell that reads the body');
+  add('heredoc-env-chdir-shell',
+    heredoc(`env -C ${worktrees} sh <<'EOF'`, [removeRelative]),
+    'BLOCK', 'env -C moves the shell that reads the body');
+  add('heredoc-env-chdir-python',
+    heredoc(`env -C ${worktrees} python3 - <<'PY'`, [`import os; os.system('${removeRelative}')`], 'PY'),
+    'BLOCK', 'env -C moves the interpreter that runs the body');
+  add('heredoc-sudo-chdir-shell',
+    heredoc(`sudo -D ${worktrees} sh <<EOF`, [removeRelative]),
+    'BLOCK', 'sudo -D moves the shell that reads the body');
+  add('heredoc-two-data-bodies',
+    [`timeout 30 python3 - <<'PY'`, `d=json.load(open('${doc}'))`, 'PY', `python3 - <<'PY'`, `print(open('${doc}').read())`, 'PY'].join('\n'),
+    'ALLOW', 'the reported command: two read-only data heredocs in one call (CORE-2911)');
+  add('heredoc-word-function-in-first-body',
+    [`node - <<'JS'`, 'function f() { return 1; }', 'JS', `python3 - <<'PY'`, `print(open('${doc}').read())`, 'PY'].join('\n'),
+    'ALLOW', 'a word in an earlier data body does not rebind the next interpreter');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 202;
+export const CORPUS_CASE_COUNT = 221;
