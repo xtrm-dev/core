@@ -112,11 +112,13 @@ interface CorpusFixture {
     missing: string;
     selfScript: string;
     outside: string;
+    doc: string;
+    plainScript: string;
 }
 
 /** The corpus shape: a repo whose own `.xtrm/worktrees/*` is live, one idle
- * sibling, a readable script, a missing executable, and a symlink to the live
- * tree. Every path is a realpath, as /proc reports it. */
+ * sibling, a readable script, a missing executable, a symlink to the live tree,
+ * and a non-executable data file whose prose names a removal (CORE-2911). */
 function corpusFixture(): CorpusFixture {
     const root = tempDir('xtrm-corpus-');
     const repo = join(root, 'repo');
@@ -133,6 +135,19 @@ function corpusFixture(): CorpusFixture {
     chmodSync(script, 0o755);
     const selfScript = join(root, 'self.sh');
     writeFileSync(selfScript, `source ${selfScript}\n`);
+    // CORE-2911: a data file, not a program. Its prose names a removal, and the
+    // guard must not read it as a script because a token reached command position
+    // through a quote (see the chmod cases below, where a real script with no exec
+    // bit blocks regardless of its mode).
+    const doc = join(root, 'doctrine.md');
+    writeFileSync(doc, '# Cleanup\n\nReproduce it, then run `git worktree remove` for your own tree.\n');
+    chmodSync(doc, 0o644);
+    // CORE-2911 review: a script with no exec bit and no shebang that removes the
+    // live tree. The command can grant the bit itself, so the guard must read it
+    // whatever the file mode is.
+    const plainScript = join(root, 'plain.sh');
+    writeFileSync(plainScript, `git worktree remove --force ${live}\n`);
+    chmodSync(plainScript, 0o644);
     writeFileSync(join(repo, 'a.log'), 'log\n');
     // F-1 needs a directory inside the live tree for a trailing-slash glob, and
     // F-2 needs a second repository whose own worktree is live.
@@ -168,10 +183,12 @@ const outside = join(root, 'outside');
         otherRepo: realpathSync(otherRepo),
         otherLive: realpathSync(otherLive),
         plainRepo: realpathSync(plainRepo),
+        doc: realpathSync(doc),
+        plainScript: realpathSync(plainScript),
     };
 }
 
-const CORPUS = buildCorpus({ repo: '/r', live: '/r/.xtrm/worktrees/w', idle: '/r/.xtrm/worktrees/i', script: '/r/s.sh', missing: '/r/m.sh', outside: '/o' });
+const CORPUS = buildCorpus({ repo: '/r', live: '/r/.xtrm/worktrees/w', idle: '/r/.xtrm/worktrees/i', script: '/r/s.sh', missing: '/r/m.sh', outside: '/o', doc: '/r/d.md', plainScript: '/r/p.sh' });
 
 describe('Claude PreToolUse worktree guard', () => {
     // One table, every case the four review rounds named, both directions: an
@@ -230,6 +247,56 @@ describe('Claude PreToolUse worktree guard', () => {
 
     it('is routed for Bash tool calls', () => {
         expect(PRE_TOOLS).toContain('Bash');
+    });
+
+    // CORE-2911: the reported command. A `python3 - <<'PY'` heredoc reads a JSON
+    // config and a Markdown plan. The tokenizer splits at `(`, so each quoted data
+    // path reaches command position, and the guard read the file as a program: the
+    // prose `git worktree remove` inside it became a removal with no target, which
+    // blocked a command that removes nothing.
+    it('allows a heredoc whose data paths name a removal in their prose (CORE-2911)', async () => {
+        const { repo, worktree } = fixture();
+        const paths = corpusFixture();
+        const child = spawnSleeping(worktree);
+        await waitFor(() => readCwd(child.pid as number) === worktree);
+
+        const command = [
+            "timeout 30 python3 - <<'PY'",
+            'import json, pathlib',
+            `d=json.load(open('${paths.doc}'))`,
+            `p=pathlib.Path('${paths.doc}'); t=p.read_text()`,
+            'print(d, t)',
+            'PY',
+        ].join('\n');
+        expect(hookRemovalOperations(command, 0, repo)).toEqual([]);
+        expect(worktreeGuardDecision(bashPayload(command, repo), { tmuxSockets: [] })).toBeNull();
+
+        // The boundary the review found: the mode at hook time is not the gate. The
+        // command can set the exec bit itself, so this 0644 script must block.
+        const script = join(repo, 'cleanup.sh');
+        writeFileSync(script, `git worktree remove --force ${worktree}\n`);
+        chmodSync(script, 0o644);
+        expect(hookRemovalOperations(`chmod +x ${script} && ${script}`, 0, repo).map(op => op.kind)).toEqual(['git-worktree-remove']);
+        expect(worktreeGuardDecision(bashPayload(`chmod +x ${script} && ${script}`, repo), { tmuxSockets: [] })).toBeTruthy();
+        expect(hookRemovalOperations(`chmod 0755 ${script}; ${script}`, 0, repo).map(op => op.kind)).toEqual(['git-worktree-remove']);
+
+        await stop(child);
+    });
+
+    // CORE-2911: the reported refusal printed about 150 lines of holders. Ten name
+    // every culprit; the rest is a count.
+    it('caps a refusal at ten holders plus a count (CORE-2911)', () => {
+        const paths = corpusFixture();
+        const pids = Array.from({ length: 14 }, (_, index) => 900001 + index);
+        const reason = worktreeGuardDecision(bashPayload(`git worktree remove ${paths.live}`, paths.repo), {
+            tmuxSockets: [],
+            cwds: new Map([[paths.live, pids]]),
+            panes: [],
+        });
+        expect(reason).toBeTruthy();
+        const listed = (reason ?? '').split('\n').filter(line => line.startsWith('pid '));
+        expect(listed).toHaveLength(10);
+        expect(reason).toContain('… and 4 more holders (14 total)');
     });
 
     it('blocks the 2026-11-28 loop while another process is live in a worktree', async () => {

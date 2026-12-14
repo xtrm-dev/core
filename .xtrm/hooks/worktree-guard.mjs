@@ -113,7 +113,23 @@ function isRecursiveFlag(arg) {
   return arg.length >= 4 && arg.startsWith('--') && '--recursive'.startsWith(arg);
 }
 
+/** A combined short-option cluster of env or sudo (`env -iC dir`, `sudo -bD dir`):
+ * the first letter that takes a value ends it, and the value is the rest of the
+ * token or the next token. */
+function wrapperCluster(wrapper, token) {
+  if (wrapper !== 'env' && wrapper !== 'sudo') return null;
+  if (!/^-[A-Za-z]{2,}/.test(token)) return null;
+  const flags = WRAPPER_OPERAND_FLAGS[wrapper];
+  for (let j = 1; j < token.length && /[A-Za-z]/.test(token[j]); j += 1) {
+    const letter = token[j];
+    if (letter === 'C' || letter === 'D' || flags.has(`-${letter}`)) return { letter, value: token.slice(j + 1) || null };
+  }
+  return null;
+}
+
 function wrapperSkipsOperand(wrapper, token) {
+  const cluster = wrapperCluster(wrapper, token);
+  if (cluster) return cluster.value === null;
   // A directory flag takes a value on every wrapper, so the value is not the
   // command word (audit round 3).
   if (token === '-C' || token === '--chdir' || token === '-D') return true;
@@ -617,9 +633,12 @@ function operationsFromSegment(raw, depth, state) {
   if ((unfiltered[0] ?? '').split('/').pop() === 'env') {
     for (let i = 1; i < unfiltered.length; i += 1) {
       const token = unfiltered[i];
+      const cluster = wrapperCluster('env', token);
       const program = token === '-S' || token === '--split-string'
         ? unfiltered[i + 1]
-        : (token.startsWith('-S') && token.length > 2 ? token.slice(2) : null);
+        : (cluster !== null && cluster.letter === 'S'
+          ? (cluster.value ?? unfiltered[i + 1])
+          : (token.startsWith('-S') && token.length > 2 ? token.slice(2) : null));
       if (program) {
         operations.push(...removalOperations(program, depth + 1, state.cwd, state.ctx, state.childEnv));
         return operations;
@@ -642,6 +661,16 @@ function operationsFromSegment(raw, depth, state) {
     const base = token.split('/').pop() ?? token;
     if (WRAPPERS.has(base)) {
       wrapperName = base;
+      continue;
+    }
+    const cluster = wrapperCluster(wrapperName, token);
+    if (cluster) {
+      const value = cluster.value ?? unfiltered[i + 1];
+      if (cluster.letter === 'C' || (cluster.letter === 'D' && wrapperName === 'sudo')) {
+        opCwd = changeDirectory(opCwd, value, state.env);
+      } else if (cluster.letter === 'S' && wrapperName === 'env' && value) {
+        operations.push(...removalOperations(value, depth + 1, opCwd, state.ctx, state.childEnv));
+      }
       continue;
     }
     if (token.startsWith('--chdir=')) {
@@ -779,6 +808,226 @@ function operationsFromSegment(raw, depth, state) {
   return operations;
 }
 
+/** A heredoc body is code unless it is plainly data (CORE-2911). Five rounds of
+ * naming the data readers (python, node, ...) each left a reader the guard had
+ * misjudged, so the rule is conservative: a body that names a removal is code, a
+ * body that can run a command is code, a reader outside a short list is code, and
+ * nothing in the command may be able to hand a body to a shell. Code is parsed in
+ * place, where its `cd` and its holders are known; a target it computes is
+ * unknown, and unknown blocks. */
+/** Text that names a removal: the words the guard treats as a delete, the
+ * `-delete` action of find, `git worktree remove`, and the library forms of
+ * python, node, ruby, perl and deno. */
+const REMOVAL_TEXT = /\b(rm|srm)\b|rm_rf|rm_r\b|rmdir|unlink|shred|trash|rmtree|rimraf|removedirs|remove_dir|remove_tree|Deno\.remove|FileUtils|rmSync|-delete\b|worktree\s+remove/;
+/** Text that can run a command, so a body holding it is not data: calls that start
+ * a process, a command substitution, a backtick. */
+const RUNS_COMMANDS = /\b(system\w*|popen\w*|subprocess|spawn\w*|exec\w*|eval|child_process|shell_exec|passthru|proc_open|qx|ProcessBuilder)\b|`|\$[({]|%x/;
+/** Text outside a body that can make a body shell input, or rebind the name of the
+ * program that reads it: a shell, eval, source, exec, a wrapper, a function, an
+ * alias, a link, a changed PATH, a dot-source, arithmetic. When the command holds
+ * any of them, no body in it is data. */
+const SHELLISH = /\b(sh|bash|dash|zsh|ksh\d*|mksh|ash|fish|csh|tcsh|busybox|eval|source|exec|xargs|parallel|function|alias|unalias|hash|ln|let|env|sudo|su|ssh|nohup|setsid|builtin|enable|declare|typeset|readonly|PATH|BASH_ENV)\b|\(\)|\(\(|\$\[|(^|[;&|]\s*|\n\s*)\.\s/;
+/** The programs whose stdin may be data: cat and tee copy it, the others read it as
+ * a program in their own language. Any other reader (make, at, crontab, a script)
+ * may run its stdin as commands. A trailing version, as in `python3.11`, is
+ * ignored. */
+const DATA_READERS = new Set([
+  'cat', 'tee', 'python', 'pypy', 'node', 'nodejs', 'deno', 'bun', 'tsx', 'ts-node',
+  'perl', 'ruby', 'php', 'lua', 'luajit', 'Rscript', 'R', 'julia',
+]);
+/** What an interpreter may be given: flags that leave the program on stdin. */
+const STDIN_PROGRAM_FLAGS = new Set(['-', '--', '-u', '-I', '-q', '-s', '-S']);
+/** Wrappers that run their command unchanged: no shell, no change of directory. */
+const DATA_WRAPPERS = new Set(['timeout', 'nice', 'nohup', 'command']);
+/** A reader is named bare or by a system path: any other path can be a link to a
+ * shell. */
+const SYSTEM_READER_PATH = /^(\/usr\/local\/bin\/|\/usr\/bin\/|\/bin\/|\/opt\/homebrew\/bin\/)?[^/]+$/;
+
+/** True when the text names a removal, as written or with quotes and backslashes
+ * removed, so `r""m` is `rm`. */
+function namesRemoval(text) {
+  return REMOVAL_TEXT.test(text) || REMOVAL_TEXT.test(text.replace(/['"\\]/g, ''));
+}
+
+/** The `<<` heredoc operators on one line, outside quotes, for a line that starts
+ * inside `startQuote` (a quote left open by an earlier line). A here-string `<<<`
+ * is no heredoc. `ambiguous` is set when a delimiter is not a plain word that bash
+ * reads the same way (`<<P'Y'`, `<<P.Y`, an empty one). `quote` is the quote still
+ * open at the line end. */
+function heredocOpeners(line, startQuote) {
+  const openers = [];
+  let ambiguous = false;
+  let quote = startQuote;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch !== '<' || line[i + 1] !== '<') continue;
+    if (line[i + 2] === '<') {
+      i += 2;
+      continue;
+    }
+    let j = i + 2;
+    if (line[j] === '-') j += 1;
+    while (line[j] === ' ' || line[j] === '\t') j += 1;
+    let delimiter = '';
+    const quoteChar = line[j] === "'" || line[j] === '"' ? line[j] : null;
+    if (quoteChar) {
+      j += 1;
+      while (j < line.length && line[j] !== quoteChar) {
+        delimiter += line[j];
+        j += 1;
+      }
+      if (j >= line.length) ambiguous = true;
+      j += 1;
+    } else {
+      if (line[j] === '\\') j += 1;
+      while (j < line.length && /[A-Za-z0-9_-]/.test(line[j])) {
+        delimiter += line[j];
+        j += 1;
+      }
+    }
+    if (!delimiter || (j < line.length && !/[\s;&|<>()]/.test(line[j]))) ambiguous = true;
+    openers.push({ delimiter, prefix: line.slice(0, i), suffix: line.slice(j) });
+    i = j - 1;
+  }
+  return { openers, ambiguous, quote };
+}
+
+/** The known data reader on the line and the file names it is given, or null when
+ * the command is not one: a reader outside the list, or an argument that could hand
+ * it code of its own (`python3 -c`, a script name, a variable word). cat and tee
+ * take any file name. The names include a redirect target before the heredoc
+ * (`cat > F <<'EOF'`), which stripRedirections drops. */
+function dataReader(prefix) {
+  const segments = tokenize(prefix);
+  if (segments.length === 0) return null;
+  const raw = segments[segments.length - 1];
+  const tokens = stripRedirections(raw);
+  const pool = [...tokens];
+  const redirects = [];
+  for (const token of raw) {
+    const at = pool.indexOf(token);
+    if (at >= 0) pool.splice(at, 1);
+    else redirects.push(token);
+  }
+  const basename = token => (token.split('/').pop() ?? token);
+  let k = 0;
+  while (k < tokens.length && DATA_WRAPPERS.has(basename(tokens[k]))) {
+    k += 1;
+    while (k < tokens.length && /^(-.*|\d+(\.\d+)?[smhd]?)$/.test(tokens[k])) k += 1;
+  }
+  if (k >= tokens.length || !SYSTEM_READER_PATH.test(tokens[k])) return null;
+  const reader = basename(tokens[k]).replace(/[0-9.]+$/, '');
+  if (!DATA_READERS.has(reader)) return null;
+  const operands = tokens.slice(k + 1);
+  if (reader === 'cat' || reader === 'tee') {
+    if (operands.some(arg => arg.includes('$'))) return null;
+    return { reader, names: [...operands.filter(arg => !arg.startsWith('-')), ...redirects] };
+  }
+  return operands.every(arg => STDIN_PROGRAM_FLAGS.has(arg)) ? { reader, names: redirects } : null;
+}
+
+/** The data reader and the names a plain heredoc line writes or reads, or null
+ * when the line is not plain: one heredoc, a known data reader, and nothing around
+ * it that chains, pipes, groups, comments or continues it. Only that shape can hold
+ * a data body. A redirect target after the delimiter counts as a name. */
+function plainHeredoc(opener, openerCount) {
+  const suffix = opener.suffix.replace(/\d*>&\d+/g, '');
+  if (openerCount !== 1 || /[()`#\\]/.test(opener.prefix) || /[;&|]\s*$/.test(opener.prefix) || /[;&|()`#\\]/.test(suffix)) return null;
+  const found = dataReader(opener.prefix);
+  if (found === null) return null;
+  const targets = tokenize(suffix).flat();
+  const names = [...found.names, ...targets].map(name => name.replace(/^\d*>{1,2}/, '')).filter(name => name.length >= 2 && !/^[<>&0-9]+$/.test(name));
+  return { reader: found.reader, names };
+}
+
+/** True when the body names no removal and cannot run a command. The text is
+ * checked as written and with quotes and backslashes removed, so `r""m` is `rm`. */
+function isDataBody(body) {
+  const text = body.join('\n');
+  const flat = text.replace(/['"\\]/g, '');
+  return !namesRemoval(text) && !RUNS_COMMANDS.test(text) && !RUNS_COMMANDS.test(flat);
+}
+
+/** True when the command that owns a heredoc carries a directory flag (`env -C`,
+ * `sudo -D`, `--chdir`): its body runs somewhere the guard does not track. */
+function changesDirectory(prefix) {
+  return tokenize(prefix).some(segment => segment.some(token => /^(--chdir|-[A-Za-z]*[CD])/.test(token)));
+}
+
+/** Blank the heredoc bodies that are plainly data, so prose in them is never
+ * parsed as a command line (CORE-2911). Every other body stays in the text and is
+ * parsed in place, with the `cd` before it. A cat or tee body is data only when
+ * the guard's own parse of it finds no removal either (`bodyHasRemoval`): the
+ * regexes miss a split git alias and a computed command word. A body whose command
+ * carries a directory flag is parsed as if a `cd` to an unknown directory came
+ * first. `named` lists the bodies that stay in the text and name a removal, so the
+ * caller can tell whether a shell reads one. A line the scan may read differently
+ * from bash (a quote left open, `$'`, a continued line, an ambiguous delimiter)
+ * returns the command unchanged and `bailed`: nothing is blanked. */
+function splitDataHeredocs(command, bodyHasRemoval) {
+  const unchanged = { command, named: [], bailed: true };
+  if (command.includes("$'")) return unchanged;
+  const lines = command.split('\n');
+  const kept = [...lines];
+  const heredocs = [];
+  let quote = null;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const scan = heredocOpeners(line, quote);
+    quote = scan.quote;
+    const { openers } = scan;
+    if (scan.ambiguous || line.endsWith('\\') || (openers.length > 0 && quote !== null)) return unchanged;
+    if (openers.length === 0) {
+      i += 1;
+      continue;
+    }
+    i += 1;
+    for (const opener of openers) {
+      const start = i;
+      while (i < lines.length && lines[i].trim() !== opener.delimiter) i += 1;
+      heredocs.push({ opener, start, end: i, plain: plainHeredoc(opener, openers.length) });
+      if (i < lines.length) i += 1;
+    }
+  }
+  const candidates = heredocs.filter(heredoc => heredoc.plain !== null && heredoc.end > heredoc.start);
+  const inBody = new Set();
+  for (const heredoc of candidates) for (let k = heredoc.start; k < heredoc.end; k += 1) inBody.add(k);
+  const outside = lines.filter((_, index) => !inBody.has(index)).join('\n');
+  const canBeData = !SHELLISH.test(outside);
+  const named = [];
+  for (const heredoc of heredocs) {
+    const body = lines.slice(heredoc.start, heredoc.end);
+    const text = body.join('\n');
+    const copier = heredoc.plain !== null && (heredoc.plain.reader === 'cat' || heredoc.plain.reader === 'tee');
+    // A file the heredoc writes must not come up again in the command: it may be
+    // run or sourced there, and its body is then a program.
+    const written = heredoc.plain !== null && heredoc.plain.names.some(name => outside.split(name).length > 2);
+    if (canBeData && heredoc.plain !== null && !written && body.length > 0 && isDataBody(body) && !(copier && bodyHasRemoval(text))) {
+      for (let k = heredoc.start; k < heredoc.end; k += 1) kept[k] = '';
+      if (heredoc.end < lines.length) kept[heredoc.end] = '';
+      continue;
+    }
+    if (body.length === 0) continue;
+    if (changesDirectory(heredoc.opener.prefix)) kept[heredoc.start] = `cd "$XTRM_HEREDOC_DIR"; ${kept[heredoc.start]}`;
+    if (namesRemoval(text)) named.push(text);
+  }
+  return { command: kept.join('\n'), named, bailed: false };
+}
+
 /**
  * Removal operations in a shell command, in execution order.
  * `targets` is always an array; an empty array or an unresolved entry means the
@@ -799,8 +1048,44 @@ export function removalOperations(command, depth = 0, cwd = null, ctx = null, en
   const inherited = env ?? { ...process.env };
   // `env` expands `~` for this shell; `childEnv` is what a nested program sees.
   const state = { cwd, ctx: context, env: inherited, childEnv: inherited };
-  for (const raw of tokenize(command)) operations.push(...operationsFromSegment(raw, depth, state));
-  for (const program of substitutionPrograms(command)) {
+  let text = command;
+  let named = [];
+  let bailed = false;
+  if (typeof text === 'string' && text.includes('<<')) {
+    // A cat or tee body is data only when the guard's own parse finds no removal in
+    // it: parse it on a fresh visited set so that probing does not hide a script
+    // from the parse in place.
+    const bodyHasRemoval = body => {
+      const probe = { ...context, visited: new Set() };
+      const found = removalOperations(body, depth + 1, null, probe, state.childEnv);
+      context.expired = context.expired || probe.expired;
+      return found.length > 0;
+    };
+    const split = splitDataHeredocs(text, bodyHasRemoval);
+    text = split.command;
+    named = split.named;
+    bailed = split.bailed;
+  }
+  // Text that names a removal no shell reads (a library call, a string built to be
+  // run later) is a removal of an unknown target, and unknown blocks.
+  const unknownRemoval = (raw, at) => ({ kind: 'rm', targets: [], raw: String(raw), cwd: at ?? undefined });
+  for (const raw of tokenize(text)) {
+    // A quoted string that spans lines and names a removal is code: it may be fed
+    // to a shell later (`eval "$x"`), so it is parsed with the cwd in effect here.
+    for (const token of raw) {
+      if (token.includes('\n') && namesRemoval(token)) {
+        const own = removalOperations(token, depth + 1, state.cwd, context, state.childEnv);
+        operations.push(...own);
+        if (own.length === 0) operations.push(unknownRemoval(token, state.cwd));
+      }
+    }
+    operations.push(...operationsFromSegment(raw, depth, state));
+  }
+  for (const body of named) {
+    if (removalOperations(body, depth + 1, cwd, context, state.childEnv).length === 0) operations.push(unknownRemoval(body, cwd));
+  }
+  if (bailed && operations.length === 0 && namesRemoval(String(text))) operations.push(unknownRemoval(text, cwd));
+  for (const program of substitutionPrograms(text)) {
     operations.push(...removalOperations(program, depth + 1, cwd, context, state.childEnv));
   }
   return operations;
@@ -946,9 +1231,18 @@ function isInside(child, parent) {
   return child === parent || child.startsWith(`${parent}/`);
 }
 
+/** A refusal is read by an agent with a small budget: ten holders name every
+ * culprit, and the rest is a count. An uncapped listing ran to 150 lines in one
+ * incident (CORE-2911). */
+const MAX_LISTED_HOLDERS = 10;
+
 function blockReason(holderLines, detail, warnings) {
   const lines = ['🚫 Worktree liveness guard (CORE-2814): this command removes a worktree a live process is using.'];
-  if (holderLines.length > 0) lines.push('', ...holderLines);
+  if (holderLines.length > 0) {
+    lines.push('', ...holderLines.slice(0, MAX_LISTED_HOLDERS));
+    const hidden = holderLines.length - MAX_LISTED_HOLDERS;
+    if (hidden > 0) lines.push(`… and ${hidden} more holder${hidden === 1 ? '' : 's'} (${holderLines.length} total)`);
+  }
   if (detail) lines.push('', detail);
   lines.push('', 'Removing a live worktree discards another session\'s uncommitted work.', 'Stop the holder first, or target a worktree that is not in use.');
   if (warnings && warnings.length > 0) lines.push('', ...warnings.map(warning => `note: ${warning}`));
@@ -1017,8 +1311,10 @@ export function worktreeGuardDecision(input = {}, options = {}) {
       addHolder({ kind: 'pane', pid: pane.panePid ?? 0, command: pane.paneCommand ?? '', pane: pane.paneId, path, socket: pane.socket });
     }
   }
-  // The command line of a holder is read only when a block is built.
-  const describe = list => formatWorktreeHolders(list.map(holder => (
+  // The command line of a holder is read only when a block is built. Sorted by
+  // pid so the ten lines a refusal keeps name the same culprits every time
+  // (CORE-2911).
+  const describe = list => formatWorktreeHolders([...list].sort((a, b) => a.pid - b.pid).map(holder => (
     holder.command ? holder : { ...holder, command: readProcessCommand(holder.pid) }
   )));
   const holdersInside = path => holders.filter(holder => isInside(holder.path, path));
