@@ -1234,46 +1234,51 @@ function operationsFromSegment(raw: string[], depth: number, state: ParseState):
   return operations;
 }
 
-/** Interpreters that read their stdin as a program in their own language, not as
-  * a shell script. A heredoc body handed to one of them is data: the shell never
-  * parses it, so a removal verb inside it is prose, and reading it as a command
-  * line blocked a read-only heredoc (CORE-2911). Anything else, including an
-  * unknown program, keeps the body parsed as a program (fail closed). A trailing
-  * version, as in `python3.11`, is ignored. */
-const DATA_INTERPRETERS = new Set([
-    'python', 'pypy', 'node', 'nodejs', 'deno', 'bun', 'tsx', 'ts-node',
-    'perl', 'ruby', 'php', 'lua', 'luajit', 'Rscript', 'R', 'julia',
-]);
-/** The only arguments a data interpreter may have: flags that leave the program on
-  * stdin. A script name, a `$` word or any other flag (`-c`, `-e`, `-E`, `-B`) can
-  * hand the interpreter code of its own that execs a shell on the body. */
-const STDIN_PROGRAM_FLAGS = new Set(['-', '--', '-u', '-I', '-q', '-s', '-S']);
-/** Wrappers that run their command unchanged: no shell, no change of directory. */
-const DATA_WRAPPERS = new Set(['timeout', 'nice', 'nohup', 'command']);
-/** The interpreter is named bare or by a system path. Any other path can be a link
-  * to a shell. */
-const SYSTEM_INTERPRETER_PATH = /^(\/usr\/local\/bin\/|\/usr\/bin\/|\/bin\/|\/opt\/homebrew\/bin\/)?[^/]+$/;
-/** Text before the heredoc that can make bash run something else under the name
-  * `python3`: a function, an alias, a hash entry, a link, a changed PATH, or code
-  * sourced from elsewhere. */
-const REBINDS_A_COMMAND = /\b(function|alias|unalias|hash|ln|PATH|BASH_ENV|enable|eval|source|declare|typeset|readonly)\b|\(\)|(^|[;&|]\s*|\n\s*)\.\s/;
 interface HeredocOpener {
     delimiter: string;
-    quoted: boolean;
     prefix: string;
     suffix: string;
 }
-const HEREDOC_MARKER = '__XTRM_HEREDOC_DATA_';
-/** A removal with no target that names nothing beyond the verb: the shape prose
-  * takes when a document says "run `git worktree remove`". Every other shape in a
-  * data body counts, an empty-target one included (`xargs rm -rf`). */
-const PROSE_REMOVAL = /^(git worktree remove|rm(\s+-[A-Za-z-]+)*)$/;
+
+/** A heredoc body is code unless it is plainly data (CORE-2911). Five rounds of
+  * naming the data readers (python, node, ...) each left a reader the guard had
+  * misjudged, so the rule is conservative: a body that names a removal is code, a
+  * body that can run a command is code, a reader outside a short list is code, and
+  * nothing in the command may be able to hand a body to a shell. Code is parsed in
+  * place, where its `cd` and its holders are known; a target it computes is
+  * unknown, and unknown blocks. */
+/** Text that names a removal: the words the guard treats as a delete, the
+  * `-delete` action of find, `git worktree remove`, and the library forms. */
+const REMOVAL_TEXT = /\b(rm|srm)\b|rmdir|unlink|shred|trash|rmtree|rimraf|removedirs|rmSync|-delete\b|worktree\s+remove/;
+/** Text that can run a command, so a body holding it is not data: calls that start
+  * a process, a command substitution, a backtick. */
+const RUNS_COMMANDS = /\b(system\w*|popen\w*|subprocess|spawn\w*|exec\w*|eval|child_process|shell_exec|passthru|proc_open|qx|ProcessBuilder)\b|`|\$[({]|%x/;
+/** Text outside a body that can make a body shell input, or rebind the name of the
+  * program that reads it: a shell, eval, source, exec, a wrapper, a function, an
+  * alias, a link, a changed PATH, a dot-source, arithmetic. When the command holds
+  * any of them, no body in it is data. */
+const SHELLISH = /\b(sh|bash|dash|zsh|ksh\d*|mksh|ash|fish|csh|tcsh|busybox|eval|source|exec|xargs|parallel|function|alias|unalias|hash|ln|let|env|sudo|su|ssh|nohup|setsid|builtin|enable|declare|typeset|readonly|PATH|BASH_ENV)\b|\(\)|\(\(|\$\[|(^|[;&|]\s*|\n\s*)\.\s/;
+/** The programs whose stdin may be data: cat and tee copy it, the others read it as
+  * a program in their own language. Any other reader (make, at, crontab, a script)
+  * may run its stdin as commands. A trailing version, as in `python3.11`, is
+  * ignored. */
+const DATA_READERS = new Set([
+    'cat', 'tee', 'python', 'pypy', 'node', 'nodejs', 'deno', 'bun', 'tsx', 'ts-node',
+    'perl', 'ruby', 'php', 'lua', 'luajit', 'Rscript', 'R', 'julia',
+]);
+/** What an interpreter may be given: flags that leave the program on stdin. */
+const STDIN_PROGRAM_FLAGS = new Set(['-', '--', '-u', '-I', '-q', '-s', '-S']);
+/** Wrappers that run their command unchanged: no shell, no change of directory. */
+const DATA_WRAPPERS = new Set(['timeout', 'nice', 'nohup', 'command']);
+/** A reader is named bare or by a system path: any other path can be a link to a
+  * shell. */
+const SYSTEM_READER_PATH = /^(\/usr\/local\/bin\/|\/usr\/bin\/|\/bin\/|\/opt\/homebrew\/bin\/)?[^/]+$/;
 
 /** The `<<` heredoc operators on one line, outside quotes, for a line that starts
   * inside `startQuote` (a quote left open by an earlier line). A here-string `<<<`
   * is no heredoc. `ambiguous` is set when a delimiter is not a plain word that bash
-  * reads the same way (`<<P'Y'`, `<<P.Y`, an empty one): the caller then parses the
-  * whole command as a program. `quote` is the quote still open at the line end. */
+  * reads the same way (`<<P'Y'`, `<<P.Y`, an empty one). `quote` is the quote still
+  * open at the line end. */
 function heredocOpeners(line: string, startQuote: string | null): { openers: HeredocOpener[]; ambiguous: boolean; quote: string | null } {
     const openers: HeredocOpener[] = [];
     let ambiguous = false;
@@ -1302,10 +1307,8 @@ function heredocOpeners(line: string, startQuote: string | null): { openers: Her
         if (line[j] === '-') j += 1;
         while (line[j] === ' ' || line[j] === '\t') j += 1;
         let delimiter = '';
-        let quoted = false;
         const quoteChar = line[j] === "'" || line[j] === '"' ? line[j] : null;
         if (quoteChar) {
-            quoted = true;
             j += 1;
             while (j < line.length && line[j] !== quoteChar) {
                 delimiter += line[j];
@@ -1314,36 +1317,26 @@ function heredocOpeners(line: string, startQuote: string | null): { openers: Her
             if (j >= line.length) ambiguous = true;
             j += 1;
         } else {
-            if (line[j] === '\\') {
-                quoted = true;
-                j += 1;
-            }
+            if (line[j] === '\\') j += 1;
             while (j < line.length && /[A-Za-z0-9_-]/.test(line[j])) {
                 delimiter += line[j];
                 j += 1;
             }
         }
         if (!delimiter || (j < line.length && !/[\s;&|<>()]/.test(line[j]))) ambiguous = true;
-        openers.push({ delimiter, quoted, prefix: line.slice(0, i), suffix: line.slice(j) });
+        openers.push({ delimiter, prefix: line.slice(0, i), suffix: line.slice(j) });
         i = j - 1;
     }
     return { openers, ambiguous, quote };
 }
 
-/** True when this heredoc is the only one on its line and the command it feeds is
-  * one interpreter reading its program from stdin: named bare or by a system path,
-  * no argument but a stdin flag, no pipe, list, group, comment or line continuation
-  * after it, no subshell or substitution before it, nothing earlier in the command
-  * that can rebind the name, and no expansion in an unquoted body. Commands before
-  * it in a list run first and are parsed in order, so a `cd` there still counts.
-  * Every other shape is a program for the shell (fail closed). */
-function opensDataBody(opener: HeredocOpener, body: string[], before: string): boolean {
-    if (!opener.quoted && body.some((line: string) => /\$\(|`/.test(line))) return false;
-    const suffix = opener.suffix.replace(/\d*>&\d+/g, '');
-    if (/[()`#\\]/.test(opener.prefix) || /[;&|()`#\\]/.test(suffix)) return false;
-    if (REBINDS_A_COMMAND.test(`${before}\n${opener.prefix}`)) return false;
-    const segments = tokenize(opener.prefix);
-    if (segments.length === 0 || /[;&|]\s*$/.test(opener.prefix)) return false;
+/** The file names a known data reader is given, or null when the command on the
+  * line is not one: a reader outside the list, or an argument that could hand it
+  * code of its own (`python3 -c`, a script name, a variable word). cat and tee take
+  * any file name. */
+function dataReaderOperands(prefix: string): string[] | null {
+    const segments = tokenize(prefix);
+    if (segments.length === 0) return null;
     const tokens = stripRedirections(segments[segments.length - 1]);
     const basename = (token: string): string => (token.split('/').pop() ?? token);
     let k = 0;
@@ -1351,10 +1344,33 @@ function opensDataBody(opener: HeredocOpener, body: string[], before: string): b
         k += 1;
         while (k < tokens.length && /^(-.*|\d+(\.\d+)?[smhd]?)$/.test(tokens[k])) k += 1;
     }
-    if (k >= tokens.length) return false;
-    if (!SYSTEM_INTERPRETER_PATH.test(tokens[k])) return false;
-    if (!DATA_INTERPRETERS.has(basename(tokens[k]).replace(/[0-9.]+$/, ''))) return false;
-    return tokens.slice(k + 1).every((arg: string) => STDIN_PROGRAM_FLAGS.has(arg));
+    if (k >= tokens.length || !SYSTEM_READER_PATH.test(tokens[k])) return null;
+    const reader = basename(tokens[k]).replace(/[0-9.]+$/, '');
+    if (!DATA_READERS.has(reader)) return null;
+    const operands = tokens.slice(k + 1);
+    if (reader === 'cat' || reader === 'tee') return operands.some((arg: string) => arg.includes('$')) ? null : operands.filter((arg: string) => !arg.startsWith('-'));
+    return operands.every((arg: string) => STDIN_PROGRAM_FLAGS.has(arg)) ? [] : null;
+}
+
+/** The names a plain heredoc line writes or reads, or null when the line is not
+  * plain: one heredoc, a known data reader, and nothing around it that chains,
+  * pipes, groups, comments or continues it. Only that shape can hold a data body. A
+  * redirect target after the delimiter counts as a name. */
+function plainHeredocNames(opener: HeredocOpener, openerCount: number): string[] | null {
+    const suffix = opener.suffix.replace(/\d*>&\d+/g, '');
+    if (openerCount !== 1 || /[()`#\\]/.test(opener.prefix) || /[;&|]\s*$/.test(opener.prefix) || /[;&|()`#\\]/.test(suffix)) return null;
+    const operands = dataReaderOperands(opener.prefix);
+    if (operands === null) return null;
+    const targets = tokenize(suffix).flat();
+    return [...operands, ...targets].map((name: string) => name.replace(/^\d*>{1,2}/, '')).filter((name: string) => name.length >= 2 && !/^[<>&0-9]+$/.test(name));
+}
+
+/** True when the body names no removal and cannot run a command. The text is
+  * checked as written and with quotes and backslashes removed, so `r""m` is `rm`. */
+function isDataBody(body: string[]): boolean {
+    const text = body.join('\n');
+    const flat = text.replace(/['"\\]/g, '');
+    return !REMOVAL_TEXT.test(text) && !REMOVAL_TEXT.test(flat) && !RUNS_COMMANDS.test(text) && !RUNS_COMMANDS.test(flat);
 }
 
 /** True when the command that owns a heredoc carries a directory flag (`env -C`,
@@ -1363,21 +1379,18 @@ function changesDirectory(prefix: string): boolean {
     return tokenize(prefix).some((segment: string[]) => segment.some((token: string) => /^(--chdir|-[CD])/.test(token)));
 }
 
-/** Split a command at its data heredocs. The first line of each body is replaced
-  * by a marker segment and the rest of it is blanked, so prose in the body is never
-  * parsed as a command line (CORE-2911) while the marker keeps the body's place in
-  * the command: the caller parses it with the cwd and env in effect there, so a
-  * `cd` before the heredoc still counts. A body that bash hands to a command with a
-  * directory flag is parsed as if a `cd` to an unknown directory came first. The
-  * caller checks that every marker came back as a segment; a line the scan reads
-  * differently from bash (a quote left open, `$'`, a continued line) returns the
-  * command unchanged. */
-function splitDataHeredocs(command: string): { command: string; bodies: string[] } {
-    const unchanged = { command, bodies: [] };
-    if (command.includes("$'")) return unchanged;
+/** Blank the heredoc bodies that are plainly data, so prose in them is never
+  * parsed as a command line (CORE-2911). Every other body stays in the text and is
+  * parsed in place, with the `cd` before it. A body whose command carries a
+  * directory flag is parsed as if a `cd` to an unknown directory came first. A line
+  * the scan may read differently from bash (a quote left open, `$'`, a continued
+  * line, an ambiguous delimiter) returns the command unchanged, so nothing is
+  * blanked. */
+function splitDataHeredocs(command: string): string {
+    if (command.includes("$'")) return command;
     const lines = command.split('\n');
     const kept = [...lines];
-    const bodies: string[] = [];
+    const heredocs: Array<{ opener: HeredocOpener; start: number; end: number; names: string[] | null }> = [];
     let quote: string | null = null;
     let i = 0;
     while (i < lines.length) {
@@ -1385,36 +1398,37 @@ function splitDataHeredocs(command: string): { command: string; bodies: string[]
         const scan = heredocOpeners(line, quote);
         quote = scan.quote;
         const { openers } = scan;
-        if (scan.ambiguous || line.endsWith('\\') || (openers.length > 0 && quote !== null)) return unchanged;
+        if (scan.ambiguous || line.endsWith('\\') || (openers.length > 0 && quote !== null)) return command;
         if (openers.length === 0) {
             i += 1;
             continue;
         }
-        const before = kept.slice(0, i).join('\n');
         i += 1;
         for (const opener of openers) {
             const start = i;
             while (i < lines.length && lines[i].trim() !== opener.delimiter) i += 1;
-            const body = lines.slice(start, i);
-            if (openers.length === 1 && body.length > 0 && opensDataBody(opener, body, before)) {
-                for (let k = start; k < i; k += 1) kept[k] = '';
-                kept[start] = `: ${HEREDOC_MARKER}${bodies.length}__`;
-                if (i < lines.length) kept[i] = '';
-                bodies.push(body.join('\n'));
-            } else if (body.length > 0 && changesDirectory(opener.prefix)) {
-                kept[start] = `cd "$XTRM_HEREDOC_DIR"; ${kept[start]}`;
-            }
+            heredocs.push({ opener, start, end: i, names: plainHeredocNames(opener, openers.length) });
             if (i < lines.length) i += 1;
         }
     }
-    return { command: kept.join('\n'), bodies };
-}
-
-/** The index of the data body a marker segment stands for, or null. */
-function dataBodyIndex(segment: string[]): number | null {
-    if (segment[0] !== ':' || segment.length !== 2) return null;
-    const match = new RegExp(`^${HEREDOC_MARKER}(\\d+)__$`).exec(segment[1]);
-    return match ? Number(match[1]) : null;
+    const candidates = heredocs.filter(heredoc => heredoc.names !== null && heredoc.end > heredoc.start);
+    const inBody = new Set<number>();
+    for (const heredoc of candidates) for (let k = heredoc.start; k < heredoc.end; k += 1) inBody.add(k);
+    const outside = lines.filter((_: string, index: number) => !inBody.has(index)).join('\n');
+    const canBeData = !SHELLISH.test(outside);
+    for (const heredoc of heredocs) {
+        const body = lines.slice(heredoc.start, heredoc.end);
+        // A file the heredoc writes must not come up again in the command: it may be
+        // run or sourced there, and its body is then a program.
+        const written = heredoc.names !== null && heredoc.names.some((name: string) => outside.split(name).length > 2);
+        if (canBeData && heredoc.names !== null && !written && body.length > 0 && isDataBody(body)) {
+            for (let k = heredoc.start; k < heredoc.end; k += 1) kept[k] = '';
+            if (heredoc.end < lines.length) kept[heredoc.end] = '';
+        } else if (body.length > 0 && changesDirectory(heredoc.opener.prefix)) {
+            kept[heredoc.start] = `cd "$XTRM_HEREDOC_DIR"; ${kept[heredoc.start]}`;
+        }
+    }
+    return kept.join('\n');
 }
 
 /**
@@ -1428,7 +1442,6 @@ export function removalOperations(
     cwd: string | null = null,
     ctx: ParseContext | null = null,
     env: NodeJS.ProcessEnv | null = null,
-    splitHeredocs = true,
 ): RemovalOperation[] {
   const context: ParseContext = ctx ?? { visited: new Set<string>(), deadline: Date.now() + PARSE_BUDGET_MS, expired: false };
   const operations: RemovalOperation[] = [];
@@ -1445,39 +1458,17 @@ export function removalOperations(
     // `env` expands `~` for this shell; `childEnv` is what a nested program sees.
     const state: ParseState = { cwd, ctx: context, env: inherited, childEnv: inherited };
   let text = command;
-  const dataBodies: string[] = [];
-  if (splitHeredocs && typeof text === 'string' && text.includes('<<')) {
-    const split = splitDataHeredocs(text);
-    text = split.command;
-    dataBodies.push(...split.bodies);
-  }
-  const consumed = new Set<number>();
+  if (typeof text === 'string' && text.includes('<<')) text = splitDataHeredocs(text);
   for (const raw of tokenize(text)) {
-    const bodyIndex = dataBodyIndex(raw);
-    if (bodyIndex === null || bodyIndex >= dataBodies.length || consumed.has(bodyIndex)) {
-      operations.push(...operationsFromSegment(raw, depth, state));
-      continue;
+    // A quoted string that spans lines and names a removal is code: it may be fed
+    // to a shell later (`eval "$x"`), so it is parsed with the cwd in effect here.
+    // A target it computes is unknown, and unknown blocks.
+    for (const token of raw) {
+      if (token.includes('\n') && (REMOVAL_TEXT.test(token) || REMOVAL_TEXT.test(token.replace(/['"\\]/g, '')))) {
+        operations.push(...removalOperations(token, depth + 1, state.cwd, context, state.childEnv));
+      }
     }
-    consumed.add(bodyIndex);
-    // A body handed to a non-shell interpreter is data. It is parsed with the cwd
-    // and env in effect at its heredoc, so a relative target after a `cd` resolves
-    // where the interpreter runs, and every removal it names counts except the
-    // prose shape: a verb with no target and no argument (CORE-2911). It is not a
-    // shell nesting level: same depth.
-    for (const operation of removalOperations(dataBodies[bodyIndex], depth, state.cwd, context, state.childEnv)) {
-      if (operation.kind === 'warning') continue;
-      if (operation.targets.length === 0 && PROSE_REMOVAL.test(String(operation.raw).trim())) continue;
-      operations.push(operation);
-    }
-  }
-  // A marker the tokenizer did not return as a segment sits inside a quote or a
-  // construct the line scan read differently from bash, so a body may have been
-  // hidden: parse the command again with no data heredoc at all (fail closed).
-  if (consumed.size !== dataBodies.length) {
-    const retry: ParseContext = { ...context, visited: new Set<string>() };
-    const again = removalOperations(command, depth, cwd, retry, env, false);
-    context.expired = context.expired || retry.expired;
-    return again;
+    operations.push(...operationsFromSegment(raw, depth, state));
   }
   for (const program of substitutionPrograms(text)) {
     operations.push(...removalOperations(program, depth + 1, cwd, context, state.childEnv));

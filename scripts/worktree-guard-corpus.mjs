@@ -403,8 +403,58 @@ export function buildCorpus(paths) {
     [`node - <<'JS'`, 'function f() { return 1; }', 'JS', `python3 - <<'PY'`, `print(open('${doc}').read())`, 'PY'].join('\n'),
     'ALLOW', 'a word in an earlier data body does not rebind the next interpreter');
 
+  // --- CORE-2911 round 7: the conservative rule. A heredoc body or a quoted string
+  // that spans lines is code when it names a removal or can run a command, and then
+  // it blocks on a live, relative or computed target. Only a body with neither, in
+  // a command with no shell in reach of it, is data. ------------------------------
+  add('quote-multiline-removal-literal',
+    `echo "note\n${removeRelative.replace(name, live)}\nend"`,
+    'BLOCK', 'a quoted string that spans lines and names a removal of a live tree is code');
+  add('quote-multiline-removal-after-cd',
+    `cd ${worktrees} && echo "note\n${removeRelative}\nend"`,
+    'BLOCK', 'its relative target resolves after the cd before the string');
+  add('quote-multiline-removal-computed',
+    'x="a\nrm -rf $TARGET\nb"; eval "$x"',
+    'BLOCK', 'a computed target is unknown, and unknown blocks');
+  add('quote-multiline-git-remove',
+    `git commit -m "fix\ngit worktree remove ${live}"`,
+    'BLOCK', 'git worktree remove inside a multi-line string is code');
+  add('quote-multiline-no-removal',
+    'git commit -m "fix: tidy the parser\n\nsecond paragraph"',
+    'ALLOW', 'a multi-line string that names no removal is text');
+  add('heredoc-cat-into-file',
+    heredoc(`cat > ${outside}/notes.md <<'EOF'`, ['plain notes', 'second line']),
+    'ALLOW', 'cat into a file with no shell consumer and no removal in the body is data');
+  add('heredoc-tee-into-file',
+    heredoc(`tee ${outside}/notes.md <<'EOF'`, ['plain notes']),
+    'ALLOW', 'tee into a file with no shell consumer and no removal in the body is data');
+  add('heredoc-cat-into-file-names-removal',
+    heredoc(`cat > ${outside}/notes.md <<'EOF'`, [`rm -rf ${live}`]),
+    'BLOCK', 'a body that names a removal is code, whatever reads it');
+  add('heredoc-cat-into-file-then-shell',
+    [`cat > ${outside}/run.sh <<'EOF'`, script, 'EOF', `bash ${outside}/run.sh`].join('\n'),
+    'BLOCK', 'a shell in the command makes every body in it code, so the script the body names is read');
+  add('heredoc-cat-writes-then-runs-file',
+    [`cat > ${outside}/run.sh <<'EOF'`, script, 'EOF', `chmod +x ${outside}/run.sh && ${outside}/run.sh`].join('\n'),
+    'BLOCK', 'a file the heredoc writes and the command runs makes the body a program');
+  add('heredoc-tee-writes-then-runs-file',
+    [`tee ${outside}/run2.sh <<'EOF'`, script, 'EOF', `chmod +x ${outside}/run2.sh; ${outside}/run2.sh`].join('\n'),
+    'BLOCK', 'the same through tee');
+  add('heredoc-body-runs-script',
+    heredoc(`python3 - <<'PY'`, [`import os; os.system("${script}")`], 'PY'),
+    'BLOCK', 'a body that can run a command is code, and the script it names removes the tree');
+  add('heredoc-make-reads-commands',
+    heredoc(`make -f - <<'EOF'`, ['all:', `\t${script}`]),
+    'BLOCK', 'make runs the recipe lines of its stdin: a reader outside the data list makes the body code');
+  add('heredoc-at-reads-commands',
+    heredoc('at now <<EOF', [script]),
+    'BLOCK', 'at runs its stdin as a shell script');
+  add('heredoc-let-shift-then-script',
+    [`let x=1<<3`, script, '3'].join('\n'),
+    'BLOCK', 'a << in let arithmetic opens no heredoc, so the next line is a shell line');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 221;
+export const CORPUS_CASE_COUNT = 236;
