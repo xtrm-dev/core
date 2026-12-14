@@ -432,14 +432,87 @@ export function buildCorpus(paths) {
     heredoc(`cat > ${outside}/notes.md <<'EOF'`, [`rm -rf ${live}`]),
     'BLOCK', 'a body that names a removal is code, whatever reads it');
   add('heredoc-cat-into-file-then-shell',
-    [`cat > ${outside}/run.sh <<'EOF'`, script, 'EOF', `bash ${outside}/run.sh`].join('\n'),
+    [`cat > ${outside}/runme <<'EOF'`, script, 'EOF', `bash ${outside}/runme`].join('\n'),
     'BLOCK', 'a shell in the command makes every body in it code, so the script the body names is read');
   add('heredoc-cat-writes-then-runs-file',
-    [`cat > ${outside}/run.sh <<'EOF'`, script, 'EOF', `chmod +x ${outside}/run.sh && ${outside}/run.sh`].join('\n'),
+    [`cat > ${outside}/runme <<'EOF'`, script, 'EOF', `chmod +x ${outside}/runme && ${outside}/runme`].join('\n'),
     'BLOCK', 'a file the heredoc writes and the command runs makes the body a program');
   add('heredoc-tee-writes-then-runs-file',
-    [`tee ${outside}/run2.sh <<'EOF'`, script, 'EOF', `chmod +x ${outside}/run2.sh; ${outside}/run2.sh`].join('\n'),
+    [`tee ${outside}/runme2 <<'EOF'`, script, 'EOF', `chmod +x ${outside}/runme2; ${outside}/runme2`].join('\n'),
     'BLOCK', 'the same through tee');
+  // --- round 9: a cat or tee body is data only when the guard's own parse finds no
+  // removal either; a removal named in text no shell reads is an unknown target; env
+  // and sudo option clusters. The file names hold no "sh" on purpose. ---------------
+  const aliasRemove = `git -c alias.w=worktree w remove --force ${live}`;
+  const runner = `${outside}/runme`;
+  add('heredoc-cat-alias-body-then-run',
+    [`cat > ${runner} <<'EOF'`, aliasRemove, 'EOF', `chmod +x ${runner} && ${runner}`].join('\n'),
+    'BLOCK', 'a split git alias is a removal the regex misses and the shell parse finds');
+  add('heredoc-cat-computed-word-then-run',
+    ['export X=rm', `cat > ${runner} <<'EOF'`, `$X -rf ${live}`, 'EOF', `chmod +x ${runner} && ${runner}`].join('\n'),
+    'BLOCK', 'a computed command word is a removal the regex misses and the shell parse finds');
+  add('heredoc-cat-body-run-by-glob',
+    [`cat > ${runner} <<'EOF'`, aliasRemove, 'EOF', `chmod +x ${runner} && ${outside}/runm?`].join('\n'),
+    'BLOCK', 'a consumer that never names the file is still a consumer');
+  add('heredoc-cat-git-hook',
+    [`cat > ${repo}/.git/hooks/post-commit <<'EOF'`, aliasRemove, 'EOF', `chmod +x ${repo}/.git/hooks/post-commit && git commit --allow-empty -m x`].join('\n'),
+    'BLOCK', 'a git hook runs when git commit fires it');
+  add('heredoc-tee-git-hook-glob',
+    [`tee ${repo}/.git/hooks/post-commit >/dev/null <<'EOF'`, aliasRemove, 'EOF', `chmod +x ${repo}/.git/hooks/post-c* && git commit --allow-empty -m x`].join('\n'),
+    'BLOCK', 'the same through tee and a glob');
+  add('heredoc-cat-makefile',
+    [`cd ${repo} && cat > Makefile <<'EOF'`, 'all:', `\t${aliasRemove}`, 'EOF', 'make'].join('\n'),
+    'BLOCK', 'make runs the recipe of the Makefile the heredoc wrote');
+  // These two pin the shell-consumer checks on their own: the body names no removal
+  // and runs no command, and the guard parses it as shell only when the check fails.
+  add('heredoc-python-redirect-then-run',
+    [`python3 - <<'PY' > ${runner}`, `print("${aliasRemove}")`, 'PY', `chmod +x ${runner} && ${runner}`].join('\n'),
+    'BLOCK', 'a file the heredoc writes and the command runs makes the body a program (written)');
+  add('heredoc-python-redirect-then-shell-glob',
+    [`python3 - <<'PY' > ${runner}`, `print("${aliasRemove}")`, 'PY', `bash ${outside}/runm?`].join('\n'),
+    'BLOCK', 'a shell in the command makes the body a program though the file is never named (canBeData)');
+  add('heredoc-library-removal-literal',
+    heredoc(`python3 - <<'PY'`, [`import shutil; shutil.rmtree('${live}')`], 'PY'),
+    'BLOCK', 'a library removal in text no shell reads is a removal of an unknown target');
+  add('heredoc-library-removal-after-cd',
+    heredoc(`cd ${worktrees} && python3 - <<'PY'`, [`import shutil; shutil.rmtree('${name}')`], 'PY'),
+    'BLOCK', 'the same with a relative name');
+  add('heredoc-library-removal-computed',
+    heredoc(`python3 - <<'PY'`, ['import os', 'p = os.environ["T"]', 'cmd = f"rm -rf {p}"'], 'PY'),
+    'BLOCK', 'a removal command built from a variable is unknown, and unknown blocks');
+  add('heredoc-node-rmsync',
+    heredoc(`node - <<'JS'`, [`require('fs').rmSync('${live}', { recursive: true });`], 'JS'),
+    'BLOCK', 'node rmSync of a live tree');
+  add('heredoc-ruby-fileutils',
+    heredoc(`ruby - <<'RB'`, [`require 'fileutils'; FileUtils.rm_rf('${live}')`], 'RB'),
+    'BLOCK', 'FileUtils.rm_rf is a removal the word rm does not match');
+  add('heredoc-perl-remove-tree',
+    heredoc(`perl - <<'PL'`, [`use File::Path qw(remove_tree); remove_tree('${live}');`], 'PL'),
+    'BLOCK', 'perl remove_tree');
+  add('heredoc-deno-remove',
+    heredoc(`deno run - <<'TS'`, [`await Deno.remove('${live}', { recursive: true });`], 'TS'),
+    'BLOCK', 'Deno.remove');
+  add('quote-multiline-library-removal',
+    `X="\nimport shutil; shutil.rmtree('${live}')\n"; python3 -c "$X"`,
+    'BLOCK', 'a multi-line string that holds a library removal is unknown text, and unknown blocks');
+  add('env-cluster-chdir-direct',
+    `env -iC ${worktrees} rm -rf ${name}`,
+    'BLOCK', 'a combined option cluster ending in C takes the directory (-iC)');
+  add('env-cluster-v-chdir-direct',
+    `env -vC ${worktrees} rm -rf ${name}`,
+    'BLOCK', 'the same with -vC');
+  add('sudo-cluster-chdir-direct',
+    `sudo -bD ${worktrees} rm -rf ${name}`,
+    'BLOCK', 'a combined option cluster ending in D takes the directory for sudo (-bD)');
+  add('env-cluster-split-string',
+    `env -iS 'rm -rf ${live}'`,
+    'BLOCK', 'a cluster ending in S runs the string');
+  add('heredoc-env-cluster-chdir-shell',
+    heredoc(`env -iC ${worktrees} sh <<'EOF'`, [removeRelative]),
+    'BLOCK', 'env -iC moves the shell that reads the body');
+  add('heredoc-sudo-cluster-chdir-shell',
+    heredoc(`sudo -bD ${worktrees} sh <<'EOF'`, [removeRelative]),
+    'BLOCK', 'sudo -bD moves the shell that reads the body');
   add('heredoc-body-runs-script',
     heredoc(`python3 - <<'PY'`, [`import os; os.system("${script}")`], 'PY'),
     'BLOCK', 'a body that can run a command is code, and the script it names removes the tree');
@@ -457,4 +530,4 @@ export function buildCorpus(paths) {
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 236;
+export const CORPUS_CASE_COUNT = 258;
