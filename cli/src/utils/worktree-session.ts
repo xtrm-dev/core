@@ -28,6 +28,7 @@ import {
     sanitizeRuntimeVersion,
     type LaunchPlacement,
 } from '../core/launch-outcome.js';
+import { gateLaunchOnHostBudget } from '../core/host-budget.js';
 import {
     buildSessionIdentityEnv,
     resolveCurrentTmuxSessionIdentity,
@@ -206,6 +207,8 @@ export async function assignIssueToRuntime(
 
 export interface WorktreeSessionOptions {
     runtime: 'claude' | 'pi';
+    /** CORE-2920: operator override of the host budget gate; the reason is journaled. */
+    overrideHostBudget?: string;
     name?: string;
     role?: string;
     issue?: string;
@@ -3678,6 +3681,12 @@ export async function launchWorktreeSession(opts: WorktreeSessionOptions): Promi
         console.error(kleur.dim('    3) run xt worktree doctor to inspect stale/nested entries\n'));
         process.exit(1);
     }
+
+    // CORE-2920: the host budget (I4). Placed after the cheap argument, placement and repository
+    // checks and before the first resource (worktree, branch, pane) exists. Role resolution runs
+    // AFTER it (it calls `sp view`), so an override can still be recorded for a launch that role
+    // resolution then refuses.
+    gateLaunchOnHostBudget({ runtime, structured: structuredOutput, overrideReason: opts.overrideHostBudget, issue, name });
 
     // Resolve role up-front so we fail fast on an unknown role name before
     // creating a worktree (which would otherwise leak on a bad --role typo).

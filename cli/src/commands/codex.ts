@@ -26,6 +26,7 @@ export function createCodexCommand(): Command {
         .option('--session <name>', 'Tmux session used as the placement target')
         .option('--layout <name>', 'Tmux layout for --pane/--workers (default: tiled)')
         .option('--base <ref>', 'Start the worktree branch at <ref> (e.g. origin/stable for hotfixes). Default: fresh origin/<default>, fetched first (CORE-2340)')
+        .option('--override-host-budget <reason>', 'Operator override of the host budget gate (memory pressure, available memory, load, agent cap). The reason is written to the audit log and, with --issue, to that Issue\'s Journal')
         .option('--dispatcher <participant>', 'Substrate participant to stamp as @agent_dispatcher. Default: this caller\'s SUBSTRATE_HOLDER; if neither exists the dispatcher stays unset (never inferred from ancestor processes)')
         .allowExcessArguments(true)
         .allowUnknownOption(true)
@@ -59,6 +60,7 @@ Status:
             layout?: string;
             follow?: boolean;
             dispatcher?: string;
+            overrideHostBudget?: string;
         }, command: Command) => {
             const passthrough = command.args.slice(name === undefined ? 0 : 1);
             await launchCodexWorktreeSession({
@@ -81,6 +83,7 @@ Status:
                 layout: opts.layout,
                 follow: opts.follow === false ? false : undefined,
                 dispatcherParticipant: opts.dispatcher,
+                overrideHostBudget: opts.overrideHostBudget,
                 passthrough,
             });
         });

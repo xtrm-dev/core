@@ -54,9 +54,10 @@ These lines are not crossed. Each names what enforces it; where no enforcer or f
   consistent. *Enforced by:* `post-guard.py` for comments and `jira.py` AT-01 for attachments; other writes hold as prose until `jira.py`
   checks the writer role (tooling.md T4, CORE-2909).
 - **I4 Host budget.** A launch or merge runs only while the memory gate holds (PSI full avg10 <= 10, MemAvailable >= 4 GB), load1 <= 20 (operator, 2026-12-03) for
-  launches, and at most 18 live agent processes on the host. Fan-out and per-item CLI loops: load1 <= 10, concurrency <= 2. Production jobs:
+  launches. A cap on live agents is opt-in (operator, 2026-12-13): off unless `agentCap` is set in `~/.xtrm/config/host-budget.json`; the host runs about 29 agents, so no
+  default cap is enforced. Fan-out and per-item CLI loops: load1 <= 10, concurrency <= 2. Production jobs:
   memory gate, fail closed, refuse above 2 x nproc. A refused gate leaves a retry with id and deadline, or a journaled skip with the reading;
-  it is never skipped silently. *Why:* the 2026-10-18 swap storm. *Enforced by:* `$PM_LANE_DIR/gate.py` in the launch command; CORE-2920 moves only the launch-time refusal into the launcher, the rest stays here. Inside this budget, how many agents you run is your call.
+  it is never skipped silently. *Why:* the 2026-10-18 swap storm. *Enforced by:* the launcher for launch-time refusal (`xt claude|pi|codex`, `specialist_dispatch`, `sp run`: `xt budget check`, docs/host-budget.md; CORE-2920); `$PM_LANE_DIR/gate.py` for merges, fan-out loops and production jobs. Inside this budget, how many agents you run is your call.
 - **I5 Shared machine.** No `sudo`. No kill of a process you did not start. No reaping of a pane the operator owns. No change to a shared
   environment (gate venvs, another worktree). An Edit/Write hook refusal is never worked around through the shell. Secrets are never printed. A privileged approval is never relayed between sessions; only the operator's own word authorises it.
   *Why:* other sessions and production share this host. *Enforced by:* no tool; held as prose, reviewed in the doctrine sweep.

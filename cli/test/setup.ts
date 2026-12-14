@@ -155,6 +155,10 @@ const savedEnv: Record<string, string | undefined> = {
   XTRM_DISPATCHER_NAME: process.env.XTRM_DISPATCHER_NAME,
   XTRM_DISPATCHER_ADDRESS: process.env.XTRM_DISPATCHER_ADDRESS,
   XTRM_DISPATCHER_PARTICIPANT: process.env.XTRM_DISPATCHER_PARTICIPANT,
+  // CORE-2920: the launcher refuses on the host's live readings; the suite must not depend on them.
+  XTRM_HOST_BUDGET_CONFIG: process.env.XTRM_HOST_BUDGET_CONFIG,
+  XTRM_HOST_BUDGET_OVERRIDE: process.env.XTRM_HOST_BUDGET_OVERRIDE,
+  XTRM_HOST_BUDGET_QUIET: process.env.XTRM_HOST_BUDGET_QUIET,
 };
 
 const placementIdentityKeys = [
@@ -193,6 +197,24 @@ process.env.NPM_CONFIG_CACHE = process.env.npm_config_cache;
 // also keeps test tmux calls off an operator's real server.
 process.env.TMUX_TMPDIR = path.join(sandboxHome, '.tmux');
 fsSync.mkdirSync(process.env.TMUX_TMPDIR, { recursive: true });
+
+// CORE-2920: every launch runs the host budget gate on the machine's live /proc readings. A
+// launcher test must not pass or fail on how busy the developer's host or the hosted runner is,
+// so the suite points the gate at a config with limits no host reaches. Gate tests pass their
+// own procRoot and thresholds and never read this file.
+delete process.env.XTRM_HOST_BUDGET_OVERRIDE;
+const suiteBudgetConfig = path.join(sandboxHome, 'host-budget.json');
+fsSync.writeFileSync(
+  suiteBudgetConfig,
+  JSON.stringify({
+    psiFullAvg10Max: 100, memAvailableMinGb: 0, load1Max: 1e9, agentCap: 1e9,
+    // A runner without PSI (a kernel built without it, some containers) has no pressure file: nothing is read.
+    notApplicable: ['psi', 'memAvailable', 'load1', 'agents'],
+  }),
+);
+process.env.XTRM_HOST_BUDGET_CONFIG = suiteBudgetConfig;
+// The suite skips every reading, so the launcher's one-line notice would land in every captured stderr.
+process.env.XTRM_HOST_BUDGET_QUIET = '1';
 
 // The guard (test/tmp-leak-guard.ts) sweeps anything this run registered but a
 // file could not remove itself: a skipped file never runs afterAll, and a
@@ -260,6 +282,7 @@ beforeEach(() => {
   delete process.env.XTRM_GLOBAL_SKILLS;
   // A test that sets a placement identity may leak it to the next one: clear it here too.
   for (const key of placementIdentityKeys) delete process.env[key];
+  delete process.env.XTRM_HOST_BUDGET_OVERRIDE;
   // Backstop: a test that restores the real HOME (or unsets the sandbox)
   // goes straight back to the sandbox. Per-test temp HOME dirs are left
   // alone — only the real home is forbidden.
