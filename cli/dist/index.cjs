@@ -89921,6 +89921,37 @@ function prepareReview(opts) {
 // src/core/merge-ready.ts
 var import_node_fs39 = require("fs");
 
+// src/core/merge-ready-config.ts
+var MERGE_READY_CONFIG_PATH = ".xtrm/config/merge-ready.json";
+function parseMergeReadyConfig(raw) {
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) return null;
+  const expected = data.expectedSkips;
+  if (expected === void 0) return { expectedSkips: {} };
+  if (expected === null || typeof expected !== "object" || Array.isArray(expected)) return null;
+  const expectedSkips = {};
+  for (const [branch, names] of Object.entries(expected)) {
+    if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || name.trim() === "")) return null;
+    expectedSkips[branch] = names.slice();
+  }
+  return { expectedSkips };
+}
+function expectedSkipsForBranch(config3, branch) {
+  if (!config3) return /* @__PURE__ */ new Set();
+  return new Set(config3.expectedSkips[branch] ?? []);
+}
+function readExpectedSkips(run5, cwd, repo, base, timeoutMs) {
+  const endpoint = `repos/${repo}/contents/${MERGE_READY_CONFIG_PATH}?ref=${encodeURIComponent(base)}`;
+  const r = run5("gh", ["api", "-H", "Accept: application/vnd.github.raw", endpoint], { cwd, timeoutMs });
+  if (r.status !== 0) return /* @__PURE__ */ new Set();
+  return expectedSkipsForBranch(parseMergeReadyConfig(r.stdout), base);
+}
+
 // src/core/review-classify.ts
 var STANDARD_MAX_CHANGED_LINES = 400;
 var STANDARD_MAX_FILES = 25;
@@ -90007,21 +90038,27 @@ function readHostMemory() {
   };
   return parseMemoryReading(read("/proc/pressure/memory"), read("/proc/meminfo"));
 }
-function evaluateCi(rollup, required2) {
+function evaluateCi(rollup, required2, expectedSkips = /* @__PURE__ */ new Set()) {
   if (required2 === null) return { green: false, detail: "the required checks of this branch could not be read" };
   if (rollup.length === 0) return { green: false, detail: "no checks are reported for this head" };
   const rows = rollup.map((item) => {
     const c = classifyRollupItem(item);
     return { name: item.name ?? item.context ?? "unknown", state: c.state };
   });
-  const bad = rows.filter((r) => r.state === "failure" || r.state === "pending" || r.state === "skipped");
+  const bad = rows.filter(
+    (r) => r.state === "failure" || r.state === "pending" || r.state === "skipped" && !(expectedSkips.has(r.name) && !required2.has(r.name))
+  );
   if (bad.length > 0) {
     return { green: false, detail: `${bad.length} check(s) not green: ${bad.slice(0, 4).map((r) => `${r.name} ${r.state}`).join(", ")}` };
   }
   const notSuccess = [...required2].filter((name) => !rows.some((r) => r.name === name && r.state === "success"));
   if (notSuccess.length > 0) return { green: false, detail: `required check(s) without success: ${notSuccess.slice(0, 4).join(", ")}` };
   if (!rows.some((r) => r.state === "success")) return { green: false, detail: "no check succeeded" };
-  return { green: true, detail: `${rows.length} checks, none failing, pending or skipped` };
+  const acceptedSkips = rows.filter((r) => r.state === "skipped").length;
+  return {
+    green: true,
+    detail: `${rows.length} checks, none failing or pending${acceptedSkips > 0 ? ` (${acceptedSkips} expected skip(s))` : ""}`
+  };
 }
 var GH_TIMEOUT_MS = 45e3;
 function readFiles(deps, repo, pr) {
@@ -90117,7 +90154,9 @@ async function mergeReadyOne(pr, opts, deps, base) {
   if (manual) return out(pr, "skipped", "manual_label", `label "${manual}" keeps this PR manual`, at);
   const memory = evaluateMemoryGate(deps.readMemory());
   if (!memory.holds) return out(pr, "refused", "memory_gate", `host memory gate does not hold: ${memory.detail}`, at);
-  const ci = evaluateCi(view.rollup, readRequiredCheckNames(deps.run, deps.cwd, pr, opts.repo, GH_TIMEOUT_MS));
+  const required2 = readRequiredCheckNames(deps.run, deps.cwd, pr, opts.repo, GH_TIMEOUT_MS);
+  const expectedSkips = readExpectedSkips(deps.run, deps.cwd, opts.repo, view.baseRefName, GH_TIMEOUT_MS);
+  const ci = evaluateCi(view.rollup, required2, expectedSkips);
   if (!ci.green) return out(pr, "refused", "ci_not_green", ci.detail, at);
   if (view.changesRequestedBy.length > 0) {
     return out(pr, "refused", "changes_requested", `changes requested by ${[...new Set(view.changesRequestedBy)].join(", ")}`, at);
@@ -90336,7 +90375,7 @@ function createReviewCommand(version3 = null) {
       throw error62;
     }
   });
-  review.command("merge-ready [prs...]").description("Merge low and standard PRs that xtrm-reviewer[bot] approved at the current head with green CI, through the merge guard (CORE-2916)").option("--repo <owner/repo>", "Repository (default: inferred by gh)").option("--dry-run", "Report what would merge; merge nothing", false).option("--method <method>", "merge | squash | rebase", "merge").option("--classes <list>", "Risk classes that may merge (high never does)", "low,standard").option("--json", "Print the result as JSON", false).action(async (prArgs, opts) => {
+  review.command("merge-ready [prs...]").description("Merge low and standard PRs that xtrm-reviewer[bot] approved at the current head with green CI, through the merge guard (CORE-2916). A skipped check is accepted only when it is not required and the PR base branch lists it under expectedSkips for that branch in .xtrm/config/merge-ready.json, read from the base (CORE-2989)").option("--repo <owner/repo>", "Repository (default: inferred by gh)").option("--dry-run", "Report what would merge; merge nothing", false).option("--method <method>", "merge | squash | rebase", "merge").option("--classes <list>", "Risk classes that may merge (high never does)", "low,standard").option("--json", "Print the result as JSON", false).action(async (prArgs, opts) => {
     try {
       const result = await runMergeReady(prArgs ?? [], opts);
       if (opts.json) console.log(JSON.stringify(result, null, 2));

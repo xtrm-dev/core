@@ -182,7 +182,7 @@ export function createReviewCommand(version: string | null = null): Command {
 
     review
         .command('merge-ready [prs...]')
-        .description('Merge low and standard PRs that xtrm-reviewer[bot] approved at the current head with green CI, through the merge guard (CORE-2916)')
+        .description('Merge low and standard PRs that xtrm-reviewer[bot] approved at the current head with green CI, through the merge guard (CORE-2916). A skipped check is accepted only when it is not required and the PR base branch lists it under expectedSkips for that branch in .xtrm/config/merge-ready.json, read from the base (CORE-2989)')
         .option('--repo <owner/repo>', 'Repository (default: inferred by gh)')
         .option('--dry-run', 'Report what would merge; merge nothing', false)
         .option('--method <method>', 'merge | squash | rebase', 'merge')
