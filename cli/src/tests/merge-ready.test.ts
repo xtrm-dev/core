@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { mergeReadySweep, evaluateCi, evaluateMemoryGate, parseMemoryReading, type MergeReadyDeps, type MergeReadyOptions, type MemoryReading } from '../core/merge-ready.js';
+import { MERGE_READY_CONFIG_PATH, parseMergeReadyConfig, expectedSkipsForBranch } from '../core/merge-ready-config.js';
 import type { RunResult, Runner } from '../core/review-prepare/runner.js';
 
 const HEAD = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -21,6 +22,11 @@ interface Scenario {
     state?: string;
     isDraft?: boolean;
     base?: string;
+    defaultBranch?: string;
+    /** Raw `.xtrm/config/merge-ready.json` returned for the base branch; undefined = 404. */
+    config?: string;
+    /** Configs keyed by the ref requested through `gh api .../contents/...?ref=` (for base-vs-head tests). */
+    configsByRef?: Record<string, string>;
     head?: string;
     /** Head returned by the second `gh pr view` (the pre-merge re-read). */
     headOnReread?: string;
@@ -91,7 +97,7 @@ function build(s: Scenario = {}) {
             return fail('unexpected sb call');
         }
         ghCalls.push(args);
-        if (args[0] === 'repo' && args[1] === 'view') return ok('master\n');
+        if (args[0] === 'repo' && args[1] === 'view') return ok(`${s.defaultBranch ?? 'master'}\n`);
         if (args[0] === 'pr' && args[1] === 'list') {
             const numbers = s.openPrCount ? Array.from({ length: s.openPrCount }, (_, i) => i + 1) : (s.openPrs ?? [42]);
             return ok(JSON.stringify(numbers.map((number) => ({ number }))));
@@ -100,6 +106,13 @@ function build(s: Scenario = {}) {
             if (s.filesFail) return fail('rate limited');
             const files = s.files ?? [{ path: 'cli/src/core/thing.ts', additions: 20, deletions: 5 }];
             return ok(files.map((f) => JSON.stringify({ filename: f.path, previous_filename: f.previousPath, additions: f.additions, deletions: f.deletions })).join('\n'));
+        }
+        if (args[0] === 'api' && args.some((a) => a.includes(`/contents/${MERGE_READY_CONFIG_PATH}`))) {
+            const endpoint = args.find((a) => a.includes(`/contents/${MERGE_READY_CONFIG_PATH}`)) ?? '';
+            const ref = decodeURIComponent(endpoint.split('?ref=')[1] ?? '');
+            const raw = s.configsByRef ? s.configsByRef[ref] : (ref === (s.base ?? s.defaultBranch ?? 'master') ? s.config : undefined);
+            if (raw === undefined) return fail('gh: Not Found (HTTP 404)', 1);
+            return ok(raw);
         }
         if (args[0] === 'pr' && args[1] === 'checks') {
             if (s.required === 'unknown') return fail('boom');
@@ -111,7 +124,7 @@ function build(s: Scenario = {}) {
                 number: 42,
                 state: s.state ?? 'OPEN',
                 isDraft: s.isDraft ?? false,
-                baseRefName: s.base ?? 'master',
+                baseRefName: s.base ?? s.defaultBranch ?? 'master',
                 headRefOid: viewCount > 1 ? (s.headOnReread ?? head) : head,
                 labels: (s.labels ?? []).map((name) => ({ name })),
                 body: s.viewBody ?? body,
@@ -340,6 +353,136 @@ describe('merge-ready: refusals that never merge', () => {
         expect(mergeCalls).toHaveLength(0);
     });
 
+    it('accepts a skipped check that is not required and declared as an expected skip for the PR base branch', async () => {
+        const { outcome, mergeCalls } = await sweep({
+            defaultBranch: 'main',
+            base: 'main',
+            required: ['ci'],
+            config: JSON.stringify({
+                expectedSkips: {
+                    main: ['Heavy build, bundle scan & database', 'Preview release-notes fragment'],
+                },
+            }),
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+                { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' },
+                { __typename: 'CheckRun', name: 'Heavy build, bundle scan & database', status: 'COMPLETED', conclusion: 'SKIPPED' },
+                { __typename: 'CheckRun', name: 'Preview release-notes fragment', status: 'COMPLETED', conclusion: 'SKIPPED' },
+            ],
+        }, { dryRun: true });
+        expect(outcome.code).toBe('would_merge');
+        expect(outcome.status).toBe('would_merge');
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('refuses a skipped check that is not listed as an expected skip, naming it', async () => {
+        const { outcome, mergeCalls } = await sweep({
+            required: ['ci'],
+            config: JSON.stringify({ expectedSkips: { master: ['other check'] } }),
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'Heavy build, bundle scan & database', status: 'COMPLETED', conclusion: 'SKIPPED' },
+            ],
+        });
+        expect(outcome.code).toBe('ci_not_green');
+        expect(outcome.detail).toMatch(/Heavy build, bundle scan & database skipped/);
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('refuses a skipped check listed as an expected skip when the branch requires it', async () => {
+        const { outcome, mergeCalls } = await sweep({
+            required: ['ci', 'Heavy build, bundle scan & database'],
+            config: JSON.stringify({ expectedSkips: { master: ['Heavy build, bundle scan & database'] } }),
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'Heavy build, bundle scan & database', status: 'COMPLETED', conclusion: 'SKIPPED' },
+            ],
+        });
+        expect(outcome.code).toBe('ci_not_green');
+        expect(outcome.detail).toMatch(/Heavy build, bundle scan & database skipped/);
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it.each([
+        ['missing', undefined],
+        ['invalid JSON', '{not json'],
+        ['invalid shape', JSON.stringify({ expectedSkips: { master: 'not an array' } })],
+        ['non-object root', JSON.stringify(['expected'] )],
+    ] as Array<[string, string | undefined]>)('refuses a skipped check when the config is %s (fail closed)', async (_name, config) => {
+        const { outcome, mergeCalls } = await sweep({
+            required: ['ci'],
+            config,
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'expected job', status: 'COMPLETED', conclusion: 'SKIPPED' },
+            ],
+        });
+        expect(outcome.code).toBe('ci_not_green');
+        expect(outcome.detail).toMatch(/expected job skipped/);
+        expect(mergeCalls).toHaveLength(0);
+    });
+
+    it('still refuses pending and failing checks even when their names are listed as expected skips', async () => {
+        const config = JSON.stringify({ expectedSkips: { master: ['lint', 'pending job'] } });
+        const pending = await sweep({
+            config,
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'pending job', status: 'IN_PROGRESS', conclusion: '' },
+            ],
+        });
+        expect(pending.outcome.code).toBe('ci_not_green');
+        expect(pending.outcome.detail).toMatch(/pending job pending/);
+        expect(pending.mergeCalls).toHaveLength(0);
+        const failing = await sweep({
+            config,
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'FAILURE' },
+            ],
+        });
+        expect(failing.outcome.code).toBe('ci_not_green');
+        expect(failing.outcome.detail).toMatch(/lint failure/);
+        expect(failing.mergeCalls).toHaveLength(0);
+    });
+
+    it('reads the expected-skip config from the PR base branch, never the PR head', async () => {
+        const baseConfig = JSON.stringify({ expectedSkips: { main: ['expected on main'] } });
+        const headConfig = JSON.stringify({ expectedSkips: { main: ['expected on main', 'only on head'] } });
+        const { outcome, ghCalls, mergeCalls } = await sweep({
+            defaultBranch: 'main',
+            base: 'main',
+            configsByRef: { main: baseConfig, [HEAD]: headConfig },
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'expected on main', status: 'COMPLETED', conclusion: 'SKIPPED' },
+            ],
+        }, { dryRun: true });
+        expect(outcome.code).toBe('would_merge');
+        expect(mergeCalls).toHaveLength(0);
+        const configCalls = ghCalls.filter((a) => a.some((arg) => arg.includes('/contents/.xtrm/config/merge-ready.json')));
+        expect(configCalls).toHaveLength(1);
+        expect(configCalls[0].some((arg) => arg.endsWith('?ref=main'))).toBe(true);
+        expect(configCalls[0].some((arg) => arg.includes(HEAD))).toBe(false);
+    });
+
+    it('does not accept a skip that only the PR head config declares', async () => {
+        const headConfig = JSON.stringify({ expectedSkips: { main: ['only on head'] } });
+        const { outcome, mergeCalls } = await sweep({
+            defaultBranch: 'main',
+            base: 'main',
+            configsByRef: { [HEAD]: headConfig },
+            rollup: [
+                SUCCESS_CHECK,
+                { __typename: 'CheckRun', name: 'only on head', status: 'COMPLETED', conclusion: 'SKIPPED' },
+            ],
+        });
+        expect(outcome.code).toBe('ci_not_green');
+        expect(outcome.detail).toMatch(/only on head skipped/);
+        expect(mergeCalls).toHaveLength(0);
+    });
+
     it.each([
         ['a human CHANGES_REQUESTED at the head', { latestReviews: [{ author: { login: 'operator' }, state: 'CHANGES_REQUESTED' }] }],
         ['a CHANGES_REQUESTED review decision', { reviewDecision: 'CHANGES_REQUESTED' }],
@@ -486,5 +629,25 @@ describe('merge-ready: pure checks', () => {
         expect(evaluateCi([SUCCESS_CHECK, neutral], new Set(['ci'])).green).toBe(true);
         expect(evaluateCi([SUCCESS_CHECK, skipped], new Set(['ci'])).green).toBe(false);
         expect(evaluateCi([SUCCESS_CHECK], null).green).toBe(false);
+    });
+
+    it('evaluateCi accepts an expected skip only when it is not required and is listed', () => {
+        const skipped = { __typename: 'CheckRun', name: 'y', status: 'COMPLETED', conclusion: 'SKIPPED' };
+        expect(evaluateCi([SUCCESS_CHECK, skipped], new Set(['ci']), new Set(['y'])).green).toBe(true);
+        expect(evaluateCi([SUCCESS_CHECK, skipped], new Set(['ci']), new Set(['other'])).green).toBe(false);
+        const requiredSkipped = evaluateCi([SUCCESS_CHECK, skipped], new Set(['ci', 'y']), new Set(['y']));
+        expect(requiredSkipped.green).toBe(false);
+        expect(requiredSkipped.detail).toMatch(/y skipped/);
+    });
+
+    it('parseMergeReadyConfig fails closed on invalid JSON or shapes', () => {
+        expect(parseMergeReadyConfig('{not json')).toBeNull();
+        expect(parseMergeReadyConfig('[]')).toBeNull();
+        expect(parseMergeReadyConfig(JSON.stringify({ expectedSkips: [] }))).toBeNull();
+        expect(parseMergeReadyConfig(JSON.stringify({ expectedSkips: { main: [1] } }))).toBeNull();
+        expect(parseMergeReadyConfig(JSON.stringify({ expectedSkips: { main: [''] } }))).toBeNull();
+        const parsed = parseMergeReadyConfig(JSON.stringify({ expectedSkips: { main: ['a job'] } }));
+        expect([...expectedSkipsForBranch(parsed, 'main')]).toEqual(['a job']);
+        expect(expectedSkipsForBranch(parsed, 'stable').size).toBe(0);
     });
 });

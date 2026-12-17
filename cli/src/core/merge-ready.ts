@@ -13,9 +13,11 @@
  *   - the PR must be classified `low` or `standard` (`review-classify.ts`); `high`
  *     and anything labelled deploy, promotion or cross-workstream never merge here;
  *   - the host memory gate (I4) must hold, read per PR, and fails closed;
- *   - every check is green: a failing, pending or SKIPPED check blocks, and so does
- *     a required-check set that cannot be read; any reviewer's CHANGES_REQUESTED
- *     (not only the bot's) blocks;
+ *   - every check is green: a failing or pending check blocks; a SKIPPED check
+ *     blocks unless it is not required and the PR's base branch declares it in
+ *     `.xtrm/config/merge-ready.json` (`expectedSkips`) read from that base, not
+ *     the PR head; a required-check set that cannot be read blocks; any
+ *     reviewer's CHANGES_REQUESTED (not only the bot's) blocks;
  *   - the merge pins `--match-head-commit <head>` and journals a `github-merge`
  *     result on the PR's Issue (`recordMerge`).
  * Every refusal is a returned outcome with a stable code. Nothing here throws on a
@@ -25,6 +27,7 @@
 import { readFileSync } from 'node:fs';
 
 import { readRequiredCheckNames, classifyRollupItem, type RollupItem } from './review-prepare/ci.js';
+import { readExpectedSkips } from './merge-ready-config.js';
 import { failureReason, type Runner } from './review-prepare/runner.js';
 import { classifyPullRequest, parseScrutiny, type ChangedFile, type Classification, type RiskClass, type Scrutiny } from './review-classify.js';
 import { mergeCheck, mergeGuardEnabled, recordMerge, MERGE_GUARD_ENV_VAR, type MergeDecision, type MergeGuardDeps } from './merge-guard.js';
@@ -116,26 +119,40 @@ export interface CiVerdict { green: boolean; detail: string }
 
 /**
  * Green means: at least one check succeeded, every required check succeeded, and
- * nothing failed, is pending or was SKIPPED. A skipped job is a job that did not
- * test the head (a job `if:`, a concurrency skip), so it must not count as a pass.
+ * nothing failed or is pending. A SKIPPED job normally blocks because it did not
+ * test the head (a job `if:`, a concurrency skip); it is accepted only when it is
+ * not in the branch's required set and the base branch declares it as an expected
+ * skip. A required check must succeed even when listed as an expected skip.
  * NEUTRAL passes, as it does on GitHub. An unreadable required-check set refuses:
  * without it the sweep cannot tell that a required job went missing.
  */
-export function evaluateCi(rollup: RollupItem[], required: Set<string> | null): CiVerdict {
+export function evaluateCi(
+    rollup: RollupItem[],
+    required: Set<string> | null,
+    expectedSkips: ReadonlySet<string> = new Set(),
+): CiVerdict {
     if (required === null) return { green: false, detail: 'the required checks of this branch could not be read' };
     if (rollup.length === 0) return { green: false, detail: 'no checks are reported for this head' };
     const rows = rollup.map((item) => {
         const c = classifyRollupItem(item);
         return { name: item.name ?? item.context ?? 'unknown', state: c.state };
     });
-    const bad = rows.filter((r) => r.state === 'failure' || r.state === 'pending' || r.state === 'skipped');
+    const bad = rows.filter((r) =>
+        r.state === 'failure'
+        || r.state === 'pending'
+        || (r.state === 'skipped' && !(expectedSkips.has(r.name) && !required.has(r.name))),
+    );
     if (bad.length > 0) {
         return { green: false, detail: `${bad.length} check(s) not green: ${bad.slice(0, 4).map((r) => `${r.name} ${r.state}`).join(', ')}` };
     }
     const notSuccess = [...required].filter((name) => !rows.some((r) => r.name === name && r.state === 'success'));
     if (notSuccess.length > 0) return { green: false, detail: `required check(s) without success: ${notSuccess.slice(0, 4).join(', ')}` };
     if (!rows.some((r) => r.state === 'success')) return { green: false, detail: 'no check succeeded' };
-    return { green: true, detail: `${rows.length} checks, none failing, pending or skipped` };
+    const acceptedSkips = rows.filter((r) => r.state === 'skipped').length;
+    return {
+        green: true,
+        detail: `${rows.length} checks, none failing or pending${acceptedSkips > 0 ? ` (${acceptedSkips} expected skip(s))` : ''}`,
+    };
 }
 
 interface PullView {
@@ -286,7 +303,9 @@ export async function mergeReadyOne(pr: number, opts: MergeReadyOptions, deps: M
     const memory = evaluateMemoryGate(deps.readMemory());
     if (!memory.holds) return out(pr, 'refused', 'memory_gate', `host memory gate does not hold: ${memory.detail}`, at);
 
-    const ci = evaluateCi(view.rollup, readRequiredCheckNames(deps.run, deps.cwd, pr, opts.repo, GH_TIMEOUT_MS));
+    const required = readRequiredCheckNames(deps.run, deps.cwd, pr, opts.repo, GH_TIMEOUT_MS);
+    const expectedSkips = readExpectedSkips(deps.run, deps.cwd, opts.repo, view.baseRefName, GH_TIMEOUT_MS);
+    const ci = evaluateCi(view.rollup, required, expectedSkips);
     if (!ci.green) return out(pr, 'refused', 'ci_not_green', ci.detail, at);
 
     // A manual merge shows a human's CHANGES_REQUESTED; the guard reads only the
