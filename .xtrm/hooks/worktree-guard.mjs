@@ -767,6 +767,23 @@ function operationsFromSegment(raw, depth, state) {
     return operations;
   }
 
+  // An interpreter program given on the command line (`python3 -c`, `node -e`)
+  // is text no shell reads: when it names a dangerous removal its target is
+  // unknown, and unknown blocks (CORE-2988). A program that names none is
+  // untouched, so `python3 -c "print(1)"` stays allowed.
+  {
+    const interp = name.replace(/[0-9.]+$/, '');
+    if (DATA_READERS.has(interp) && interp !== 'cat' && interp !== 'tee') {
+      let program = null;
+      if (interp === 'deno' && rest[0] === 'eval') program = rest[1] ?? null;
+      else {
+        const flagAt = rest.findIndex(token => token === '--eval' || /^-[a-zA-Z]*[ceEr][a-zA-Z]*$/.test(token));
+        if (flagAt >= 0) program = rest[flagAt + 1] ?? null;
+      }
+      if (program && namesDangerousRemoval(program)) record('rm', []);
+    }
+  }
+
   if (name === 'git') return gitRemovalOperations(unfiltered, start, record, operations, depth, opCwd, state.ctx, state.env);
 
   if (name === 'rm') {
@@ -882,6 +899,7 @@ function heredocOpeners(line, startQuote) {
     if (line[j] === '-') j += 1;
     while (line[j] === ' ' || line[j] === '\t') j += 1;
     let delimiter = '';
+    let escaped = false;
     const quoteChar = line[j] === "'" || line[j] === '"' ? line[j] : null;
     if (quoteChar) {
       j += 1;
@@ -892,14 +910,14 @@ function heredocOpeners(line, startQuote) {
       if (j >= line.length) ambiguous = true;
       j += 1;
     } else {
-      if (line[j] === '\\') j += 1;
+      if (line[j] === '\\') { escaped = true; j += 1; }
       while (j < line.length && /[A-Za-z0-9_-]/.test(line[j])) {
         delimiter += line[j];
         j += 1;
       }
     }
     if (!delimiter || (j < line.length && !/[\s;&|<>()]/.test(line[j]))) ambiguous = true;
-    openers.push({ delimiter, prefix: line.slice(0, i), suffix: line.slice(j) });
+    openers.push({ delimiter, prefix: line.slice(0, i), suffix: line.slice(j), quoted: quoteChar !== null || escaped });
     i = j - 1;
   }
   return { openers, ambiguous, quote };
@@ -967,6 +985,128 @@ function changesDirectory(prefix) {
   return tokenize(prefix).some(segment => segment.some(token => /^(--chdir|-[A-Za-z]*[CD])/.test(token)));
 }
 
+/** True when the text names a removal that can destroy a tree: a recursive
+ * `rm`, `git worktree remove`, `find -delete`, or a library form. A bare `rm -f`
+ * or `rmdir` names no such removal (CORE-2988): a direct `rm -f file` is allowed,
+ * so the same words in a shell-read body or a multi-line `bash -c` program are too. */
+function namesDangerousRemoval(text) {
+  const raw = String(text ?? '');
+  const flat = raw.replace(/['"\\]/g, '');
+  const hit = /rmtree|remove_tree|removeTree|removedirs|remove_dir|Deno\.remove|FileUtils|rmSync|rimraf|rm_rf|rm_r\b|srm\b|shred|trash-put/.test(flat)
+    || /worktree\s+remove\b/.test(flat)
+    || /\brm\s+-[a-zA-Z]*[rR]/.test(flat)
+    || /\brm\s+--recursive\b/.test(flat)
+    || /\bfind\b[^\n]*-delete\b/.test(flat);
+  return hit || /worktree\s+remove\b/.test(raw) || /\brm\s+-[a-zA-Z]*[rR]/.test(raw) || /\brm\s+--recursive\b/.test(raw);
+}
+
+/** A target a string-building expression left behind (`%s`, `{}.format`): it is
+ * not a path the author wrote, so a removal naming only such targets is unknown. */
+function isJunkTarget(target) {
+  return /%[sd(%]|\{[^}]*\}/.test(String(target ?? '')) || String(target ?? '').startsWith('+');
+}
+
+/** The words of a command prefix, quotes stripped, for the message checks. */
+function prefixWords(text) {
+  return String(text ?? '').split(/\s+/).filter(Boolean).map(word => word.replace(/^["']|["']$/g, ''));
+}
+
+/** True when the words hold `git ... commit` or a `gh` invocation carrying a
+ * `--body`/`--body-file` flag: the text it carries is a message, never a program. */
+function messageCommandWords(words) {
+  const base = word => (word.split('/').pop() ?? word);
+  const gitAt = words.findIndex(word => base(word) === 'git');
+  const commitAt = words.findIndex((word, index) => index > gitAt && base(word) === 'commit');
+  const gitCommit = gitAt >= 0 && commitAt > gitAt && words.some(word => word === '-m' || word === '--message' || word.startsWith('--message=') || word === '-F' || word === '--file' || word.startsWith('--file=') || /^-[a-zA-Z]*[mF][a-zA-Z]*$/.test(word));
+  const ghAt = words.findIndex(word => base(word) === 'gh');
+  const ghBody = ghAt >= 0 && words.some(word => word === '--body' || word.startsWith('--body=') || word === '--body-file' || word.startsWith('--body-file='));
+  return gitCommit || ghBody;
+}
+
+/** True when a heredoc's owner takes its body as a message: `git commit -F -` or
+ * `gh ... --body-file -` reads it from stdin, and `git commit -m "$(cat <<EOF"`
+ * / `gh ... --body "$(cat <<EOF"` captures a cat/tee body into the message. The
+ * body is data in every case (CORE-2988). */
+function messageHeredoc(prefix) {
+  const sub = /\$\(\s*(cat|tee)\b|`\s*(cat|tee)\b/.exec(prefix);
+  if (sub) return messageCommandWords(prefixWords(prefix.slice(0, sub.index)));
+  const words = prefixWords(prefix);
+  const flagAt = words.findIndex(word => word === '-F' || word === '--file' || word === '--file=-' || word === '-F-' || word === '--body-file' || word === '--body-file=-');
+  if (flagAt < 0) return false;
+  const joined = words[flagAt].endsWith('=-') || words[flagAt].endsWith('F-');
+  return (joined || words[flagAt + 1] === '-') && messageCommandWords(words);
+}
+
+/** A `$(cat <<EOF` opener inside a double-quoted message argument: the quote
+ * scanner cannot see it (bash resets quoting inside `$( )`), so the split scan
+ * synthesizes the opener when the text before `$(` is a message command. */
+function messageSubstitutionOpener(line) {
+  const match = /\$\(\s*(cat|tee)\b[^<\n]*?<<(-)?[ \t]*(['"]?)([A-Za-z0-9_-]+)\3|`\s*(cat|tee)\b[^<\n]*?<<(-)?[ \t]*(['"]?)([A-Za-z0-9_-]+)\7/.exec(line);
+  if (!match) return null;
+  if (!messageCommandWords(prefixWords(line.slice(0, match.index)))) return null;
+  const delimiter = match[4] ?? match[8];
+  const quoted = (match[3] ?? match[7] ?? '') !== '';
+  const at = line.indexOf('<<', match.index);
+  return { delimiter, prefix: line.slice(0, at), suffix: line.slice(match.index + match[0].length), quoted };
+}
+
+/** True when a segment is a message command (`git commit -m/-F ...`, `gh ...
+ * --body/--body-file ...`): its multi-line quoted argument is a message body. */
+function isMessageSegment(raw) {
+  const tokens = stripRedirections(raw.filter(token => !SHELL_KEYWORDS.has(token)));
+  const start = commandIndex(tokens);
+  if (start >= tokens.length) return false;
+  return messageCommandWords(tokens.slice(start));
+}
+
+/** True when any segment in the text is a message command and every segment is. */
+function allSegmentsMessage(text) {
+  const segments = tokenize(text).filter(segment => segment.length > 0);
+  return segments.length > 0 && segments.every(segment => isMessageSegment(segment));
+}
+
+/** True when the program that reads a heredoc body is a shell: its body is shell
+ * code parsed in place, so an empty parse means no dangerous removal, not an
+ * unknown one. */
+function shellReadsBody(prefix) {
+  const segments = tokenize(prefix);
+  if (segments.length === 0) return false;
+  const tokens = stripRedirections(segments[segments.length - 1]);
+  const start = commandIndex(tokens);
+  const name = (tokens[start] ?? '').split('/').pop() ?? '';
+  return SHELLS.has(name);
+}
+
+/** True when a file a heredoc writes is consumed in the command outside its own
+ * opener line: named again (or by a glob or variable-free pattern one of the
+ * names matches), except as a message file (`git commit -F F`, `gh --body-file F`),
+ * or under a name a later command runs by convention (a Makefile `make` runs, a
+ * git hook `git commit` fires). */
+function fileConsumed(names, lines, openerLine, inBody) {
+  if (names.length === 0) return false;
+  const outsideLines = lines.filter((_, index) => index !== openerLine && !inBody.has(index));
+  const tokens = tokenize(outsideLines.join('\n')).flat();
+  const messageFlag = token => token === '-F' || token === '--file' || token === '--body-file';
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (messageFlag(tokens[i - 1] ?? '') || /^--(file|body-file)=/.test(token) || /^-F.+/.test(token)) {
+      if (names.some(name => token === name || token.endsWith(`=${name}`) || token.slice(token.startsWith('-F') ? 2 : 0) === name)) continue;
+    }
+    for (const name of names) {
+      if (token === name) return true;
+      if ((token.includes('*') || token.includes('?')) && (globMatch(token, name) || globMatch(token.split('/').pop() ?? token, name.split('/').pop() ?? name))) return true;
+    }
+  }
+  const base = name => (name.split('/').pop() ?? name);
+  const wordIs = word => (token => base(token) === word);
+  if (names.some(name => ['Makefile', 'makefile', 'GNUmakefile'].includes(base(name))) && tokens.some(wordIs('make'))) return true;
+  if (names.some(name => name.includes('/.git/hooks/'))) {
+    const gitAt = tokens.findIndex(wordIs('git'));
+    if (gitAt >= 0 && tokens.slice(gitAt).some(wordIs('commit'))) return true;
+  }
+  return false;
+}
+
 /** Blank the heredoc bodies that are plainly data, so prose in them is never
  * parsed as a command line (CORE-2911). Every other body stays in the text and is
  * parsed in place, with the `cd` before it. A cat or tee body is data only when
@@ -979,7 +1119,10 @@ function changesDirectory(prefix) {
  * returns the command unchanged and `bailed`: nothing is blanked. */
 function splitDataHeredocs(command, bodyHasRemoval) {
   const unchanged = { command, named: [], bailed: true };
-  if (command.includes("$'")) return unchanged;
+  // A `$'` on a scanned line makes the quote scan unreliable from there on, so
+  // the scan bails at that line. A `$'` inside a heredoc body is never scanned:
+  // body lines are consumed by the delimiter search below, so prose quoting
+  // `$'` in a message or a notes file does not bail the whole command (CORE-2988).
   const lines = command.split('\n');
   const kept = [...lines];
   const heredocs = [];
@@ -987,19 +1130,25 @@ function splitDataHeredocs(command, bodyHasRemoval) {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
+    if (line.includes("$'")) return unchanged;
     const scan = heredocOpeners(line, quote);
     quote = scan.quote;
-    const { openers } = scan;
-    if (scan.ambiguous || line.endsWith('\\') || (openers.length > 0 && quote !== null)) return unchanged;
+    let { openers } = scan;
+    if (openers.length === 0) {
+      const synthesized = messageSubstitutionOpener(line);
+      if (synthesized) openers = [synthesized];
+    }
+    if (scan.ambiguous || line.endsWith('\\') || (scan.openers.length > 0 && quote !== null)) return unchanged;
     if (openers.length === 0) {
       i += 1;
       continue;
     }
+    const openerLine = i;
     i += 1;
     for (const opener of openers) {
       const start = i;
       while (i < lines.length && lines[i].trim() !== opener.delimiter) i += 1;
-      heredocs.push({ opener, start, end: i, plain: plainHeredoc(opener, openers.length) });
+      heredocs.push({ opener, line: openerLine, start, end: i, plain: plainHeredoc(opener, openers.length) });
       if (i < lines.length) i += 1;
     }
   }
@@ -1013,17 +1162,24 @@ function splitDataHeredocs(command, bodyHasRemoval) {
     const body = lines.slice(heredoc.start, heredoc.end);
     const text = body.join('\n');
     const copier = heredoc.plain !== null && (heredoc.plain.reader === 'cat' || heredoc.plain.reader === 'tee');
-    // A file the heredoc writes must not come up again in the command: it may be
-    // run or sourced there, and its body is then a program.
-    const written = heredoc.plain !== null && heredoc.plain.names.some(name => outside.split(name).length > 2);
-    if (canBeData && heredoc.plain !== null && !written && body.length > 0 && isDataBody(body) && !(copier && bodyHasRemoval(text))) {
+    // A file the heredoc writes must not be consumed in the command: it may be
+    // run or sourced there, and its body is then a program. A message file
+    // (`git commit -F F`) is consumed as text, not as a program (CORE-2988).
+    const written = heredoc.plain !== null && fileConsumed(heredoc.plain.names, lines, heredoc.line, inBody);
+    // A body handed to git/gh as a message is data whatever it names.
+    const message = body.length > 0 && messageHeredoc(heredoc.opener.prefix);
+    // A cat/tee body copied into a file nothing runs is data even when its prose
+    // names a removal (CORE-2988), unless an unquoted delimiter lets the shell
+    // expand a substitution in it before the copy.
+    const copierFile = copier && heredoc.plain.names.length > 0 && (heredoc.opener.quoted || !text.includes('$(') && !text.includes('`'));
+    if (body.length > 0 && (message || (canBeData && heredoc.plain !== null && !written && (copierFile || (isDataBody(body) && !(copier && bodyHasRemoval(text))))))) {
       for (let k = heredoc.start; k < heredoc.end; k += 1) kept[k] = '';
       if (heredoc.end < lines.length) kept[heredoc.end] = '';
       continue;
     }
     if (body.length === 0) continue;
     if (changesDirectory(heredoc.opener.prefix)) kept[heredoc.start] = `cd "$XTRM_HEREDOC_DIR"; ${kept[heredoc.start]}`;
-    if (namesRemoval(text)) named.push(text);
+    if (namesRemoval(text)) named.push({ text, shell: shellReadsBody(heredoc.opener.prefix) });
   }
   return { command: kept.join('\n'), named, bailed: false };
 }
@@ -1073,18 +1229,28 @@ export function removalOperations(command, depth = 0, cwd = null, ctx = null, en
     // A quoted string that spans lines and names a removal is code: it may be fed
     // to a shell later (`eval "$x"`), so it is parsed with the cwd in effect here.
     for (const token of raw) {
-      if (token.includes('\n') && namesRemoval(token)) {
+      // A message argument (`git commit -m`, `gh --body`) is text even when it
+      // spans lines and names a removal (CORE-2988).
+      if (token.includes('\n') && namesRemoval(token) && !isMessageSegment(raw)) {
         const own = removalOperations(token, depth + 1, state.cwd, context, state.childEnv);
         operations.push(...own);
-        if (own.length === 0) operations.push(unknownRemoval(token, state.cwd));
+        if (own.length === 0 && namesDangerousRemoval(token)) operations.push(unknownRemoval(token, state.cwd));
       }
     }
     operations.push(...operationsFromSegment(raw, depth, state));
   }
-  for (const body of named) {
-    if (removalOperations(body, depth + 1, cwd, context, state.childEnv).length === 0) operations.push(unknownRemoval(body, cwd));
+  for (const entry of named) {
+    const own = removalOperations(entry.text, depth + 1, cwd, context, state.childEnv);
+    // Text no shell reads that names a dangerous removal is an unknown target
+    // (CORE-2988): an empty parse, or one whose only targets are string-built
+    // junk. A shell-read body is parsed in place above, so its empty parse is
+    // authoritative -- `rm -f`/`rmdir` there is not a removal of a tree.
+    if (!entry.shell && namesDangerousRemoval(entry.text)
+      && (own.length === 0 || own.every(op => op.kind === 'warning' || op.targets.length === 0 || op.targets.every(isJunkTarget)))) {
+      operations.push(unknownRemoval(entry.text, cwd));
+    }
   }
-  if (bailed && operations.length === 0 && namesRemoval(String(text))) operations.push(unknownRemoval(text, cwd));
+  if (bailed && operations.length === 0 && namesDangerousRemoval(String(text)) && !allSegmentsMessage(text)) operations.push(unknownRemoval(text, cwd));
   for (const program of substitutionPrograms(text)) {
     operations.push(...removalOperations(program, depth + 1, cwd, context, state.childEnv));
   }
