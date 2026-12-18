@@ -5,7 +5,7 @@
       "version": "2.0.0",
       "description": "Interactive manager of a project for xt claude --role manager: the launch role gives the pack role manager (no role file); starts with pm_session.py show (kit and common goal); doctrine in the project-management pack.",
       "category": "coordination",
-      "updated": "2026-12-13",
+      "updated": "2026-12-18",
       "tags": [
         "manager",
         "interactive",

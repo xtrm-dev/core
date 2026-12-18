@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PACK = Path.home() / ".xtrm" / "skills" / "optional" / "project-management" / "project-management"
 VERSION = "2.0.0"
-UPDATED = "2026-12-13"
+UPDATED = "2026-12-18"
 
 INLINE = {
     "coord-state-last": (
@@ -100,6 +100,16 @@ def main() -> None:
         s["metadata"]["updated"] = UPDATED
         s["mandatory_rules"]["inline_rules"] = rules(role)
         if role == "worker":
+            # CORE-2991 / SPECIALISTS-4542 (tooling.md T1, SKILL D2): the launcher
+            # reads execution.model_by_scrutiny and picks by the Issue's SCRUTINY.
+            # LOW/MEDIUM keep the role's flash model; HIGH/CRITICAL go to Sonnet.
+            flash = s["execution"]["model"]
+            s["execution"]["model_by_scrutiny"] = {
+                "LOW": flash,
+                "MEDIUM": flash,
+                "HIGH": "anthropic/claude-sonnet-5-5",
+                "CRITICAL": "anthropic/claude-sonnet-5-5",
+            }
             s["metadata"]["description"] = (
                 "Interactive project worker for xt claude|pi --role worker: one session per contract (same-scope follow-ups continue after "
                 "/compact), reads references/worker.md at start, calls specialists when they add what its own loop cannot, closes its own "
