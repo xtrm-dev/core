@@ -450,6 +450,7 @@ describe("xtrm-ui presentation-only boundary", () => {
     // turns the notify assertion red (and would write stderr instead).
     const { handlers } = registerWithMock({
       thinkingPreviewInstall: async () => { throw new Error("Theme not initialized"); },
+      externalToolInstall: async () => { throw new Error("Theme not initialized"); },
     });
     const notified: Array<{ msg: string; type: unknown }> = [];
     const stderrLines: string[] = [];
@@ -480,9 +481,15 @@ describe("xtrm-ui presentation-only boundary", () => {
       // snapshot later suites expect to install themselves.
       setActivePrefsSnapshotForTests(null);
     }
+    // Exactly one warning per label: proves both call sites wire the notify
+    // sink AND the per-site warners do not swallow each other's latch
+    // (delta-review mutants A/B on a6b8f3df).
     const thinkingWarnings = notified.filter((n) => n.msg.includes("thinking-preview install still failing"));
+    const externalWarnings = notified.filter((n) => n.msg.includes("external-tool-frame install still failing"));
     expect(thinkingWarnings).toHaveLength(1);
+    expect(externalWarnings).toHaveLength(1);
     expect(thinkingWarnings[0]!.type).toBe("warning");
+    expect(externalWarnings[0]!.type).toBe("warning");
     expect(stderrLines.filter((l) => l.includes("[xtrm-ui]"))).toEqual([]);
   });
 
