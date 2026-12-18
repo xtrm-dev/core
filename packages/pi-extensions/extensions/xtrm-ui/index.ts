@@ -644,7 +644,10 @@ export function createRetryFailureWarner(): (
   };
 }
 
-const warnRetryFailedOnce = createRetryFailureWarner();
+// One warner per install site: a shared latch would let the first site's
+// warning silently swallow the second site's distinct failure (and label).
+const warnThinkingPreviewRetryFailedOnce = createRetryFailureWarner();
+const warnExternalToolRetryFailedOnce = createRetryFailureWarner();
 
 /**
  * Single-flight wrapper around the thinking-preview prototype patch install.
@@ -3280,8 +3283,14 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
 // Main Extension
 // ============================================================================
 
-export default function xtrmUiExtension(pi: ExtensionAPI): void {
-  const thinkingPreviewInstall = createThinkingPreviewInstallState(installThinkingPreviewPatch);
+export default function xtrmUiExtension(
+  pi: ExtensionAPI,
+  // Test seam only (production pi calls with one argument): injected install
+  // attempts let the session_start retry/warn wiring be exercised without
+  // depending on this environment's theme/module state.
+  options: { thinkingPreviewInstall?: () => Promise<void>; externalToolInstall?: () => Promise<void> } = {},
+): void {
+  const thinkingPreviewInstall = createThinkingPreviewInstallState(options.thinkingPreviewInstall ?? installThinkingPreviewPatch);
   // Warm-up attempt. It can fail while Pi's theme is not initialized yet (the
   // factory runs during resource loading, before initTheme()); session_start
   // below retries via ensureInstalled() before the first message renders.
@@ -3289,7 +3298,7 @@ export default function xtrmUiExtension(pi: ExtensionAPI): void {
   // Same treatment for the external tool frame patch: fire-and-forget at factory
   // time, retried on session_start. A silent factory-time failure must not leave
   // external tool rows rendering through pi's unpatched default path.
-  const externalToolInstall = createThinkingPreviewInstallState(installExternalToolFramePatch);
+  const externalToolInstall = createThinkingPreviewInstallState(options.externalToolInstall ?? installExternalToolFramePatch);
   void externalToolInstall.ensureInstalled().catch(() => undefined);
 
   // ONE transformer: pi stores a single markdownTransformer per extension
@@ -3351,7 +3360,7 @@ export default function xtrmUiExtension(pi: ExtensionAPI): void {
       // exactly the regression this whole PR closes) — never throw here,
       // session_start must not fail because of this.
       if (!thinkingPreviewInstall.isInstalled()) {
-        warnRetryFailedOnce(error, "thinking-preview", ctx.hasUI ? (line) => ctx.ui.notify(line, "warning") : undefined);
+        warnThinkingPreviewRetryFailedOnce(error, "thinking-preview", ctx.hasUI ? (line) => ctx.ui.notify(line, "warning") : undefined);
       }
     });
     // Thinking/editor chrome must not depend on external tool patch startup.
@@ -3359,7 +3368,7 @@ export default function xtrmUiExtension(pi: ExtensionAPI): void {
     // External tool rows: retry the frame patch before session_start returns.
     await externalToolInstall.ensureInstalled().catch((error: unknown) => {
       if (!externalToolInstall.isInstalled()) {
-        warnRetryFailedOnce(error, "external-tool-frame", ctx.hasUI ? (line) => ctx.ui.notify(line, "warning") : undefined);
+        warnExternalToolRetryFailedOnce(error, "external-tool-frame", ctx.hasUI ? (line) => ctx.ui.notify(line, "warning") : undefined);
       }
     });
   });

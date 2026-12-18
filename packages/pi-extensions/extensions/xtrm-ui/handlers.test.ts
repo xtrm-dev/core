@@ -50,7 +50,7 @@ type RegisteredTool = {
 
 type RegisteredCommand = { name: string; handler: (args: string, ctx: unknown) => Promise<void> };
 
-function registerWithMock(): { tools: RegisteredTool[]; events: string[]; commands: RegisteredCommand[]; handlers: Record<string, (ev: unknown, ctx: any) => unknown>; entryRenderers: Record<string, (e: unknown, o: unknown, t: unknown) => unknown>; appended: Array<{ customType: string; data: unknown }>; transformers: Array<(m: string, c: unknown) => string> } {
+function registerWithMock(options?: Parameters<typeof xtrmUiExtension>[1]): { tools: RegisteredTool[]; events: string[]; commands: RegisteredCommand[]; handlers: Record<string, (ev: unknown, ctx: any) => unknown>; entryRenderers: Record<string, (e: unknown, o: unknown, t: unknown) => unknown>; appended: Array<{ customType: string; data: unknown }>; transformers: Array<(m: string, c: unknown) => string> } {
   const tools: RegisteredTool[] = [];
   const events: string[] = [];
   const commands: RegisteredCommand[] = [];
@@ -81,7 +81,7 @@ function registerWithMock(): { tools: RegisteredTool[]; events: string[]; comman
     },
     getThinkingLevel: () => "medium",
   };
-  xtrmUiExtension(pi as never);
+  xtrmUiExtension(pi as never, options);
   return { tools, events, commands, handlers, entryRenderers, appended, transformers };
 }
 
@@ -440,6 +440,50 @@ describe("xtrm-ui presentation-only boundary", () => {
     } finally {
       process.stderr.write = originalWrite;
     }
+  });
+
+  test("session_start retry failure warns through ctx.ui.notify when hasUI (call-site wiring)", async () => {
+    // Wiring guard (review of 0a57e9bb): the helper test above cannot catch
+    // a call site that passes `undefined` instead of the notify sink. The
+    // injected install always fails, so the session_start retry path fires
+    // for real; replacing the notify arg with undefined at either call site
+    // turns the notify assertion red (and would write stderr instead).
+    const { handlers } = registerWithMock({
+      thinkingPreviewInstall: async () => { throw new Error("Theme not initialized"); },
+    });
+    const notified: Array<{ msg: string; type: unknown }> = [];
+    const stderrLines: string[] = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown) => { stderrLines.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    const ctx = {
+      hasUI: true,
+      cwd: "/tmp",
+      model: { id: "test" },
+      sessionManager: { getEntries: () => [] },
+      getContextUsage: () => ({ tokens: 0, contextWindow: 0 }),
+      ui: {
+        theme: undefined,
+        notify: (msg: string, type: unknown) => { notified.push({ msg, type }); },
+        setTheme: () => {},
+        setToolsExpanded: () => {},
+        setEditorComponent: () => {},
+        setHeader: () => {},
+        setWorkingIndicator: () => {},
+        setHiddenThinkingLabel: () => {},
+      },
+    };
+    try {
+      await handlers["session_start"]({}, ctx);
+    } finally {
+      process.stderr.write = originalWrite;
+      // The handler loads prefs into the module snapshot; restore the null
+      // snapshot later suites expect to install themselves.
+      setActivePrefsSnapshotForTests(null);
+    }
+    const thinkingWarnings = notified.filter((n) => n.msg.includes("thinking-preview install still failing"));
+    expect(thinkingWarnings).toHaveLength(1);
+    expect(thinkingWarnings[0]!.type).toBe("warning");
+    expect(stderrLines.filter((l) => l.includes("[xtrm-ui]"))).toEqual([]);
   });
 
   test("first message with thinking renders collapsed row once install completes (xtrm-3tus9)", async () => {
