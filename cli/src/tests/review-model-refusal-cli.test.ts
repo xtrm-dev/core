@@ -84,6 +84,22 @@ describe('a reviewer post cannot proceed without a model to compare against', ()
         expect(run.stderr).toMatch(/app\.json|GitHub App/);
     });
 
+    it('a mismatched model prints $XTRM_REVIEW_MODEL and the accepted value, before minting (CORE-2990)', () => {
+        const run = reviewPost({ PI_MODEL: 'opus' });
+        expect(run.status).toBe(1);
+        expect(run.stderr).toMatch(/--model says opus, line 1 says sonnet-5\.5/);
+        expect(run.stderr).toMatch(/\$XTRM_REVIEW_MODEL/);
+        expect(run.stderr).toMatch(/'sonnet-5\.5'/);
+        // The refusal lands before the App is reached, like the no-model one.
+        expect(run.stderr).not.toMatch(/app\.json|GitHub App/);
+    });
+
+    it("accepts the short alias 'sonnet' against a sonnet-5.5 line 1 (CORE-2990)", () => {
+        const run = reviewPost({ PI_MODEL: 'sonnet' });
+        expect(run.stderr).not.toMatch(/--model says/);
+        expect(run.stderr).toMatch(/app\.json|GitHub App/);
+    });
+
     it('accepts $XTRM_REVIEW_MODEL as the expectation when $PI_MODEL is absent', () => {
         const run = reviewPost({ XTRM_REVIEW_MODEL: 'sonnet-5.5' });
         expect(run.stderr).not.toMatch(/no session model to compare/);

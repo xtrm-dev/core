@@ -30,6 +30,7 @@ import {
     type PostReviewInput,
     resolveExpectedModel,
     expectedModelForReview,
+    reviewModelsAgree,
     NO_SESSION_MODEL_REFUSAL,
 } from '../core/review-posting.js';
 
@@ -373,6 +374,35 @@ describe('postReview', () => {
         // The post happened, and the body still names the session's model.
         const body = String((github.calls.find((call) => call.method === 'POST')?.body as { body?: string })?.body ?? '');
         expect(body.split('\n')[0]).toBe(`Review by reviewer (sonnet) at head ${sha12(HEAD)}`);
+    });
+
+    it('accepts the short sonnet alias against a spelled-out session model (CORE-2990)', async () => {
+        // A native subagent's line 1 says `sonnet` while the inherited session
+        // model spells it out; the exact-string check refused it rc=1.
+        expect(reviewModelsAgree('sonnet', 'Sonnet 5.5')).toBe(true);
+        expect(reviewModelsAgree('Sonnet 5.5', 'sonnet')).toBe(true);
+        expect(reviewModelsAgree('sonnet', 'claude-sonnet-5-5')).toBe(true);
+        expect(reviewModelsAgree('sonnet-5.5', 'Claude Sonnet 5.5')).toBe(true);
+        expect(reviewModelsAgree('claude-sonnet-5-5', 'Sonnet 5.5')).toBe(true);
+        expect(reviewModelsAgree('opus', 'Sonnet 5.5')).toBe(false);
+        expect(reviewModelsAgree('sonnet-4.5', 'Sonnet 5.5')).toBe(false);
+        expect(reviewModelsAgree('deepseek/deepseek-v4.1-flash', 'sonnet')).toBe(false);
+        const github = fakeGitHub(headRoutes({
+            'POST /repos/xtrm-dev/core/pulls/42/reviews': { status: 201, data: { id: 58, state: 'COMMENTED', html_url: 'u' } },
+        }));
+        await expect(postReview(input({ body: modelBody({ model: 'Sonnet 5.5' }), expectedModel: 'sonnet' }), github.deps))
+            .resolves.toMatchObject({ id: 58 });
+    });
+
+    it('a mismatched model refusal names $XTRM_REVIEW_MODEL and the accepted value (CORE-2990)', async () => {
+        const github = fakeGitHub(headRoutes());
+        await expect(postReview(input({ body: modelBody({ model: 'Sonnet 5.5' }), expectedModel: 'opus' }), github.deps))
+            .rejects.toThrow(/XTRM_REVIEW_MODEL/);
+        await expect(postReview(input({ body: modelBody({ model: 'Sonnet 5.5' }), expectedModel: 'opus' }), github.deps))
+            .rejects.toThrow(/line 1 says Sonnet 5\.5/);
+        await expect(postReview(input({ body: modelBody({ model: 'Sonnet 5.5' }), expectedModel: 'opus' }), github.deps))
+            .rejects.toThrow(/'Sonnet 5\.5'/);
+        expect(github.calls.some((call) => call.method === 'POST')).toBe(false);
     });
 
     it('still posts when the session exposes no model at all', async () => {

@@ -65672,6 +65672,31 @@ function expectedModelForReview(opts, env3) {
   if (!model) throw new ReviewRefused(NO_SESSION_MODEL_REFUSAL);
   return model;
 }
+var MODEL_FAMILIES = ["sonnet", "opus", "haiku"];
+function modelTokens(model) {
+  const rest = model.trim().toLowerCase().split("/").slice(1).join("/") || model.trim().toLowerCase();
+  const tokens = rest.replace(/[^a-z0-9.]+/g, " ").split(/\s+/).filter(Boolean);
+  return tokens[0] === "claude" ? tokens.slice(1) : tokens;
+}
+function familyOf(tokens) {
+  const index = tokens.findIndex((t2) => MODEL_FAMILIES.includes(t2));
+  if (index < 0) return null;
+  const version3 = tokens.slice(index + 1).flatMap((t2) => t2.replace(/^v/, "").split(".")).filter((t2) => /^\d+$/.test(t2));
+  return { family: tokens[index], version: version3 };
+}
+function reviewModelsAgree(expected, actual) {
+  const a = modelTokens(expected);
+  const b = modelTokens(actual);
+  if (a.join(" ") === b.join(" ")) return true;
+  const fa = familyOf(a);
+  const fb = familyOf(b);
+  if (!fa || !fb || fa.family !== fb.family) return false;
+  const [short2, long] = fa.version.length <= fb.version.length ? [fa.version, fb.version] : [fb.version, fa.version];
+  return long.slice(0, short2.length).join(".") === short2.join(".");
+}
+function modelMismatchRefusal(expected, actual) {
+  return `--model says ${expected}, line 1 says ${actual}; line 1 is authoritative. Refusing to post unverified: if this session is a subagent whose own model differs from the parent session's $PI_MODEL, set $XTRM_REVIEW_MODEL to the accepted value '${actual}' (or pass --model '${actual}') and retry; the short alias 'sonnet' is also accepted for Sonnet models`;
+}
 var ReviewRefused = class extends Error {
   constructor(message) {
     super(message);
@@ -65722,8 +65747,8 @@ async function postReview(input2, deps) {
   const header = composed.header;
   const verdict = bodyVerdicts(composed.content)[0];
   if (!verdict) throw new ReviewRefused('review body has no "- Verdict:" line');
-  if (input2.expectedModel && input2.expectedModel !== header.model) {
-    throw new ReviewRefused(`--model says ${input2.expectedModel}, line 1 says ${header.model}; line 1 is authoritative`);
+  if (input2.expectedModel && !reviewModelsAgree(input2.expectedModel, header.model)) {
+    throw new ReviewRefused(modelMismatchRefusal(input2.expectedModel, header.model));
   }
   if (input2.expectedVerdict && input2.expectedVerdict !== verdict) {
     throw new ReviewRefused(`the flag requests ${input2.expectedVerdict}, the body's verdict line says ${verdict}`);
@@ -86988,6 +87013,10 @@ function createIdentityCommand() {
     } catch (error62) {
       fail(error62.message);
     }
+    const bodyHeader = parseHeaderLine(body);
+    if (bodyHeader && !reviewModelsAgree(expectedModel, bodyHeader.model)) {
+      fail(modelMismatchRefusal(expectedModel, bodyHeader.model));
+    }
     let token;
     try {
       token = (await reviewerTokenFor(opts.repo, map2)).token;
@@ -89934,7 +89963,7 @@ function parseMergeReadyConfig(raw) {
   const expected = data.expectedSkips;
   if (expected === void 0) return { expectedSkips: {} };
   if (expected === null || typeof expected !== "object" || Array.isArray(expected)) return null;
-  const expectedSkips = {};
+  const expectedSkips = /* @__PURE__ */ Object.create(null);
   for (const [branch, names] of Object.entries(expected)) {
     if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || name.trim() === "")) return null;
     expectedSkips[branch] = names.slice();
@@ -89943,7 +89972,9 @@ function parseMergeReadyConfig(raw) {
 }
 function expectedSkipsForBranch(config3, branch) {
   if (!config3) return /* @__PURE__ */ new Set();
-  return new Set(config3.expectedSkips[branch] ?? []);
+  if (!Object.hasOwn(config3.expectedSkips, branch)) return /* @__PURE__ */ new Set();
+  const names = config3.expectedSkips[branch];
+  return new Set(Array.isArray(names) ? names : []);
 }
 function readExpectedSkips(run5, cwd, repo, base, timeoutMs) {
   const endpoint = `repos/${repo}/contents/${MERGE_READY_CONFIG_PATH}?ref=${encodeURIComponent(base)}`;
