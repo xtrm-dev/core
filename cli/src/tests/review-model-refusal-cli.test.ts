@@ -94,6 +94,26 @@ describe('a reviewer post cannot proceed without a model to compare against', ()
         expect(run.stderr).not.toMatch(/app\.json|GitHub App/);
     });
 
+    it('--model mismatch prints both values and the fix, exit 1 (CORE-2958)', () => {
+        // CORE-2958: line 1 names sonnet-5.5 (BODY above), --model names a
+        // different model. The refusal must name expected AND found plus the
+        // fix, and stay non-zero — never a silent rc=1. (The Sonnet-spelling
+        // pair in the original report is accepted by CORE-2990's alias rule.)
+        const home = tmpdir('xtrm-reviewmodel-home-');
+        const dir = tmpdir('xtrm-reviewmodel-body-');
+        const body = path.join(dir, 'body.md');
+        fs.writeFileSync(body, BODY);
+        const result = spawnSync(process.execPath, [CLI, 'identity', 'review-post', '--repo', 'xtrm-dev/core', '--pr', '1', '--body-file', body, '--model', 'opus'], {
+            env: { PATH: process.env.PATH, HOME: home, XTRM_ROLE: 'reviewer', SUBSTRATE_HOLDER: 'probe' },
+            encoding: 'utf8',
+            timeout: 60_000,
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr ?? '').toMatch(/--model says opus/);
+        expect(result.stderr ?? '').toMatch(/line 1 says sonnet-5\.5/);
+        expect(result.stderr ?? '').toMatch(/\$XTRM_REVIEW_MODEL.*'sonnet-5\.5'/);
+    });
+
     it("accepts the short alias 'sonnet' against a sonnet-5.5 line 1 (CORE-2990)", () => {
         const run = reviewPost({ PI_MODEL: 'sonnet' });
         expect(run.stderr).not.toMatch(/--model says/);
