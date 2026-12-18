@@ -15,13 +15,12 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import {
   CustomEditor,
-  createBashTool,
-  createEditTool,
-  createFindTool,
-  createGrepTool,
-  createLsTool,
-  createReadTool,
-  createWriteTool,
+  createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -44,6 +43,13 @@ import {
 } from "./format";
 import { classifyAssistant, currentGroupHasMembers, noteBoundary, noteCarrier, noteSetExpanded, setAgentRunning } from "./tool-groups";
 import { NOT_GROUPED, renderGroupedTool, routeGroupedMouse, settleLiveGroup, type GroupedTool, type GroupViewOptions } from "./tool-group-view";
+// CORE-3000: oppi tool behaviours grafted in (see oppi.ts). Registration
+// spreads the whole definition so no ToolDefinition field is dropped:
+// xtrm-ui previously hand-copied name/label/description/parameters/execute
+// from the stock AgentTool shape, silently discarding prepareArguments,
+// promptSnippet, promptGuidelines, outputSchema, constrainedSampling and
+// executionMode for every builtin.
+import { createOppiBashDefinition, wrapOppiEdit, wrapOppiRead, wrapOppiWrite, type OppiBashDetails } from "./oppi";
 
 // ============================================================================
 // Types
@@ -2373,13 +2379,13 @@ const toolCache = new Map<string, BuiltInTools>();
 
 function createBuiltInTools(cwd: string) {
   return {
-    bash: createBashTool(cwd),
-    read: createReadTool(cwd),
-    edit: createEditTool(cwd),
-    write: createWriteTool(cwd),
-    find: createFindTool(cwd),
-    grep: createGrepTool(cwd),
-    ls: createLsTool(cwd),
+    bash: createOppiBashDefinition(cwd),
+    read: wrapOppiRead(createReadToolDefinition(cwd) as never),
+    edit: wrapOppiEdit(createEditToolDefinition(cwd) as never),
+    write: wrapOppiWrite(createWriteToolDefinition(cwd) as never),
+    find: createFindToolDefinition(cwd),
+    grep: createGrepToolDefinition(cwd),
+    ls: createLsToolDefinition(cwd),
   };
 }
 
@@ -2897,16 +2903,13 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   const diffMeta = (additions: number, removals: number) => `+${additions} -${removals}`;
 
   registerTool({
-    name: "bash",
-    label: "bash",
-    description: tools.bash.description,
-    parameters: tools.bash.parameters,
-    execute: tools.bash.execute,
+    ...tools.bash,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("bash", args as Record<string, unknown>, theme, context),
     renderResult(result, { expanded, isPartial }, theme, context) {
-      const details = (result.details ?? {}) as BashToolDetails;
+      // CORE-3000: oppi bash details extend BashToolDetails with timedOut.
+      const details = (result.details ?? {}) as BashToolDetails & Partial<OppiBashDetails>;
       const args = context.args as Record<string, unknown>;
       const command = String(args.command ?? "");
       if (getPrefs().ultracompact && !expanded) {
@@ -2930,18 +2933,14 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
       const lineSummary = previewSummary(visibleLines.length, outputLines.length, "line", expanded);
       const text = renderBashTree(theme, statusColor, command, visibleLines, joinMeta([
         lineSummary,
-        details.truncation?.truncated ? "truncated" : renderDuration(context),
+        details.timedOut ? "timed out" : details.truncation?.truncated ? "truncated" : renderDuration(context),
       ]), getPrefs().commandPreviewLines, expanded);
       return toolRowText(theme, text);
     },
   });
 
   registerTool({
-    name: "read",
-    label: "read",
-    description: tools.read.description,
-    parameters: tools.read.parameters,
-    execute: tools.read.execute,
+    ...tools.read,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("read", args as Record<string, unknown>, theme, context),
@@ -3003,11 +3002,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "edit",
-    label: "edit",
-    description: tools.edit.description,
-    parameters: tools.edit.parameters,
-    execute: tools.edit.execute,
+    ...tools.edit,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("edit", args as Record<string, unknown>, theme, context),
@@ -3056,11 +3051,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "write",
-    label: "write",
-    description: tools.write.description,
-    parameters: tools.write.parameters,
-    execute: tools.write.execute,
+    ...tools.write,
     renderShell: "self",
     renderCall(args, theme, context) {
       const input = args as Record<string, unknown>;
@@ -3150,11 +3141,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "find",
-    label: "find",
-    description: tools.find.description,
-    parameters: tools.find.parameters,
-    execute: tools.find.execute,
+    ...tools.find,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("find", args as Record<string, unknown>, theme, context),
@@ -3193,11 +3180,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "grep",
-    label: "grep",
-    description: tools.grep.description,
-    parameters: tools.grep.parameters,
-    execute: tools.grep.execute,
+    ...tools.grep,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("grep", args as Record<string, unknown>, theme, context),
@@ -3236,11 +3219,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "ls",
-    label: "ls",
-    description: tools.ls.description,
-    parameters: tools.ls.parameters,
-    execute: tools.ls.execute,
+    ...tools.ls,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("ls", args as Record<string, unknown>, theme, context),

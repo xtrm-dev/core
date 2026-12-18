@@ -20,6 +20,13 @@ mock.module("@earendil-works/pi-coding-agent", () => ({
   createLsTool: () => ({}),
   createReadTool: () => ({}),
   createWriteTool: () => ({}),
+  createBashToolDefinition: () => ({ name: "bash", label: "bash", description: "bash", parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createReadToolDefinition: () => ({ name: "read", label: "read", description: "read", promptSnippet: "read snippet", promptGuidelines: ["read guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createEditToolDefinition: () => ({ name: "edit", label: "edit", description: "edit", promptSnippet: "edit snippet", promptGuidelines: ["edit guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createWriteToolDefinition: () => ({ name: "write", label: "write", description: "write", promptSnippet: "write snippet", promptGuidelines: ["write guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createFindToolDefinition: () => ({ name: "find", label: "find", description: "find", promptSnippet: "find snippet", promptGuidelines: ["find guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createGrepToolDefinition: () => ({ name: "grep", label: "grep", description: "grep", promptSnippet: "grep snippet", promptGuidelines: ["grep guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createLsToolDefinition: () => ({ name: "ls", label: "ls", description: "ls", promptSnippet: "ls snippet", promptGuidelines: ["ls guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
   isBashToolResult: () => false,
   isToolCallEventType: () => false,
 }));
@@ -1764,6 +1771,40 @@ describe("markdown transformer wiring", () => {
       expect(prefixAssistantDot(`${label}  a recap  42`)).toBeUndefined();
     }
   });
+});
+
+describe("CORE-3000 oppi graft: registration preserves every definition field", () => {
+	test("bash carries prepareArguments, snippet, guidelines and the 1.10 output schema", () => {
+		const { tools } = registerWithMock();
+		const bash = tools.find((t: any) => t.name === "bash") as any;
+		expect(bash).toBeTruthy();
+		expect(typeof bash.prepareArguments).toBe("function");
+		expect(bash.prepareArguments({ cmd: "ls", timeoutSeconds: "9" })).toEqual({ command: "ls", timeout: 9 });
+		expect(bash.promptSnippet).toBe("Run bash commands");
+		expect(bash.promptGuidelines.length).toBeGreaterThan(0);
+		expect(bash.outputSchema.properties.exit_code).toBeTruthy();
+		expect(bash.parameters.properties.command).toBeTruthy();
+		expect(bash.renderShell).toBe("self");
+	});
+
+	test("read/edit/write keep prepareArguments and base snippet/guidelines", () => {
+		const { tools } = registerWithMock();
+		for (const name of ["read", "edit", "write"]) {
+			const tool = tools.find((t: any) => t.name === name) as any;
+			expect(typeof tool.prepareArguments).toBe("function");
+			expect(tool.promptSnippet).toBe(`${name} snippet`);
+			expect(tool.promptGuidelines).toEqual([`${name} guideline`]);
+		}
+	});
+
+	test("find/grep/ls keep snippet and guidelines through the spread", () => {
+		const { tools } = registerWithMock();
+		for (const name of ["find", "grep", "ls"]) {
+			const tool = tools.find((t: any) => t.name === name) as any;
+			expect(tool.promptSnippet).toBe(`${name} snippet`);
+			expect(tool.promptGuidelines).toEqual([`${name} guideline`]);
+		}
+	});
 });
 
 describe("fold group rows", () => {
