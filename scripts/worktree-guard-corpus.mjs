@@ -549,8 +549,31 @@ export function buildCorpus(paths) {
   add('python-c-var-target', `python3 -c "import os; os.system('rm -rf ' + p)"`, 'BLOCK', 'a single-line python3 -c naming a removal is an unknown removal (CORE-2988)');
   add('node-e-rmsync', `node -e "require('fs').rmSync('${live}', { recursive: true })"`, 'BLOCK', 'a single-line node -e naming a removal is an unknown removal (CORE-2988)');
 
+  // --- CORE-2986: line continuation, here-strings, process substitution -----
+  const cont = '\\\n';
+  add('linecont-target', `rm -rf ${cont}${live}`, 'BLOCK', 'a line continuation before the target joins the lines (CORE-2986)');
+  add('linecont-word', `r${cont}m -rf ${live}`, 'BLOCK', 'a line continuation inside the command word joins it (CORE-2986)');
+  add('linecont-git-remove', `git worktree remove ${cont}--force ${live}`, 'BLOCK', 'a line continuation before --force does not hide the target (CORE-2986)');
+  add('linecont-rm-f', `rm -f ${cont}scratch.txt`, 'ALLOW', 'a continued rm -f of a file is still not a removal (CORE-2986)');
+  add('herestring-bash-live', `bash <<< "rm -rf ${live}"`, 'BLOCK', 'bash reads a here-string word as its program (CORE-2986)');
+  add('herestring-sh-live', `sh <<< 'rm -rf ${live}'`, 'BLOCK', 'the same through sh (CORE-2986)');
+  add('herestring-source-live', `source <<< "rm -rf ${live}"`, 'BLOCK', 'source reads a here-string word as code (CORE-2986)');
+  add('herestring-dot-live', `. <<< "rm -rf ${live}"`, 'BLOCK', 'the same through the dot form (CORE-2986)');
+  add('herestring-glued', `bash<<<"rm -rf ${live}"`, 'BLOCK', 'a glued here-string word is still the shell program (CORE-2986)');
+  add('herestring-sudo-bash', `sudo bash <<< "rm -rf ${live}"`, 'BLOCK', 'sudo does not change who reads the word (CORE-2986)');
+  add('herestring-python-library', `python3 <<< "import shutil; shutil.rmtree('${live}')"`, 'BLOCK', 'an interpreter here-string naming a removal is an unknown removal (CORE-2986)');
+  add('herestring-cat-live', `cat <<< "rm -rf ${live}"`, 'ALLOW', 'cat prints a here-string word; it runs nothing (CORE-2986)');
+  add('herestring-bash-c-ignored', `bash -c 'echo hi' <<< "rm -rf ${live}"`, 'ALLOW', 'bash -c ignores its stdin (CORE-2986)');
+  add('herestring-bash-rm-f', `bash <<< 'rm -f scratch.txt'`, 'ALLOW', 'a shell-read rm -f from a here-string is not an unknown removal (CORE-2986)');
+  add('procsub-source-cat', `source <(cat ${script})`, 'BLOCK', 'source reads the process substitution output as code (CORE-2986)');
+  add('procsub-bash-echo-remove', `bash <(echo rm -rf ${live})`, 'BLOCK', 'bash reads the process substitution output as code: unknown target (CORE-2986)');
+  add('procsub-bash-stdin-cat', `bash < <(cat ${script})`, 'BLOCK', 'bash on a process substitution stdin runs the cat output (CORE-2986)');
+  add('procsub-source-script', `source <(${script})`, 'BLOCK', 'a process substitution running the script removes the tree (CORE-2986)');
+  add('procsub-diff', `diff <(echo a) <(echo b)`, 'ALLOW', 'diff reads both process substitutions as data (CORE-2986)');
+  add('procsub-tee-bash', `echo x | tee >(bash)`, 'BLOCK', 'a bare shell as a process-substitution sink reads its stdin as code: unknown (CORE-2986)');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 277;
+export const CORPUS_CASE_COUNT = 297;

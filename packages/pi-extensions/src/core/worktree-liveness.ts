@@ -652,7 +652,10 @@ function tokenize(command: string): string[][] {
         quote = null;
         quoteAnsi = false;
       } else if (ch === '\\' && (quote === '"' || quoteAnsi) && i + 1 < command.length) {
-        token += quoteAnsi ? ansiEscape(command[i + 1]) : command[i + 1];
+        // A backslash-newline in double quotes is a line continuation: bash
+        // removes both characters (CORE-2986). In $'...' it is an escaped
+        // newline and stays.
+        if (!(quote === '"' && command[i + 1] === '\n')) token += quoteAnsi ? ansiEscape(command[i + 1]) : command[i + 1];
         i += 1;
       } else {
         token += ch;
@@ -677,6 +680,10 @@ function tokenize(command: string): string[][] {
       continue;
     }
     if (ch === '\\' && i + 1 < command.length) {
+      // A backslash-newline outside quotes is a line continuation: bash removes
+      // both characters, joining the lines into one word (CORE-2986). Keeping
+      // the newline put it inside the target, where it matched no worktree.
+      if (command[i + 1] === '\n') { i += 2; continue; }
       token += command[i + 1];
       hasToken = true;
       i += 2;
@@ -754,6 +761,47 @@ function substitutionPrograms(command: string): string[] {
     i += 1;
   }
   return programs;
+}
+
+/** Process substitutions `<(...)` / `>(...)` outside quotes: the program text
+ * runs as a command, and its output goes to (or comes from) a pipe-like file.
+ * Balanced-paren scan; parens inside quotes in the program may end it early,
+ * which only ever parses less of a program the guard already treats as code. */
+function processSubstitutions(command: string) {
+  const found = [];
+  let quote = null;
+  for (let i = 0; i + 1 < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if ((ch === '<' || ch === '>') && command[i + 1] === '(') {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < command.length; j += 1) {
+        if (command[j] === '(') depth += 1;
+        else if (command[j] === ')') { depth -= 1; if (depth === 0) break; }
+      }
+      if (j < command.length) { found.push({ kind: ch, program: command.slice(i + 2, j), at: i }); i = j; }
+    }
+  }
+  return found;
+}
+
+/** The shell/source name a token list runs with no program of its own (no `-c`,
+ * no script operand): such a command reads its stdin as code. Null otherwise. */
+function bareShellName(tokens: string[]) {
+  const stripped = stripRedirections(tokens);
+  const start = commandIndex(stripped);
+  const name = (stripped[start] ?? '').split('/').pop() ?? '';
+  if (!SHELLS.has(name) && name !== 'source' && name !== '.') return null;
+  const rest = stripped.slice(start + 1);
+  if (SHELLS.has(name) && rest.some(token => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(token))) return null;
+  if (rest.some(token => !token.startsWith('-'))) return null;
+  return name;
 }
 
 /** True when the shell, not the text, decides the path (`$w`, `$(...)`, a glob). */
@@ -1062,7 +1110,23 @@ function trackDirectory(rest: string[], state: ParseState): void {
 
 function operationsFromSegment(raw: string[], depth: number, state: ParseState): RemovalOperation[] {
   const operations: RemovalOperation[] = [];
-  const unfiltered = stripRedirections(raw.filter(token => !SHELL_KEYWORDS.has(token)));
+  const filtered = raw.filter(token => !SHELL_KEYWORDS.has(token));
+  // A here-string `cmd <<< word` feeds word to cmd's stdin. Pull it (and its
+  // glued forms: `bash<<<word`, `cmd <<<word`, a digit fd prefix) out of the
+  // token list before redirections are stripped, which would drop it
+  // (CORE-2986). What the word is -- code, data, or ignored stdin -- depends
+  // on the command that reads it, decided below where the command is known.
+  let hereWord = null;
+  let effectiveRaw = filtered;
+  for (let i = 0; i < filtered.length; i += 1) {
+    const at = filtered[i].indexOf('<<<');
+    if (at < 0) continue;
+    const left = filtered[i].slice(0, at);
+    hereWord = filtered[i].slice(at + 3) || filtered[i + 1] || null;
+    effectiveRaw = [...filtered.slice(0, i), ...(left && !/^\d+$/.test(left) ? [left] : [])];
+    break;
+  }
+  const unfiltered = stripRedirections(effectiveRaw);
 
   // `parallel rm -rf {} ::: a b`: each `:::`-separated group is a command.
   const leading = unfiltered[0] ?? '';
@@ -1213,6 +1277,25 @@ function operationsFromSegment(raw: string[], depth: number, state: ParseState):
   if (/\s/.test(commandName)) {
     operations.push(...removalOperations(commandName, depth + 1, opCwd, state.ctx, state.childEnv));
     return operations;
+  }
+
+  // The here-string word, when the command reads its stdin as a program: a
+  // shell or source with no `-c` and no script operand parses it as shell
+  // code; an interpreter with no `-c`/`-e` flag and no script operand runs it
+  // as its own language, so a word naming a dangerous removal of an unknown
+  // target blocks (CORE-2986). Any other reader (cat, echo, a message flag,
+  // a `-c` program that ignores stdin) makes the word data or ignored.
+  if (hereWord !== null) {
+    const hasOperand = rest.some(token => !token.startsWith('-'));
+    if (SHELLS.has(name) || name === 'source' || name === '.') {
+      const hasC = SHELLS.has(name) && rest.some(token => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(token));
+      if (!hasC && !hasOperand) operations.push(...removalOperations(hereWord, depth + 1, opCwd, state.ctx, state.childEnv));
+    } else {
+      const interp = name.replace(/[0-9.]+$/, '');
+      if (DATA_READERS.has(interp) && interp !== 'cat' && interp !== 'tee'
+        && !rest.some(token => token === '--eval' || /^-[a-zA-Z]*[ceEr][a-zA-Z]*$/.test(token)) && !hasOperand
+        && namesDangerousRemoval(hereWord)) record('rm', []);
+    }
   }
 
   if (SHELLS.has(name) || name === 'eval') {
@@ -1747,6 +1830,19 @@ export function removalOperations(
   if (bailed && operations.length === 0 && namesDangerousRemoval(String(text)) && !allSegmentsMessage(text)) operations.push(unknownRemoval(text, cwd));
   for (const program of substitutionPrograms(text)) {
     operations.push(...removalOperations(program, depth + 1, cwd, context, state.childEnv));
+  }
+  // A process substitution runs its program (parsed above), and when a shell
+  // with no program of its own reads it -- `source <(...)`, `bash < <(...)`,
+  // `tee >(bash)` -- the program's output is shell code whose text the guard
+  // cannot see: unknown, and unknown blocks (CORE-2986).
+  for (const sub of processSubstitutions(text)) {
+    const inner = removalOperations(sub.program, depth + 1, cwd, context, state.childEnv);
+    operations.push(...inner);
+    const before = tokenize(text.slice(0, sub.at));
+    const outerShell = sub.kind === '<' ? bareShellName(before[before.length - 1] ?? []) : null;
+    const programSegments = tokenize(sub.program);
+    const innerShell = bareShellName(programSegments[0] ?? []);
+    if ((outerShell !== null || innerShell !== null) && inner.length === 0) operations.push(unknownRemoval(sub.program, cwd));
   }
   return operations;
 }
