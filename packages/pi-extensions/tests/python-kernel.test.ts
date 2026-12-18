@@ -1251,6 +1251,10 @@ describe("python-kernel per-cwd mount from canonical selection (CORE-2511 merge)
 });
 
 describe("python-kernel envOverlay (SPECIALISTS-4487)", () => {
+  test("exports the env-overlay capability marker hosts gate on", () => {
+    expect((extension as any).PYTHON_KERNEL_ENV_OVERLAY_SUPPORT).toBe(true);
+  });
+
   const HOLDER = "XTRM_TEST_4487_HOLDER";
   const DELETE_ME = "XTRM_TEST_4487_DELETE_ME";
 
@@ -1260,7 +1264,7 @@ describe("python-kernel envOverlay (SPECIALISTS-4487)", () => {
     const prevDelete = process.env[DELETE_ME];
     process.env[HOLDER] = "dispatcher-host";
     process.env[DELETE_ME] = "host-only";
-    const a = new PythonKernel(fx.dir, () => {}, { envOverlay: { [HOLDER]: "activation-a", [DELETE_ME]: undefined } });
+    const a = new PythonKernel(fx.dir, () => {}, { envOverlay: { [HOLDER]: "activation-a", [DELETE_ME]: undefined, PI_KERNEL_TMP: "overlay-must-not-win" } });
     const b = new PythonKernel(fx.dir, () => {}, { envOverlay: { [HOLDER]: "activation-b", [DELETE_ME]: undefined } });
     try {
       const code = `(__import__("os").environ.get("${HOLDER}"), __import__("os").environ.get("${DELETE_ME}"))`;
@@ -1268,6 +1272,10 @@ describe("python-kernel envOverlay (SPECIALISTS-4487)", () => {
       expect(ra.error).toBeNull();
       expect(rb.error).toBeNull();
       expect(ra.stdout.trim()).toBe("('activation-a', None)");
+      // Ordering: extension-owned vars apply AFTER the overlay, so the
+      // kernel's own PI_KERNEL_TMP (a real temp dir) wins over the overlay.
+      const ordering = await a.runCell(`__import__("os").environ.get("PI_KERNEL_TMP") != "overlay-must-not-win"`, false);
+      expect(ordering.stdout.trim()).toBe("True");
       expect(rb.stdout.trim()).toBe("('activation-b', None)");
     } finally {
       a.kill();

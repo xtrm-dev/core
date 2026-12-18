@@ -702,7 +702,7 @@ export class PythonKernel {
 		skills: SkillModule[] = [],
 		skPackagePath: string | null = null,
 	) {
-		this.envOverlay = options.envOverlay ?? {};
+		this.envOverlay = { ...(options.envOverlay ?? {}) };
 		this.pythonBin = options.pythonBin ?? DEFAULT_PYTHON_BIN;
 		this.cellTimeoutMs = options.cellTimeoutMs ?? DEFAULT_CELL_TIMEOUT_MS;
 		this.startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
@@ -733,7 +733,7 @@ export class PythonKernel {
 		// Session env overlay (SPECIALISTS-4487): identity keys win over the host
 		// env; `undefined` deletes a key the session must not inherit. Applied
 		// before the extension-owned skill/kernel vars below.
-		const spawnEnv: Record<string, string> = { ...process.env };
+		const spawnEnv: NodeJS.ProcessEnv = { ...process.env };
 		for (const [key, value] of Object.entries(this.envOverlay)) {
 			if (value === undefined) delete spawnEnv[key];
 			else spawnEnv[key] = value;
