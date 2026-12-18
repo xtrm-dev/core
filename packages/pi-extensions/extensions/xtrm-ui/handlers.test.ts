@@ -39,6 +39,7 @@ const xtrmUiExtension = (await import("./index.ts")).default;
 const { createPatchedUpdateContent } = await import("./index.ts");
 const { buildThinkingRecap } = await import("./index.ts");
 const { createThinkingPreviewInstallState } = await import("./index.ts");
+const { createRetryFailureWarner } = await import("./index.ts");
 const { carrierThinkingRow, INDENT_ANCHOR } = await import("./index.ts");
 const { setActivePrefsSnapshotForTests, DEFAULT_PREFS } = await import("./index.ts");
 
@@ -405,6 +406,40 @@ describe("xtrm-ui presentation-only boundary", () => {
     // Subsequent session starts no-op; no double patch install.
     await state.ensureInstalled();
     expect(attempts).toBe(2);
+  });
+
+  test("retry-failure warning goes through notify in a TUI, never raw stderr, and only once", () => {
+    // A raw stderr write inside the Pi TUI process paints over the
+    // differential render and strands the line above the editor — the same
+    // defect class as the specialists loader warnings. With a UI the
+    // warner must use the notify sink; without one (headless) stderr stays
+    // the fallback. Either way: exactly once per warner.
+    const warner = createRetryFailureWarner();
+    const notified: string[] = [];
+    const stderrLines: string[] = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown) => { stderrLines.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    try {
+      warner(new Error("Theme not initialized"), "thinking-preview", (line) => { notified.push(line); });
+      warner(new Error("Theme not initialized"), "thinking-preview", (line) => { notified.push(line); });
+      expect(notified).toHaveLength(1);
+      expect(notified[0]).toContain("[xtrm-ui] thinking-preview install still failing at session_start: Theme not initialized");
+      expect(stderrLines).toEqual([]);
+
+      // A throwing notify falls through to stderr instead of losing the signal.
+      const fallback = createRetryFailureWarner();
+      fallback(new Error("boom"), "external-tool-frame", () => { throw new Error("ui gone"); });
+      expect(stderrLines).toHaveLength(1);
+      expect(stderrLines[0]).toContain("[xtrm-ui] external-tool-frame install still failing at session_start: boom");
+
+      // No notify sink (headless): stderr, once.
+      const headless = createRetryFailureWarner();
+      headless(new Error("boom"), "thinking-preview");
+      headless(new Error("boom"), "thinking-preview");
+      expect(stderrLines).toHaveLength(2);
+    } finally {
+      process.stderr.write = originalWrite;
+    }
   });
 
   test("first message with thinking renders collapsed row once install completes (xtrm-3tus9)", async () => {
