@@ -32,7 +32,9 @@ export function parseMergeReadyConfig(raw: string): MergeReadyConfig | null {
     const expected = (data as { expectedSkips?: unknown }).expectedSkips;
     if (expected === undefined) return { expectedSkips: {} };
     if (expected === null || typeof expected !== 'object' || Array.isArray(expected)) return null;
-    const expectedSkips: Record<string, string[]> = {};
+    // Null-prototype: a branch named `__proto__` must land as an own key,
+    // not through the Object.prototype setter (CORE-2990).
+    const expectedSkips: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
     for (const [branch, names] of Object.entries(expected as Record<string, unknown>)) {
         if (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || name.trim() === '')) return null;
         expectedSkips[branch] = names.slice() as string[];
@@ -40,10 +42,15 @@ export function parseMergeReadyConfig(raw: string): MergeReadyConfig | null {
     return { expectedSkips };
 }
 
-/** The expected-skip names declared for one base branch; empty when absent or invalid. */
+/** The expected-skip names declared for one base branch; empty when absent or invalid. Never throws. */
 export function expectedSkipsForBranch(config: MergeReadyConfig | null, branch: string): Set<string> {
     if (!config) return new Set();
-    return new Set(config.expectedSkips[branch] ?? []);
+    // Own-key lookup only (CORE-2990): on a plain object, `constructor` /
+    // `toString` / `__proto__` resolve through the prototype chain, and
+    // `new Set(<function>)` throws, breaking the never-throws contract.
+    if (!Object.hasOwn(config.expectedSkips, branch)) return new Set();
+    const names = config.expectedSkips[branch];
+    return new Set(Array.isArray(names) ? names : []);
 }
 
 /**

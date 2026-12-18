@@ -55,6 +55,9 @@ import {
     reviewReceiptArgs,
     sha12,
     expectedModelForReview,
+    modelMismatchRefusal,
+    parseHeaderLine,
+    reviewModelsAgree,
     ReviewRefused,
     type ReviewVerdict,
 } from '../core/review-posting.js';
@@ -509,6 +512,14 @@ export function createIdentityCommand(): Command {
                 expectedModel = expectedModelForReview(opts, process.env);
             } catch (error) {
                 fail((error as Error).message);
+            }
+            // CORE-2990: a body line 1 that disagrees with the session model
+            // (a subagent inherits its parent session's $PI_MODEL) refuses
+            // here, before any token is minted, with the accepted value and
+            // $XTRM_REVIEW_MODEL named — never a bare rc=1 at the App.
+            const bodyHeader = parseHeaderLine(body);
+            if (bodyHeader && !reviewModelsAgree(expectedModel, bodyHeader.model)) {
+                fail(modelMismatchRefusal(expectedModel, bodyHeader.model));
             }
             let token: string;
             try {
