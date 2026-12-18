@@ -421,6 +421,15 @@ export interface CellResult {
 export interface PythonKernelOptions {
 	/** Interpreter binary; default "python3" (must be on PATH). */
 	pythonBin?: string;
+	/**
+	 * Per-spawn env overlay applied over `process.env` when the interpreter
+	 * starts (SPECIALISTS-4487): a host that runs many sessions in one process
+	 * passes the SESSION's identity env here so kernel subprocesses carry this
+	 * session's identity, not the host dispatcher's. `undefined` values DELETE
+	 * the key from the spawn env. Unset (plain pi sessions): the kernel inherits
+	 * the host env unchanged. Skill-mount vars are applied after the overlay.
+	 */
+	envOverlay?: Record<string, string | undefined>;
 	/** Per-cell timeout; default 120s. */
 	cellTimeoutMs?: number;
 	/** Driver-ready timeout; default 10s. */
@@ -669,6 +678,7 @@ export class PythonKernel {
 	private stderrBuf = "";
 	private crashed = false;
 	private lastSpawnError: string | undefined;
+	private readonly envOverlay: Record<string, string | undefined>;
 	private readonly pythonBin: string;
 	private readonly cellTimeoutMs: number;
 	private readonly startTimeoutMs: number;
@@ -683,6 +693,7 @@ export class PythonKernel {
 		skills: SkillModule[] = [],
 		skPackagePath: string | null = null,
 	) {
+		this.envOverlay = options.envOverlay ?? {};
 		this.pythonBin = options.pythonBin ?? DEFAULT_PYTHON_BIN;
 		this.cellTimeoutMs = options.cellTimeoutMs ?? DEFAULT_CELL_TIMEOUT_MS;
 		this.startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
@@ -710,10 +721,18 @@ export class PythonKernel {
 		this.crashed = false;
 		this.nextSeq = 1;
 
+		// Session env overlay (SPECIALISTS-4487): identity keys win over the host
+		// env; `undefined` deletes a key the session must not inherit. Applied
+		// before the extension-owned skill/kernel vars below.
+		const spawnEnv: Record<string, string> = { ...process.env };
+		for (const [key, value] of Object.entries(this.envOverlay)) {
+			if (value === undefined) delete spawnEnv[key];
+			else spawnEnv[key] = value;
+		}
 		const proc = spawn(this.pythonBin, ["-u", driverPath], {
 			cwd: this.cwd,
 			env: {
-				...process.env,
+				...spawnEnv,
 				...(this.skills.length > 0
 					? {
 							// skillbridge: mount roots on sys.path and pre-import modules into _ns.
@@ -946,6 +965,13 @@ export type KernelFactory = (cwd: string, sessionId: string) => PythonKernel;
 export interface PythonKernelExtensionOptions {
 	kernelFactory?: KernelFactory;
 	/**
+	 * Env overlay for every kernel this factory instance spawns
+	 * (SPECIALISTS-4487). One factory instance serves one session in the
+	 * native host's inline loading, so the overlay is that session's identity
+	 * env. Ignored when a custom `kernelFactory` replaces construction.
+	 */
+	envOverlay?: Record<string, string | undefined>;
+	/**
 	 * audit seam (xtrm-h7uwi.3): enable the mutation policy hook. Off by
 	 * default — convention-first, no enforcement ships until the hook has
 	 * proven itself. When on, audit entries whose path lies outside the
@@ -999,7 +1025,7 @@ export default function pythonKernelExtension(pi: ExtensionAPI, opts: PythonKern
 			return kernel;
 		}
 		const [selection, skPath] = await Promise.all([selectPythonBackedSkills(cwd), resolveSkPathFor(cwd)]);
-		const kernel = new PythonKernel(cwd, () => {}, {}, selection, skPath);
+		const kernel = new PythonKernel(cwd, () => {}, { envOverlay: opts.envOverlay }, selection, skPath);
 		kernels.set(sessionId, { kernel, cwd, factoryMade: false });
 		return kernel;
 	}
