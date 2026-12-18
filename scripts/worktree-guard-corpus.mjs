@@ -587,8 +587,19 @@ export function buildCorpus(paths) {
   add('cp-then-run', `cp ${script} ${outside}/runme && chmod +x ${outside}/runme && ${outside}/runme`, 'BLOCK', 'the same write-then-run through cp (CORE-2969)');
   add('install-then-glob-run', `install -m 755 ${script} ${outside}/runme && ${outside}/runm?`, 'BLOCK', 'a glob run of the installed file reads through its source (CORE-2969)');
 
+  // --- CORE-2988 review F1/F3: a message heredoc is data only for the segment
+  // that owns it and only when no unquoted substitution runs first; a written
+  // file run by a dot-segment or post-cd relative path is consumed. ---
+  add('msg-unquoted-substitution', heredoc('git commit -F - <<EOF', [`$(rm -rf ${live})`]), 'BLOCK', 'an unquoted message heredoc expands the substitution before git reads it (F1)');
+  add('msg-cat-backtick-unquoted', 'git commit -m "$(cat <<EOF\n`rm -rf ' + live + '`\nEOF\n)"', 'BLOCK', 'a backtick in an unquoted captured body runs before the message (F1)');
+  add('msg-then-bash-heredoc', heredoc('git commit -F - ; bash <<EOF', [`rm -rf ${live}`]), 'BLOCK', 'the heredoc belongs to the bash segment, not the earlier git segment (F1)');
+  add('msg-pipe-bash-heredoc', heredoc('git commit -F - | bash <<EOF', [`rm -rf ${live}`]), 'BLOCK', 'the same through a pipe (F1)');
+  add('msg-quoted-substitution', heredoc("git commit -F - <<'EOF'", [`$(rm -rf ${live})`]), 'ALLOW', 'a quoted message heredoc body is literal text (F1)');
+  add('file-run-dotsegment', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `${outside}/./runme`].join('\n'), 'BLOCK', 'a dot-segment run of the written file is consumption (F3)');
+  add('file-run-relative-after-cd', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `cd ${outside} && ./runme`].join('\n'), 'BLOCK', 'a relative run after a cd to its directory is consumption (F3)');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 310;
+export const CORPUS_CASE_COUNT = 317;

@@ -1193,13 +1193,39 @@ function messageCommandWords(words) {
  * / `gh ... --body "$(cat <<EOF"` captures a cat/tee body into the message. The
  * body is data in every case (CORE-2988). */
 function messageHeredoc(prefix) {
-  const sub = /\$\(\s*(cat|tee)\b|`\s*(cat|tee)\b/.exec(prefix);
-  if (sub) return messageCommandWords(prefixWords(prefix.slice(0, sub.index)));
-  const words = prefixWords(prefix);
+  // Only the last command segment owns the heredoc: `git commit -F - ; bash
+  // <<EOF` feeds bash, not git, so a flat scan of the whole prefix must not
+  // credit the earlier segment's message flag (CORE-2988 review F1).
+  const segments = tokenize(prefix);
+  const words = stripRedirections(segments[segments.length - 1] ?? []).map(token => token.replace(/^["']|["']$/g, ''));
+  const subAt = words.findIndex(word => /^\$\((cat|tee)\b/.test(word) || /^`(cat|tee)\b/.test(word));
+  if (subAt >= 0) return messageCommandWords(words.slice(0, subAt));
   const flagAt = words.findIndex(word => word === '-F' || word === '--file' || word === '--file=-' || word === '-F-' || word === '--body-file' || word === '--body-file=-');
   if (flagAt < 0) return false;
   const joined = words[flagAt].endsWith('=-') || words[flagAt].endsWith('F-');
   return (joined || words[flagAt + 1] === '-') && messageCommandWords(words);
+}
+
+/** The text after the last top-level `;`, `&` or `|` (outside quotes and
+ * substitutions): the command segment a `$(cat <<EOF` opener belongs to. */
+function lastSegmentText(text) {
+  let quote = null;
+  let depth = 0;
+  let cut = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '$' && text[i + 1] === '(') { depth += 1; i += 1; continue; }
+    if (ch === '(' && depth > 0) depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
+    else if (depth === 0 && (ch === ';' || ch === '&' || ch === '|')) cut = i + 1;
+  }
+  return text.slice(cut);
 }
 
 /** A `$(cat <<EOF` opener inside a double-quoted message argument: the quote
@@ -1208,7 +1234,7 @@ function messageHeredoc(prefix) {
 function messageSubstitutionOpener(line) {
   const match = /\$\(\s*(cat|tee)\b[^<\n]*?<<(-)?[ \t]*(['"]?)([A-Za-z0-9_-]+)\3|`\s*(cat|tee)\b[^<\n]*?<<(-)?[ \t]*(['"]?)([A-Za-z0-9_-]+)\7/.exec(line);
   if (!match) return null;
-  if (!messageCommandWords(prefixWords(line.slice(0, match.index)))) return null;
+  if (!messageCommandWords(prefixWords(lastSegmentText(line.slice(0, match.index))))) return null;
   const delimiter = match[4] ?? match[8];
   const quoted = (match[3] ?? match[7] ?? '') !== '';
   const at = line.indexOf('<<', match.index);
@@ -1250,19 +1276,58 @@ function shellReadsBody(prefix) {
 function fileConsumed(names, lines, openerLine, inBody) {
   if (names.length === 0) return false;
   const outsideLines = lines.filter((_, index) => index !== openerLine && !inBody.has(index));
-  const tokens = tokenize(outsideLines.join('\n')).flat();
-  const messageFlag = token => token === '-F' || token === '--file' || token === '--body-file';
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i];
-    if (messageFlag(tokens[i - 1] ?? '') || /^--(file|body-file)=/.test(token) || /^-F.+/.test(token)) {
-      if (names.some(name => token === name || token.endsWith(`=${name}`) || token.slice(token.startsWith('-F') ? 2 : 0) === name)) continue;
+  // Dot segments and a relative run after a literal `cd` name the same file
+  // (`/tmp/./note`, `cd /tmp; ./note`): resolve `.`/`..` lexically and track
+  // absolute `cd` targets through the outside segments (CORE-2988 review F3).
+  const normalize = value => {
+    const absolute = value.startsWith('/');
+    const parts = [];
+    for (const part of value.split('/')) {
+      if (part === '' || part === '.') continue;
+      if (part === '..') {
+        if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop();
+        else if (!absolute) parts.push('..');
+        continue;
+      }
+      parts.push(part);
     }
-    for (const name of names) {
-      if (token === name) return true;
-      if ((token.includes('*') || token.includes('?')) && (globMatch(token, name) || globMatch(token.split('/').pop() ?? token, name.split('/').pop() ?? name))) return true;
+    return (absolute ? '/' : '') + parts.join('/');
+  };
+  const base = name => (name.split('/').pop() ?? name);
+  const RUNNERS = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh', 'source', '.', 'eval', 'env', 'sudo', 'xargs']);
+  const tokens = [];
+  let dir = null;
+  for (const segment of tokenize(outsideLines.join('\n'))) {
+    const segTokens = stripRedirections(segment.filter(token => !SHELL_KEYWORDS.has(token)));
+    const start = commandIndex(segTokens);
+    const cmdBase = (segTokens[start] ?? '').split('/').pop() ?? '';
+    for (let i = 0; i < segTokens.length; i += 1) {
+      const token = segTokens[i];
+      tokens.push(token);
+      const prev = (segTokens[i - 1] ?? '').split('/').pop() ?? '';
+      const messageUse = (i > start && (segTokens[i - 1] === '-F' || segTokens[i - 1] === '--file' || segTokens[i - 1] === '--body-file'))
+        || /^--(file|body-file)=/.test(token) || /^-F.+/.test(token);
+      if (messageUse && names.some(name => token === name || token.endsWith(`=${name}`) || token.slice(token.startsWith('-F') ? 2 : 0) === name)) continue;
+      // A resolved (dot-segment / after-cd) match counts where the file would
+      // run: command position or behind a runner. An exact token anywhere
+      // counts as before, as does a glob anywhere.
+      const runnable = i === start || RUNNERS.has(prev);
+      for (const name of names) {
+        if (token === name) return true;
+        if (runnable) {
+          if (normalize(token) === normalize(name)) return true;
+          if (dir !== null && !token.startsWith('/') && normalize(`${dir}/${token}`) === normalize(name)) return true;
+        }
+        if ((token.includes('*') || token.includes('?')) && (globMatch(token, name) || globMatch(token.split('/').pop() ?? token, base(name)))) return true;
+      }
+    }
+    if (cmdBase === 'cd' || cmdBase === 'pushd') {
+      const target = segTokens.slice(start + 1).find(token => !token.startsWith('-'));
+      if (!target || target === '-') dir = null;
+      else if (target.startsWith('/')) dir = normalize(target);
+      else dir = dir !== null ? normalize(`${dir}/${target}`) : null;
     }
   }
-  const base = name => (name.split('/').pop() ?? name);
   const wordIs = word => (token => base(token) === word);
   if (names.some(name => ['Makefile', 'makefile', 'GNUmakefile'].includes(base(name))) && tokens.some(wordIs('make'))) return true;
   if (names.some(name => name.includes('/.git/hooks/'))) {
@@ -1331,8 +1396,12 @@ function splitDataHeredocs(command, bodyHasRemoval) {
     // run or sourced there, and its body is then a program. A message file
     // (`git commit -F F`) is consumed as text, not as a program (CORE-2988).
     const written = heredoc.plain !== null && fileConsumed(heredoc.plain.names, lines, heredoc.line, inBody);
-    // A body handed to git/gh as a message is data whatever it names.
-    const message = body.length > 0 && messageHeredoc(heredoc.opener.prefix);
+    // A body handed to git/gh as a message is data whatever it names -- unless
+    // the delimiter is unquoted and the body carries a substitution the shell
+    // expands (and runs) before git ever reads it (CORE-2988 review F1). The
+    // same quoted-or-no-substitution rule as copierFile below.
+    const message = body.length > 0 && messageHeredoc(heredoc.opener.prefix)
+      && (heredoc.opener.quoted || (!text.includes('$(') && !text.includes('`')));
     // A cat/tee body copied into a file nothing runs is data even when its prose
     // names a removal (CORE-2988), unless an unquoted delimiter lets the shell
     // expand a substitution in it before the copy.
