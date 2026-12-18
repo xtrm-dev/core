@@ -418,6 +418,15 @@ export interface CellResult {
 	full_output_path?: string | null;
 }
 
+/**
+ * Capability marker (SPECIALISTS-4487): true when this build's kernel honours
+ * `envOverlay`. Hosts that load the factory inline check this export before
+ * trusting the overlay — an older installed build ignores the option and
+ * spawns from the host env, which must stay a VISIBLE fallback (warning), not
+ * a silent one.
+ */
+export const PYTHON_KERNEL_ENV_OVERLAY_SUPPORT = true;
+
 export interface PythonKernelOptions {
 	/** Interpreter binary; default "python3" (must be on PATH). */
 	pythonBin?: string;
