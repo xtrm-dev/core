@@ -572,8 +572,23 @@ export function buildCorpus(paths) {
   add('procsub-diff', `diff <(echo a) <(echo b)`, 'ALLOW', 'diff reads both process substitutions as data (CORE-2986)');
   add('procsub-tee-bash', `echo x | tee >(bash)`, 'BLOCK', 'a bare shell as a process-substitution sink reads its stdin as code: unknown (CORE-2986)');
 
+  // --- CORE-2969: extglob and install -m (here-strings landed in CORE-2986) --
+  add('extglob-at', `shopt -s extglob; rm -rf ${worktrees}/@(w)`, 'BLOCK', 'an extglob @(w) matches the live tree (CORE-2969)');
+  add('extglob-not', `shopt -s extglob; rm -rf ${worktrees}/!(zz)`, 'BLOCK', 'extglob !(zz) includes the live tree (CORE-2969)');
+  add('extglob-plus', `shopt -s extglob; rm -rf ${worktrees}/+(w)`, 'BLOCK', 'the same through +(w) (CORE-2969)');
+  add('extglob-at-alt', `shopt -s extglob; rm -rf ${worktrees}/@(zz|w)`, 'BLOCK', 'an extglob alternative list naming the live tree (CORE-2969)');
+  add('extglob-git-remove', `shopt -s extglob; git worktree remove ${worktrees}/@(w)`, 'BLOCK', 'an extglob target through git worktree remove (CORE-2969)');
+  add('extglob-echo', `shopt -s extglob; echo ${worktrees}/@(w)`, 'ALLOW', 'echo of an extglob removes nothing (CORE-2969)');
+  add('install-m-then-run', `install -m 755 ${script} ${outside}/runme && ${outside}/runme`, 'BLOCK', 'install writes the script where the next command runs it (CORE-2969)');
+  add('install-m-joined-then-run', `install -m755 ${script} ${outside}/runme && ${outside}/runme`, 'BLOCK', 'the joined -m755 form (CORE-2969)');
+  add('install-then-bash', `install -m 755 ${script} ${outside}/runme && bash ${outside}/runme`, 'BLOCK', 'bash runs the installed file (CORE-2969)');
+  add('install-then-source', `install -m 755 ${script} ${outside}/runme; source ${outside}/runme`, 'BLOCK', 'source runs the installed file (CORE-2969)');
+  add('install-no-run', `install -m 755 ${script} ${outside}/runme`, 'ALLOW', 'install alone removes nothing (CORE-2969)');
+  add('cp-then-run', `cp ${script} ${outside}/runme && chmod +x ${outside}/runme && ${outside}/runme`, 'BLOCK', 'the same write-then-run through cp (CORE-2969)');
+  add('install-then-glob-run', `install -m 755 ${script} ${outside}/runme && ${outside}/runm?`, 'BLOCK', 'a glob run of the installed file reads through its source (CORE-2969)');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 297;
+export const CORPUS_CASE_COUNT = 310;

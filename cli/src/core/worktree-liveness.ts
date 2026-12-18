@@ -479,6 +479,8 @@ interface ParseState {
     env: NodeJS.ProcessEnv;
     /** What a nested program (shell, script, find -exec) sees. */
     childEnv: NodeJS.ProcessEnv;
+    /** Files an install/cp earlier in this command writes: dest -> source (CORE-2969). */
+    installed?: Map<string, string>;
 }
 
 type RecordOperation = (
@@ -668,6 +670,20 @@ function tokenize(command: string): string[][] {
       i += 1;
       continue;
     }
+    // An extglob group `@(...)`, `!(...)`, `+(...)`, `?(...)`, `*(...)` glued to
+    // a path is one word, not a subshell: splitting at the paren truncated the
+    // target to a junk literal (`.../worktrees/@`) that matched no worktree
+    // (CORE-2969). A bare `!` is subshell negation (`!(cmd)`), not a pattern,
+    // so the glue needs a path or a longer word before the operator.
+    if (ch === '(' && hasToken && /[?*+@!]$/.test(token) && token.length > 1) {
+      let depth = 0;
+      let j = i;
+      for (; j < command.length; j += 1) {
+        if (command[j] === '(') depth += 1;
+        else if (command[j] === ')') { depth -= 1; if (depth === 0) break; }
+      }
+      if (j < command.length) { token += command.slice(i, j + 1); i = j + 1; continue; }
+    }
     if (ch === '\n' || ch === ';' || ch === '|' || ch === '&' || ch === '(' || ch === ')') {
       pushSegment();
       i += 1;
@@ -781,7 +797,10 @@ function bareShellName(tokens: string[]) {
 /** True when the shell, not the text, decides the path (`$w`, `$(...)`, a glob). */
 export function targetIsUnresolved(target: string | undefined): boolean {
   if (!target) return true;
-  return /[$`*?[\]{}~]/.test(target);
+  // An extglob group, and the single-char operator a split left as the whole
+  // final component (`.../worktrees/@` from `@(w)` before the tokenizer glued
+  // it), are paths the shell decides (CORE-2969).
+  return /[$`*?[\]{}~]/.test(target) || /[?*+@!]\(/.test(target) || /(?:^|\/)\[@!+]/.test(target);
 }
 
 /** The bound of a target the shell expands: the directory of its complete
@@ -805,7 +824,7 @@ export function globBoundDir(target: string, cwd: string | null): string | null 
 
 export function targetBound(target: string | undefined, cwd: string | null): string | null {
   if (!target) return cwd ?? null;
-  const unresolvedAt = target.search(/[$`*?[\]{}~]/);
+  const unresolvedAt = target.search(/[$`*?[\]{}~]|[?*+@!]\(|(?:^|\/)\[@!+]/);
   if (unresolvedAt === 0) return null;
   const literal = unresolvedAt < 0 ? target : target.slice(0, unresolvedAt);
   const base = /\/$/.test(literal) ? literal : literal.slice(0, literal.lastIndexOf('/') + 1);
@@ -1028,11 +1047,20 @@ function readScriptProgram(
     operations: RemovalOperation[],
 ): string | null {
   const path = localScript(expandHome(token), cwd);
-  if (!path) return null;
+  if (!path) {
+    const source = installedSourceFor(token, cwd, state);
+    return source !== null ? readScriptProgram(source, cwd, state, operations) : null;
+  }
   if (state.ctx.visited.has(path)) return null;
   state.ctx.visited.add(path);
   const program = readScript(path);
-  if (program === null) return null;
+  if (program === null) {
+    // The file does not exist yet because this command writes it first
+    // (`install -m 755 src dst && dst`, `cp src dst && dst`): read the source
+    // it is copied from (CORE-2969).
+    const source = installedSourceFor(token, cwd, state);
+    return source !== null ? readScriptProgram(source, cwd, state, operations) : null;
+  }
   if (Date.now() > state.ctx.deadline) {
     state.ctx.unchecked = (state.ctx.unchecked ?? 0) + 1;
     if (!state.ctx.expired) {
@@ -1053,6 +1081,61 @@ function readScriptProgram(
     return null;
   }
   return program;
+}
+
+/** The source path an earlier `install`/`cp` in this command writes to the
+ * token's path, or null. A glob token matches the written path it could name. */
+function installedSourceFor(token: string | undefined, cwd: string | null, state: ParseState): string | null {
+  const installed = state.installed;
+  if (!installed || installed.size === 0) return null;
+  if (!token) return null;
+  const expanded = expandHome(token);
+  if (!expanded) return null;
+  const absolute = expanded.startsWith('/') ? expanded : (cwd ? resolve(cwd, expanded) : expanded);
+  for (const [dest, source] of installed) {
+    if (absolute === dest) return source;
+    if ((absolute.includes('*') || absolute.includes('?')) && globMatch(absolute, dest)) return source;
+  }
+  return null;
+}
+
+/** Record what an `install` or `cp` writes, so a later run of the destination
+ * in the same command is read through its source (CORE-2969). Flag values are
+ * skipped in their separate and joined forms; `-t DIR` names the directory. */
+function recordInstall(name: string, rest: string[], cwd: string | null, state: ParseState): void {
+  const operands = [];
+  let targetDir = null;
+  let isDirectory = false;
+  for (let i = 0; i < rest.length; i += 1) {
+    const token = rest[i];
+    if (token === '--') { operands.push(...rest.slice(i + 1)); break; }
+    if (name === 'install' && (token === '-d' || token === '--directory')) { isDirectory = true; continue; }
+    if (token === '-t' || token === '--target-directory') { targetDir = rest[i + 1] ?? null; i += 1; continue; }
+    const dirJoined: RegExpExecArray | null = /^-([a-zA-Z]*t)(.+)$/.exec(token);
+    if (dirJoined && !token.startsWith('--')) { targetDir = dirJoined[2]; continue; }
+    if (token.startsWith('--target-directory=')) { targetDir = token.slice('--target-directory='.length); continue; }
+    if (/^--(mode|owner|group)=/.test(token)) continue;
+    if (/^--(mode|owner|group)$/.test(token)) { i += 1; continue; }
+    if (/^-[a-zA-Z]*[mog][a-zA-Z]*$/.test(token) && token.length === 2) { i += 1; continue; }
+    if (token.startsWith('-')) continue;
+    operands.push(token);
+  }
+  if (isDirectory || operands.length === 0) return;
+  const resolvePath = (value: string): string => {
+    const expanded = expandHome(value) ?? value;
+    return expanded.startsWith('/') ? expanded : (cwd ? resolve(cwd, expanded) : expanded);
+  };
+  const base = (value: string): string => (value.split('/').pop() ?? value);
+  state.installed ??= new Map();
+  if (targetDir !== null) {
+    for (const source of operands) state.installed.set(resolvePath(`${targetDir}/${base(source)}`), resolvePath(source));
+    return;
+  }
+  if (operands.length === 1) return;
+  const dest = operands[operands.length - 1];
+  const sources = operands.slice(0, -1);
+  if (sources.length === 1) state.installed.set(resolvePath(dest), resolvePath(sources[0]));
+  else for (const source of sources) state.installed.set(resolvePath(`${dest}/${base(source)}`), resolvePath(source));
 }
 
 function localScript(token: string | undefined, cwd: string | null): string | null {
@@ -1220,6 +1303,8 @@ function operationsFromSegment(raw: string[], depth: number, state: ParseState):
   const record: RecordOperation = (kind, targets, extra = {}, at = opCwd) => {
     operations.push({ kind, targets: targets.map(target => expandHome(target, state.env) ?? target), raw: raw.join(' '), cwd: at, ...extra });
   };
+
+  if (name === 'install' || name === 'cp') recordInstall(name, rest, opCwd, state);
 
   if (name === 'cd' || name === 'pushd') {
     trackDirectory(rest, state);
