@@ -27,6 +27,13 @@ vi.mock("@earendil-works/pi-coding-agent", () => {
     createLsTool: () => tool("ls"),
     createReadTool: () => tool("read"),
     createWriteTool: () => tool("write"),
+    // CORE-3000: xtrm-ui switched to the ToolDefinition factories.
+    createEditToolDefinition: () => tool("edit"),
+    createFindToolDefinition: () => tool("find"),
+    createGrepToolDefinition: () => tool("grep"),
+    createLsToolDefinition: () => tool("ls"),
+    createReadToolDefinition: () => tool("read"),
+    createWriteToolDefinition: () => tool("write"),
   };
 });
 

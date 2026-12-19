@@ -368,6 +368,48 @@ export function expectedModelForReview(opts: { model?: string }, env: NodeJS.Pro
     return model;
 }
 
+const MODEL_FAMILIES = ['sonnet', 'opus', 'haiku'] as const;
+
+/** Lowercased alphanumeric tokens, provider prefix (`deepseek/`) and a leading `claude` dropped. */
+function modelTokens(model: string): string[] {
+    const rest = model.trim().toLowerCase().split('/').slice(1).join('/') || model.trim().toLowerCase();
+    const tokens = rest.replace(/[^a-z0-9.]+/g, ' ').split(/\s+/).filter(Boolean);
+    return tokens[0] === 'claude' ? tokens.slice(1) : tokens;
+}
+
+/** Version numbers after a family token, flattened (`5-5` and `5.5` agree). */
+function familyOf(tokens: string[]): { family: string; version: string[] } | null {
+    const index = tokens.findIndex((t) => (MODEL_FAMILIES as readonly string[]).includes(t));
+    if (index < 0) return null;
+    const version = tokens.slice(index + 1)
+        .flatMap((t) => t.replace(/^v/, '').split('.'))
+        .filter((t) => /^\d+$/.test(t));
+    return { family: tokens[index], version };
+}
+
+/**
+ * Whether a session/expected model and line 1's model name the same model
+ * (CORE-2990). Exact spellings agree case-insensitively, and a short family
+ * alias (`sonnet`) agrees with a spelled-out version (`Sonnet 5.5`,
+ * `claude-sonnet-5-5`) when neither side carries a conflicting version.
+ * Different families and conflicting versions still refuse: fail closed.
+ */
+export function reviewModelsAgree(expected: string, actual: string): boolean {
+    const a = modelTokens(expected);
+    const b = modelTokens(actual);
+    if (a.join(' ') === b.join(' ')) return true;
+    const fa = familyOf(a);
+    const fb = familyOf(b);
+    if (!fa || !fb || fa.family !== fb.family) return false;
+    const [short, long] = fa.version.length <= fb.version.length ? [fa.version, fb.version] : [fb.version, fa.version];
+    return long.slice(0, short.length).join('.') === short.join('.');
+}
+
+/** The actionable refusal for a model mismatch (CORE-2990): names the variable and the accepted value. */
+export function modelMismatchRefusal(expected: string, actual: string): string {
+    return `--model says ${expected}, line 1 says ${actual}; line 1 is authoritative. Refusing to post unverified: if this session is a subagent whose own model differs from the parent session's $PI_MODEL, set $XTRM_REVIEW_MODEL to the accepted value '${actual}' (or pass --model '${actual}') and retry; the short alias 'sonnet' is also accepted for Sonnet models`;
+}
+
 export interface PostedReview {
     id: number;
     url: string;
@@ -475,8 +517,8 @@ export async function postReview(input: PostReviewInput, deps: ReviewDeps): Prom
     const verdict = bodyVerdicts(composed.content)[0];
     if (!verdict) throw new ReviewRefused('review body has no "- Verdict:" line');
 
-    if (input.expectedModel && input.expectedModel !== header.model) {
-        throw new ReviewRefused(`--model says ${input.expectedModel}, line 1 says ${header.model}; line 1 is authoritative`);
+    if (input.expectedModel && !reviewModelsAgree(input.expectedModel, header.model)) {
+        throw new ReviewRefused(modelMismatchRefusal(input.expectedModel, header.model));
     }
     if (input.expectedVerdict && input.expectedVerdict !== verdict) {
         throw new ReviewRefused(`the flag requests ${input.expectedVerdict}, the body's verdict line says ${verdict}`);

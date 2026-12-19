@@ -15,13 +15,12 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import {
   CustomEditor,
-  createBashTool,
-  createEditTool,
-  createFindTool,
-  createGrepTool,
-  createLsTool,
-  createReadTool,
-  createWriteTool,
+  createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -44,6 +43,13 @@ import {
 } from "./format";
 import { classifyAssistant, currentGroupHasMembers, noteBoundary, noteCarrier, noteSetExpanded, setAgentRunning } from "./tool-groups";
 import { NOT_GROUPED, renderGroupedTool, routeGroupedMouse, settleLiveGroup, type GroupedTool, type GroupViewOptions } from "./tool-group-view";
+// CORE-3000: oppi tool behaviours grafted in (see oppi.ts). Registration
+// spreads the whole definition so no ToolDefinition field is dropped:
+// xtrm-ui previously hand-copied name/label/description/parameters/execute
+// from the stock AgentTool shape, silently discarding prepareArguments,
+// promptSnippet, promptGuidelines, outputSchema, constrainedSampling and
+// executionMode for every builtin.
+import { createOppiBashDefinition, wrapOppiEdit, wrapOppiRead, wrapOppiWrite, type OppiBashDetails } from "./oppi";
 
 // ============================================================================
 // Types
@@ -607,16 +613,47 @@ async function installThinkingPreviewPatch(): Promise<void> {
 	proto[PATCHED_ASSISTANT_MESSAGE] = THINKING_PREVIEW_PATCH_VERSION;
 }
 
-let retryFailureWarned = false;
-function warnRetryFailedOnce(error: unknown): void {
-  if (retryFailureWarned) return;
-  retryFailureWarned = true;
-  const message = error instanceof Error ? error.message : String(error);
-  // stderr so it surfaces even when Pi's UI eats stdout.
-  process.stderr.write(
-    `[xtrm-ui] thinking-preview install still failing at session_start: ${message.slice(0, 300)}\n`,
-  );
+/**
+ * Once-per-process warning for a prototype-patch install that still fails at
+ * session_start. With a TUI the caller passes a `ctx.ui.notify` sink: a raw
+ * stderr write inside a TUI process paints over Pi's differential render and
+ * strands the line between the chat and the editor (measured in the
+ * specialists loader warnings, same defect class). Without a UI (headless,
+ * print, RPC) there is no screen to corrupt, so stderr remains the fallback.
+ * A throwing notify falls through to stderr rather than swallowing the signal.
+ *
+ * Factory-shaped for unit-test isolation, mirroring
+ * createThinkingPreviewInstallState below: each warner carries its own latch.
+ *
+ * @internal — exported for unit tests only. Do not import from downstream.
+ */
+export function createRetryFailureWarner(): (
+  error: unknown,
+  label: string,
+  notify?: (line: string) => void,
+) => void {
+  let warned = false;
+  return (error, label, notify) => {
+    if (warned) return;
+    warned = true;
+    const message = error instanceof Error ? error.message : String(error);
+    const line = `[xtrm-ui] ${label} install still failing at session_start: ${message.slice(0, 300)}`;
+    if (notify) {
+      try {
+        notify(line);
+        return;
+      } catch {
+        // fall through to stderr — never lose the only signal we have
+      }
+    }
+    process.stderr.write(`${line}\n`);
+  };
 }
+
+// One warner per install site: a shared latch would let the first site's
+// warning silently swallow the second site's distinct failure (and label).
+const warnThinkingPreviewRetryFailedOnce = createRetryFailureWarner();
+const warnExternalToolRetryFailedOnce = createRetryFailureWarner();
 
 /**
  * Single-flight wrapper around the thinking-preview prototype patch install.
@@ -2342,13 +2379,13 @@ const toolCache = new Map<string, BuiltInTools>();
 
 function createBuiltInTools(cwd: string) {
   return {
-    bash: createBashTool(cwd),
-    read: createReadTool(cwd),
-    edit: createEditTool(cwd),
-    write: createWriteTool(cwd),
-    find: createFindTool(cwd),
-    grep: createGrepTool(cwd),
-    ls: createLsTool(cwd),
+    bash: createOppiBashDefinition(cwd),
+    read: wrapOppiRead(createReadToolDefinition(cwd) as never),
+    edit: wrapOppiEdit(createEditToolDefinition(cwd) as never),
+    write: wrapOppiWrite(createWriteToolDefinition(cwd) as never),
+    find: createFindToolDefinition(cwd),
+    grep: createGrepToolDefinition(cwd),
+    ls: createLsToolDefinition(cwd),
   };
 }
 
@@ -2866,16 +2903,13 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   const diffMeta = (additions: number, removals: number) => `+${additions} -${removals}`;
 
   registerTool({
-    name: "bash",
-    label: "bash",
-    description: tools.bash.description,
-    parameters: tools.bash.parameters,
-    execute: tools.bash.execute,
+    ...tools.bash,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("bash", args as Record<string, unknown>, theme, context),
     renderResult(result, { expanded, isPartial }, theme, context) {
-      const details = (result.details ?? {}) as BashToolDetails;
+      // CORE-3000: oppi bash details extend BashToolDetails with timedOut.
+      const details = (result.details ?? {}) as BashToolDetails & Partial<OppiBashDetails>;
       const args = context.args as Record<string, unknown>;
       const command = String(args.command ?? "");
       if (getPrefs().ultracompact && !expanded) {
@@ -2899,18 +2933,14 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
       const lineSummary = previewSummary(visibleLines.length, outputLines.length, "line", expanded);
       const text = renderBashTree(theme, statusColor, command, visibleLines, joinMeta([
         lineSummary,
-        details.truncation?.truncated ? "truncated" : renderDuration(context),
+        details.timedOut ? "timed out" : details.truncation?.truncated ? "truncated" : renderDuration(context),
       ]), getPrefs().commandPreviewLines, expanded);
       return toolRowText(theme, text);
     },
   });
 
   registerTool({
-    name: "read",
-    label: "read",
-    description: tools.read.description,
-    parameters: tools.read.parameters,
-    execute: tools.read.execute,
+    ...tools.read,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("read", args as Record<string, unknown>, theme, context),
@@ -2972,11 +3002,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "edit",
-    label: "edit",
-    description: tools.edit.description,
-    parameters: tools.edit.parameters,
-    execute: tools.edit.execute,
+    ...tools.edit,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("edit", args as Record<string, unknown>, theme, context),
@@ -3025,11 +3051,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "write",
-    label: "write",
-    description: tools.write.description,
-    parameters: tools.write.parameters,
-    execute: tools.write.execute,
+    ...tools.write,
     renderShell: "self",
     renderCall(args, theme, context) {
       const input = args as Record<string, unknown>;
@@ -3119,11 +3141,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "find",
-    label: "find",
-    description: tools.find.description,
-    parameters: tools.find.parameters,
-    execute: tools.find.execute,
+    ...tools.find,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("find", args as Record<string, unknown>, theme, context),
@@ -3162,11 +3180,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "grep",
-    label: "grep",
-    description: tools.grep.description,
-    parameters: tools.grep.parameters,
-    execute: tools.grep.execute,
+    ...tools.grep,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("grep", args as Record<string, unknown>, theme, context),
@@ -3205,11 +3219,7 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
   });
 
   registerTool({
-    name: "ls",
-    label: "ls",
-    description: tools.ls.description,
-    parameters: tools.ls.parameters,
-    execute: tools.ls.execute,
+    ...tools.ls,
     renderShell: "self",
     renderCall: (args, theme, context) =>
       renderCall("ls", args as Record<string, unknown>, theme, context),
@@ -3252,8 +3262,14 @@ function registerXtrmUiTools(pi: ExtensionAPI, getPrefs: () => XtrmUiPrefs): voi
 // Main Extension
 // ============================================================================
 
-export default function xtrmUiExtension(pi: ExtensionAPI): void {
-  const thinkingPreviewInstall = createThinkingPreviewInstallState(installThinkingPreviewPatch);
+export default function xtrmUiExtension(
+  pi: ExtensionAPI,
+  // Test seam only (production pi calls with one argument): injected install
+  // attempts let the session_start retry/warn wiring be exercised without
+  // depending on this environment's theme/module state.
+  options: { thinkingPreviewInstall?: () => Promise<void>; externalToolInstall?: () => Promise<void> } = {},
+): void {
+  const thinkingPreviewInstall = createThinkingPreviewInstallState(options.thinkingPreviewInstall ?? installThinkingPreviewPatch);
   // Warm-up attempt. It can fail while Pi's theme is not initialized yet (the
   // factory runs during resource loading, before initTheme()); session_start
   // below retries via ensureInstalled() before the first message renders.
@@ -3261,7 +3277,7 @@ export default function xtrmUiExtension(pi: ExtensionAPI): void {
   // Same treatment for the external tool frame patch: fire-and-forget at factory
   // time, retried on session_start. A silent factory-time failure must not leave
   // external tool rows rendering through pi's unpatched default path.
-  const externalToolInstall = createThinkingPreviewInstallState(installExternalToolFramePatch);
+  const externalToolInstall = createThinkingPreviewInstallState(options.externalToolInstall ?? installExternalToolFramePatch);
   void externalToolInstall.ensureInstalled().catch(() => undefined);
 
   // ONE transformer: pi stores a single markdownTransformer per extension
@@ -3323,7 +3339,7 @@ export default function xtrmUiExtension(pi: ExtensionAPI): void {
       // exactly the regression this whole PR closes) — never throw here,
       // session_start must not fail because of this.
       if (!thinkingPreviewInstall.isInstalled()) {
-        warnRetryFailedOnce(error);
+        warnThinkingPreviewRetryFailedOnce(error, "thinking-preview", ctx.hasUI ? (line) => ctx.ui.notify(line, "warning") : undefined);
       }
     });
     // Thinking/editor chrome must not depend on external tool patch startup.
@@ -3331,7 +3347,7 @@ export default function xtrmUiExtension(pi: ExtensionAPI): void {
     // External tool rows: retry the frame patch before session_start returns.
     await externalToolInstall.ensureInstalled().catch((error: unknown) => {
       if (!externalToolInstall.isInstalled()) {
-        warnRetryFailedOnce(error);
+        warnExternalToolRetryFailedOnce(error, "external-tool-frame", ctx.hasUI ? (line) => ctx.ui.notify(line, "warning") : undefined);
       }
     });
   });

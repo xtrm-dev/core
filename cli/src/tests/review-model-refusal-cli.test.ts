@@ -84,6 +84,42 @@ describe('a reviewer post cannot proceed without a model to compare against', ()
         expect(run.stderr).toMatch(/app\.json|GitHub App/);
     });
 
+    it('a mismatched model prints $XTRM_REVIEW_MODEL and the accepted value, before minting (CORE-2990)', () => {
+        const run = reviewPost({ PI_MODEL: 'opus' });
+        expect(run.status).toBe(1);
+        expect(run.stderr).toMatch(/--model says opus, line 1 says sonnet-5\.5/);
+        expect(run.stderr).toMatch(/\$XTRM_REVIEW_MODEL/);
+        expect(run.stderr).toMatch(/'sonnet-5\.5'/);
+        // The refusal lands before the App is reached, like the no-model one.
+        expect(run.stderr).not.toMatch(/app\.json|GitHub App/);
+    });
+
+    it('--model mismatch prints both values and the fix, exit 1 (CORE-2958)', () => {
+        // CORE-2958: line 1 names sonnet-5.5 (BODY above), --model names a
+        // different model. The refusal must name expected AND found plus the
+        // fix, and stay non-zero — never a silent rc=1. (The Sonnet-spelling
+        // pair in the original report is accepted by CORE-2990's alias rule.)
+        const home = tmpdir('xtrm-reviewmodel-home-');
+        const dir = tmpdir('xtrm-reviewmodel-body-');
+        const body = path.join(dir, 'body.md');
+        fs.writeFileSync(body, BODY);
+        const result = spawnSync(process.execPath, [CLI, 'identity', 'review-post', '--repo', 'xtrm-dev/core', '--pr', '1', '--body-file', body, '--model', 'opus'], {
+            env: { PATH: process.env.PATH, HOME: home, XTRM_ROLE: 'reviewer', SUBSTRATE_HOLDER: 'probe' },
+            encoding: 'utf8',
+            timeout: 60_000,
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr ?? '').toMatch(/--model says opus/);
+        expect(result.stderr ?? '').toMatch(/line 1 says sonnet-5\.5/);
+        expect(result.stderr ?? '').toMatch(/\$XTRM_REVIEW_MODEL.*'sonnet-5\.5'/);
+    });
+
+    it("accepts the short alias 'sonnet' against a sonnet-5.5 line 1 (CORE-2990)", () => {
+        const run = reviewPost({ PI_MODEL: 'sonnet' });
+        expect(run.stderr).not.toMatch(/--model says/);
+        expect(run.stderr).toMatch(/app\.json|GitHub App/);
+    });
+
     it('accepts $XTRM_REVIEW_MODEL as the expectation when $PI_MODEL is absent', () => {
         const run = reviewPost({ XTRM_REVIEW_MODEL: 'sonnet-5.5' });
         expect(run.stderr).not.toMatch(/no session model to compare/);

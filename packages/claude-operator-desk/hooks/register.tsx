@@ -296,7 +296,7 @@ const questionCommand = async ($: EngineInterface, q: Question, stale: boolean):
 }
 
 // The reminder the agent reads on its next prompt: what pm_question.py files,
-// and the board helper hand-off (rule 15). No extra turn is spent on it.
+// and the board helper hand-off (v2 SKILL D8; references/manager.md "The operator"). No extra turn is spent on it.
 const reminderText = async ($: EngineInterface): Promise<string | null> => {
   const [qs, ps, desk, cleared] = await Promise.all([read($, questionsAtom), read($, promisesAtom), read($, deskAtom), clearedIds($)])
   if (!remindsHere(desk.role)) return null
@@ -312,7 +312,7 @@ const reminderText = async ($: EngineInterface): Promise<string | null> => {
     )
     if (due.length) {
       lines.push(
-        `[operator-desk] ${desk.silentTurns} turns without an operator reply. Open question(s) with no current Status board row (rule 15):`,
+        `[operator-desk] ${desk.silentTurns} turns without an operator reply. Open question(s) with no current Status board row (D8: one @operator comment via the board helper plus a questions row):`,
       )
       for (const [i, q] of due.slice(0, 3).entries()) {
         const stale = q.boardAt !== null

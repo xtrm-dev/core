@@ -190,6 +190,7 @@ blocks execution.
 | `startTimeoutMs` | 10000 | Driver-ready timeout |
 | `maxOutputBytes` | 20000 | Per-cell output cap (chars) |
 | `auditPolicy` | `false` | Enable the report-only audit policy hook |
+| `envOverlay` | inherited | Per-spawn env overlay over the host env (`undefined` deletes a key); hosts running many sessions in one process pass the session's identity env here (SPECIALISTS-4487) |
 
 ## Error semantics
 

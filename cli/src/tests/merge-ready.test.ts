@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { mergeReadySweep, evaluateCi, evaluateMemoryGate, parseMemoryReading, type MergeReadyDeps, type MergeReadyOptions, type MemoryReading } from '../core/merge-ready.js';
-import { MERGE_READY_CONFIG_PATH, parseMergeReadyConfig, expectedSkipsForBranch } from '../core/merge-ready-config.js';
+import { MERGE_READY_CONFIG_PATH, parseMergeReadyConfig, expectedSkipsForBranch, readExpectedSkips } from '../core/merge-ready-config.js';
 import type { RunResult, Runner } from '../core/review-prepare/runner.js';
 
 const HEAD = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -649,5 +649,38 @@ describe('merge-ready: pure checks', () => {
         const parsed = parseMergeReadyConfig(JSON.stringify({ expectedSkips: { main: ['a job'] } }));
         expect([...expectedSkipsForBranch(parsed, 'main')]).toEqual(['a job']);
         expect(expectedSkipsForBranch(parsed, 'stable').size).toBe(0);
+    });
+
+    it('expectedSkipsForBranch never throws for prototype-named branches (CORE-2990)', () => {
+        // A plain-object lookup returns Object.prototype members for these
+        // names, and `new Set(<function>)` throws — breaking never-throws.
+        const parsed = parseMergeReadyConfig(JSON.stringify({ expectedSkips: { main: ['a job'] } }));
+        for (const branch of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+            expect(() => expectedSkipsForBranch(parsed, branch)).not.toThrow();
+            expect(expectedSkipsForBranch(parsed, branch).size).toBe(0);
+        }
+        // A branch actually declared under a prototype name keeps its skips:
+        // parse must store it as an own key, not through the __proto__ setter.
+        const declared = parseMergeReadyConfig('{"expectedSkips":{"constructor":["c job"],"__proto__":["p job"]}}');
+        expect([...expectedSkipsForBranch(declared, 'constructor')]).toEqual(['c job']);
+        expect([...expectedSkipsForBranch(declared, '__proto__')]).toEqual(['p job']);
+        // A hand-built plain-object config gets the same own-key lookup.
+        const handBuilt = { expectedSkips: { main: ['a job'] } };
+        expect(expectedSkipsForBranch(handBuilt, 'toString').size).toBe(0);
+        expect(expectedSkipsForBranch(null, 'constructor').size).toBe(0);
+    });
+
+    it('readExpectedSkips encodes a slash base in the ref and does not decode it (CORE-2990)', () => {
+        const seen: string[] = [];
+        const run: Runner = (_cmd, args) => {
+            seen.push(...args);
+            return ok(JSON.stringify({ expectedSkips: { 'release/1.0': ['nightly job'] } }));
+        };
+        const skips = readExpectedSkips(run, '.', REPO, 'release/1.0', 1000);
+        const endpoint = seen.find((a) => a.includes(`/contents/${MERGE_READY_CONFIG_PATH}`)) ?? '';
+        // The mock records the raw argv: a decoded slash would split the ref.
+        expect(endpoint).toContain('?ref=release%2F1.0');
+        expect(endpoint).not.toContain('?ref=release/1.0');
+        expect([...skips]).toEqual(['nightly job']);
     });
 });

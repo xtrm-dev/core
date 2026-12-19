@@ -20,6 +20,13 @@ mock.module("@earendil-works/pi-coding-agent", () => ({
   createLsTool: () => ({}),
   createReadTool: () => ({}),
   createWriteTool: () => ({}),
+  createBashToolDefinition: () => ({ name: "bash", label: "bash", description: "bash", parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createReadToolDefinition: () => ({ name: "read", label: "read", description: "read", promptSnippet: "read snippet", promptGuidelines: ["read guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createEditToolDefinition: () => ({ name: "edit", label: "edit", description: "edit", promptSnippet: "edit snippet", promptGuidelines: ["edit guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createWriteToolDefinition: () => ({ name: "write", label: "write", description: "write", promptSnippet: "write snippet", promptGuidelines: ["write guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createFindToolDefinition: () => ({ name: "find", label: "find", description: "find", promptSnippet: "find snippet", promptGuidelines: ["find guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createGrepToolDefinition: () => ({ name: "grep", label: "grep", description: "grep", promptSnippet: "grep snippet", promptGuidelines: ["grep guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
+  createLsToolDefinition: () => ({ name: "ls", label: "ls", description: "ls", promptSnippet: "ls snippet", promptGuidelines: ["ls guideline"], parameters: {}, execute: async () => ({ content: [{ type: "text", text: "" }], details: {} }) }),
   isBashToolResult: () => false,
   isToolCallEventType: () => false,
 }));
@@ -39,6 +46,7 @@ const xtrmUiExtension = (await import("./index.ts")).default;
 const { createPatchedUpdateContent } = await import("./index.ts");
 const { buildThinkingRecap } = await import("./index.ts");
 const { createThinkingPreviewInstallState } = await import("./index.ts");
+const { createRetryFailureWarner } = await import("./index.ts");
 const { carrierThinkingRow, INDENT_ANCHOR } = await import("./index.ts");
 const { setActivePrefsSnapshotForTests, DEFAULT_PREFS } = await import("./index.ts");
 
@@ -49,7 +57,7 @@ type RegisteredTool = {
 
 type RegisteredCommand = { name: string; handler: (args: string, ctx: unknown) => Promise<void> };
 
-function registerWithMock(): { tools: RegisteredTool[]; events: string[]; commands: RegisteredCommand[]; handlers: Record<string, (ev: unknown, ctx: any) => unknown>; entryRenderers: Record<string, (e: unknown, o: unknown, t: unknown) => unknown>; appended: Array<{ customType: string; data: unknown }>; transformers: Array<(m: string, c: unknown) => string> } {
+function registerWithMock(options?: Parameters<typeof xtrmUiExtension>[1]): { tools: RegisteredTool[]; events: string[]; commands: RegisteredCommand[]; handlers: Record<string, (ev: unknown, ctx: any) => unknown>; entryRenderers: Record<string, (e: unknown, o: unknown, t: unknown) => unknown>; appended: Array<{ customType: string; data: unknown }>; transformers: Array<(m: string, c: unknown) => string> } {
   const tools: RegisteredTool[] = [];
   const events: string[] = [];
   const commands: RegisteredCommand[] = [];
@@ -80,7 +88,7 @@ function registerWithMock(): { tools: RegisteredTool[]; events: string[]; comman
     },
     getThinkingLevel: () => "medium",
   };
-  xtrmUiExtension(pi as never);
+  xtrmUiExtension(pi as never, options);
   return { tools, events, commands, handlers, entryRenderers, appended, transformers };
 }
 
@@ -405,6 +413,91 @@ describe("xtrm-ui presentation-only boundary", () => {
     // Subsequent session starts no-op; no double patch install.
     await state.ensureInstalled();
     expect(attempts).toBe(2);
+  });
+
+  test("retry-failure warning goes through notify in a TUI, never raw stderr, and only once", () => {
+    // A raw stderr write inside the Pi TUI process paints over the
+    // differential render and strands the line above the editor — the same
+    // defect class as the specialists loader warnings. With a UI the
+    // warner must use the notify sink; without one (headless) stderr stays
+    // the fallback. Either way: exactly once per warner.
+    const warner = createRetryFailureWarner();
+    const notified: string[] = [];
+    const stderrLines: string[] = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown) => { stderrLines.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    try {
+      warner(new Error("Theme not initialized"), "thinking-preview", (line) => { notified.push(line); });
+      warner(new Error("Theme not initialized"), "thinking-preview", (line) => { notified.push(line); });
+      expect(notified).toHaveLength(1);
+      expect(notified[0]).toContain("[xtrm-ui] thinking-preview install still failing at session_start: Theme not initialized");
+      expect(stderrLines).toEqual([]);
+
+      // A throwing notify falls through to stderr instead of losing the signal.
+      const fallback = createRetryFailureWarner();
+      fallback(new Error("boom"), "external-tool-frame", () => { throw new Error("ui gone"); });
+      expect(stderrLines).toHaveLength(1);
+      expect(stderrLines[0]).toContain("[xtrm-ui] external-tool-frame install still failing at session_start: boom");
+
+      // No notify sink (headless): stderr, once.
+      const headless = createRetryFailureWarner();
+      headless(new Error("boom"), "thinking-preview");
+      headless(new Error("boom"), "thinking-preview");
+      expect(stderrLines).toHaveLength(2);
+    } finally {
+      process.stderr.write = originalWrite;
+    }
+  });
+
+  test("session_start retry failure warns through ctx.ui.notify when hasUI (call-site wiring)", async () => {
+    // Wiring guard (review of 0a57e9bb): the helper test above cannot catch
+    // a call site that passes `undefined` instead of the notify sink. The
+    // injected install always fails, so the session_start retry path fires
+    // for real; replacing the notify arg with undefined at either call site
+    // turns the notify assertion red (and would write stderr instead).
+    const { handlers } = registerWithMock({
+      thinkingPreviewInstall: async () => { throw new Error("Theme not initialized"); },
+      externalToolInstall: async () => { throw new Error("Theme not initialized"); },
+    });
+    const notified: Array<{ msg: string; type: unknown }> = [];
+    const stderrLines: string[] = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown) => { stderrLines.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    const ctx = {
+      hasUI: true,
+      cwd: "/tmp",
+      model: { id: "test" },
+      sessionManager: { getEntries: () => [] },
+      getContextUsage: () => ({ tokens: 0, contextWindow: 0 }),
+      ui: {
+        theme: undefined,
+        notify: (msg: string, type: unknown) => { notified.push({ msg, type }); },
+        setTheme: () => {},
+        setToolsExpanded: () => {},
+        setEditorComponent: () => {},
+        setHeader: () => {},
+        setWorkingIndicator: () => {},
+        setHiddenThinkingLabel: () => {},
+      },
+    };
+    try {
+      await handlers["session_start"]({}, ctx);
+    } finally {
+      process.stderr.write = originalWrite;
+      // The handler loads prefs into the module snapshot; restore the null
+      // snapshot later suites expect to install themselves.
+      setActivePrefsSnapshotForTests(null);
+    }
+    // Exactly one warning per label: proves both call sites wire the notify
+    // sink AND the per-site warners do not swallow each other's latch
+    // (delta-review mutants A/B on a6b8f3df).
+    const thinkingWarnings = notified.filter((n) => n.msg.includes("thinking-preview install still failing"));
+    const externalWarnings = notified.filter((n) => n.msg.includes("external-tool-frame install still failing"));
+    expect(thinkingWarnings).toHaveLength(1);
+    expect(externalWarnings).toHaveLength(1);
+    expect(thinkingWarnings[0]!.type).toBe("warning");
+    expect(externalWarnings[0]!.type).toBe("warning");
+    expect(stderrLines.filter((l) => l.includes("[xtrm-ui]"))).toEqual([]);
   });
 
   test("first message with thinking renders collapsed row once install completes (xtrm-3tus9)", async () => {
@@ -1678,6 +1771,40 @@ describe("markdown transformer wiring", () => {
       expect(prefixAssistantDot(`${label}  a recap  42`)).toBeUndefined();
     }
   });
+});
+
+describe("CORE-3000 oppi graft: registration preserves every definition field", () => {
+	test("bash carries prepareArguments, snippet, guidelines and the 1.10 output schema", () => {
+		const { tools } = registerWithMock();
+		const bash = tools.find((t: any) => t.name === "bash") as any;
+		expect(bash).toBeTruthy();
+		expect(typeof bash.prepareArguments).toBe("function");
+		expect(bash.prepareArguments({ cmd: "ls", timeoutSeconds: "9" })).toEqual({ command: "ls", timeout: 9 });
+		expect(bash.promptSnippet).toBe("Run bash commands");
+		expect(bash.promptGuidelines.length).toBeGreaterThan(0);
+		expect(bash.outputSchema.properties.exit_code).toBeTruthy();
+		expect(bash.parameters.properties.command).toBeTruthy();
+		expect(bash.renderShell).toBe("self");
+	});
+
+	test("read/edit/write keep prepareArguments and base snippet/guidelines", () => {
+		const { tools } = registerWithMock();
+		for (const name of ["read", "edit", "write"]) {
+			const tool = tools.find((t: any) => t.name === name) as any;
+			expect(typeof tool.prepareArguments).toBe("function");
+			expect(tool.promptSnippet).toBe(`${name} snippet`);
+			expect(tool.promptGuidelines).toEqual([`${name} guideline`]);
+		}
+	});
+
+	test("find/grep/ls keep snippet and guidelines through the spread", () => {
+		const { tools } = registerWithMock();
+		for (const name of ["find", "grep", "ls"]) {
+			const tool = tools.find((t: any) => t.name === name) as any;
+			expect(tool.promptSnippet).toBe(`${name} snippet`);
+			expect(tool.promptGuidelines).toEqual([`${name} guideline`]);
+		}
+	});
 });
 
 describe("fold group rows", () => {
