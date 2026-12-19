@@ -505,6 +505,8 @@ interface ParseState {
     env: NodeJS.ProcessEnv;
     /** What a nested program (shell, script, find -exec) sees. */
     childEnv: NodeJS.ProcessEnv;
+    /** Files an install/cp earlier in this command writes: dest -> source (CORE-2969). */
+    installed?: Map<string, string>;
 }
 
 type RecordOperation = (
@@ -652,7 +654,10 @@ function tokenize(command: string): string[][] {
         quote = null;
         quoteAnsi = false;
       } else if (ch === '\\' && (quote === '"' || quoteAnsi) && i + 1 < command.length) {
-        token += quoteAnsi ? ansiEscape(command[i + 1]) : command[i + 1];
+        // A backslash-newline in double quotes is a line continuation: bash
+        // removes both characters (CORE-2986). In $'...' it is an escaped
+        // newline and stays.
+        if (!(quote === '"' && command[i + 1] === '\n')) token += quoteAnsi ? ansiEscape(command[i + 1]) : command[i + 1];
         i += 1;
       } else {
         token += ch;
@@ -677,6 +682,10 @@ function tokenize(command: string): string[][] {
       continue;
     }
     if (ch === '\\' && i + 1 < command.length) {
+      // A backslash-newline outside quotes is a line continuation: bash removes
+      // both characters, joining the lines into one word (CORE-2986). Keeping
+      // the newline put it inside the target, where it matched no worktree.
+      if (command[i + 1] === '\n') { i += 2; continue; }
       token += command[i + 1];
       hasToken = true;
       i += 2;
@@ -686,6 +695,20 @@ function tokenize(command: string): string[][] {
       pushToken();
       i += 1;
       continue;
+    }
+    // An extglob group `@(...)`, `!(...)`, `+(...)`, `?(...)`, `*(...)` glued to
+    // a path is one word, not a subshell: splitting at the paren truncated the
+    // target to a junk literal (`.../worktrees/@`) that matched no worktree
+    // (CORE-2969). A bare `!` is subshell negation (`!(cmd)`), not a pattern,
+    // so the glue needs a path or a longer word before the operator.
+    if (ch === '(' && hasToken && /[?*+@!]$/.test(token) && token.length > 1) {
+      let depth = 0;
+      let j = i;
+      for (; j < command.length; j += 1) {
+        if (command[j] === '(') depth += 1;
+        else if (command[j] === ')') { depth -= 1; if (depth === 0) break; }
+      }
+      if (j < command.length) { token += command.slice(i, j + 1); i = j + 1; continue; }
     }
     if (ch === '\n' || ch === ';' || ch === '|' || ch === '&' || ch === '(' || ch === ')') {
       pushSegment();
@@ -756,10 +779,54 @@ function substitutionPrograms(command: string): string[] {
   return programs;
 }
 
+/** Process substitutions `<(...)` / `>(...)` outside quotes: the program text
+ * runs as a command, and its output goes to (or comes from) a pipe-like file.
+ * Balanced-paren scan; parens inside quotes in the program may end it early,
+ * which only ever parses less of a program the guard already treats as code. */
+function processSubstitutions(command: string) {
+  const found = [];
+  let quote = null;
+  for (let i = 0; i + 1 < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if ((ch === '<' || ch === '>') && command[i + 1] === '(') {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < command.length; j += 1) {
+        if (command[j] === '(') depth += 1;
+        else if (command[j] === ')') { depth -= 1; if (depth === 0) break; }
+      }
+      if (j < command.length) { found.push({ kind: ch, program: command.slice(i + 2, j), at: i }); i = j; }
+    }
+  }
+  return found;
+}
+
+/** The shell/source name a token list runs with no program of its own (no `-c`,
+ * no script operand): such a command reads its stdin as code. Null otherwise. */
+function bareShellName(tokens: string[]) {
+  const stripped = stripRedirections(tokens);
+  const start = commandIndex(stripped);
+  const name = (stripped[start] ?? '').split('/').pop() ?? '';
+  if (!SHELLS.has(name) && name !== 'source' && name !== '.') return null;
+  const rest = stripped.slice(start + 1);
+  if (SHELLS.has(name) && rest.some(token => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(token))) return null;
+  if (rest.some(token => !token.startsWith('-'))) return null;
+  return name;
+}
+
 /** True when the shell, not the text, decides the path (`$w`, `$(...)`, a glob). */
 export function targetIsUnresolved(target: string | undefined): boolean {
   if (!target) return true;
-  return /[$`*?[\]{}~]/.test(target);
+  // An extglob group, and the single-char operator a split left as the whole
+  // final component (`.../worktrees/@` from `@(w)` before the tokenizer glued
+  // it), are paths the shell decides (CORE-2969).
+  return /[$`*?[\]{}~]/.test(target) || /[?*+@!]\(/.test(target) || /(?:^|\/)\[@!+]/.test(target);
 }
 
 /** The bound of a target the shell expands: the directory of its complete
@@ -783,7 +850,7 @@ export function globBoundDir(target: string, cwd: string | null): string | null 
 
 export function targetBound(target: string | undefined, cwd: string | null): string | null {
   if (!target) return cwd ?? null;
-  const unresolvedAt = target.search(/[$`*?[\]{}~]/);
+  const unresolvedAt = target.search(/[$`*?[\]{}~]|[?*+@!]\(|(?:^|\/)\[@!+]/);
   if (unresolvedAt === 0) return null;
   const literal = unresolvedAt < 0 ? target : target.slice(0, unresolvedAt);
   const base = /\/$/.test(literal) ? literal : literal.slice(0, literal.lastIndexOf('/') + 1);
@@ -1006,11 +1073,20 @@ function readScriptProgram(
     operations: RemovalOperation[],
 ): string | null {
   const path = localScript(expandHome(token), cwd);
-  if (!path) return null;
+  if (!path) {
+    const source = installedSourceFor(token, cwd, state);
+    return source !== null ? readScriptProgram(source, cwd, state, operations) : null;
+  }
   if (state.ctx.visited.has(path)) return null;
   state.ctx.visited.add(path);
   const program = readScript(path);
-  if (program === null) return null;
+  if (program === null) {
+    // The file does not exist yet because this command writes it first
+    // (`install -m 755 src dst && dst`, `cp src dst && dst`): read the source
+    // it is copied from (CORE-2969).
+    const source = installedSourceFor(token, cwd, state);
+    return source !== null ? readScriptProgram(source, cwd, state, operations) : null;
+  }
   if (Date.now() > state.ctx.deadline) {
     state.ctx.unchecked = (state.ctx.unchecked ?? 0) + 1;
     if (!state.ctx.expired) {
@@ -1031,6 +1107,61 @@ function readScriptProgram(
     return null;
   }
   return program;
+}
+
+/** The source path an earlier `install`/`cp` in this command writes to the
+ * token's path, or null. A glob token matches the written path it could name. */
+function installedSourceFor(token: string | undefined, cwd: string | null, state: ParseState): string | null {
+  const installed = state.installed;
+  if (!installed || installed.size === 0) return null;
+  if (!token) return null;
+  const expanded = expandHome(token);
+  if (!expanded) return null;
+  const absolute = expanded.startsWith('/') ? expanded : (cwd ? resolve(cwd, expanded) : expanded);
+  for (const [dest, source] of installed) {
+    if (absolute === dest) return source;
+    if ((absolute.includes('*') || absolute.includes('?')) && globMatch(absolute, dest)) return source;
+  }
+  return null;
+}
+
+/** Record what an `install` or `cp` writes, so a later run of the destination
+ * in the same command is read through its source (CORE-2969). Flag values are
+ * skipped in their separate and joined forms; `-t DIR` names the directory. */
+function recordInstall(name: string, rest: string[], cwd: string | null, state: ParseState): void {
+  const operands = [];
+  let targetDir = null;
+  let isDirectory = false;
+  for (let i = 0; i < rest.length; i += 1) {
+    const token = rest[i];
+    if (token === '--') { operands.push(...rest.slice(i + 1)); break; }
+    if (name === 'install' && (token === '-d' || token === '--directory')) { isDirectory = true; continue; }
+    if (token === '-t' || token === '--target-directory') { targetDir = rest[i + 1] ?? null; i += 1; continue; }
+    const dirJoined: RegExpExecArray | null = /^-([a-zA-Z]*t)(.+)$/.exec(token);
+    if (dirJoined && !token.startsWith('--')) { targetDir = dirJoined[2]; continue; }
+    if (token.startsWith('--target-directory=')) { targetDir = token.slice('--target-directory='.length); continue; }
+    if (/^--(mode|owner|group)=/.test(token)) continue;
+    if (/^--(mode|owner|group)$/.test(token)) { i += 1; continue; }
+    if (/^-[a-zA-Z]*[mog][a-zA-Z]*$/.test(token) && token.length === 2) { i += 1; continue; }
+    if (token.startsWith('-')) continue;
+    operands.push(token);
+  }
+  if (isDirectory || operands.length === 0) return;
+  const resolvePath = (value: string): string => {
+    const expanded = expandHome(value) ?? value;
+    return expanded.startsWith('/') ? expanded : (cwd ? resolve(cwd, expanded) : expanded);
+  };
+  const base = (value: string): string => (value.split('/').pop() ?? value);
+  state.installed ??= new Map();
+  if (targetDir !== null) {
+    for (const source of operands) state.installed.set(resolvePath(`${targetDir}/${base(source)}`), resolvePath(source));
+    return;
+  }
+  if (operands.length === 1) return;
+  const dest = operands[operands.length - 1];
+  const sources = operands.slice(0, -1);
+  if (sources.length === 1) state.installed.set(resolvePath(dest), resolvePath(sources[0]));
+  else for (const source of sources) state.installed.set(resolvePath(`${dest}/${base(source)}`), resolvePath(source));
 }
 
 function localScript(token: string | undefined, cwd: string | null): string | null {
@@ -1062,7 +1193,23 @@ function trackDirectory(rest: string[], state: ParseState): void {
 
 function operationsFromSegment(raw: string[], depth: number, state: ParseState): RemovalOperation[] {
   const operations: RemovalOperation[] = [];
-  const unfiltered = stripRedirections(raw.filter(token => !SHELL_KEYWORDS.has(token)));
+  const filtered = raw.filter(token => !SHELL_KEYWORDS.has(token));
+  // A here-string `cmd <<< word` feeds word to cmd's stdin. Pull it (and its
+  // glued forms: `bash<<<word`, `cmd <<<word`, a digit fd prefix) out of the
+  // token list before redirections are stripped, which would drop it
+  // (CORE-2986). What the word is -- code, data, or ignored stdin -- depends
+  // on the command that reads it, decided below where the command is known.
+  let hereWord = null;
+  let effectiveRaw = filtered;
+  for (let i = 0; i < filtered.length; i += 1) {
+    const at = filtered[i].indexOf('<<<');
+    if (at < 0) continue;
+    const left = filtered[i].slice(0, at);
+    hereWord = filtered[i].slice(at + 3) || filtered[i + 1] || null;
+    effectiveRaw = [...filtered.slice(0, i), ...(left && !/^\d+$/.test(left) ? [left] : [])];
+    break;
+  }
+  const unfiltered = stripRedirections(effectiveRaw);
 
   // `parallel rm -rf {} ::: a b`: each `:::`-separated group is a command.
   const leading = unfiltered[0] ?? '';
@@ -1183,6 +1330,8 @@ function operationsFromSegment(raw: string[], depth: number, state: ParseState):
     operations.push({ kind, targets: targets.map(target => expandHome(target, state.env) ?? target), raw: raw.join(' '), cwd: at, ...extra });
   };
 
+  if (name === 'install' || name === 'cp') recordInstall(name, rest, opCwd, state);
+
   if (name === 'cd' || name === 'pushd') {
     trackDirectory(rest, state);
     return operations;
@@ -1213,6 +1362,25 @@ function operationsFromSegment(raw: string[], depth: number, state: ParseState):
   if (/\s/.test(commandName)) {
     operations.push(...removalOperations(commandName, depth + 1, opCwd, state.ctx, state.childEnv));
     return operations;
+  }
+
+  // The here-string word, when the command reads its stdin as a program: a
+  // shell or source with no `-c` and no script operand parses it as shell
+  // code; an interpreter with no `-c`/`-e` flag and no script operand runs it
+  // as its own language, so a word naming a dangerous removal of an unknown
+  // target blocks (CORE-2986). Any other reader (cat, echo, a message flag,
+  // a `-c` program that ignores stdin) makes the word data or ignored.
+  if (hereWord !== null) {
+    const hasOperand = rest.some(token => !token.startsWith('-'));
+    if (SHELLS.has(name) || name === 'source' || name === '.') {
+      const hasC = SHELLS.has(name) && rest.some(token => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(token));
+      if (!hasC && !hasOperand) operations.push(...removalOperations(hereWord, depth + 1, opCwd, state.ctx, state.childEnv));
+    } else {
+      const interp = name.replace(/[0-9.]+$/, '');
+      if (DATA_READERS.has(interp) && interp !== 'cat' && interp !== 'tee'
+        && !rest.some(token => token === '--eval' || /^-[a-zA-Z]*[ceEr][a-zA-Z]*$/.test(token)) && !hasOperand
+        && namesDangerousRemoval(hereWord)) record('rm', []);
+    }
   }
 
   if (SHELLS.has(name) || name === 'eval') {
@@ -1246,6 +1414,23 @@ function operationsFromSegment(raw: string[], depth: number, state: ParseState):
       if (group.length > 0) operations.push(...removalOperations(group.join(' '), depth + 1, opCwd, state.ctx, state.childEnv));
     }
     return operations;
+  }
+
+  // An interpreter program given on the command line (`python3 -c`, `node -e`)
+  // is text no shell reads: when it names a dangerous removal its target is
+  // unknown, and unknown blocks (CORE-2988). A program that names none is
+  // untouched, so `python3 -c "print(1)"` stays allowed.
+  {
+    const interp = name.replace(/[0-9.]+$/, '');
+    if (DATA_READERS.has(interp) && interp !== 'cat' && interp !== 'tee') {
+      let program: string | null = null;
+      if (interp === 'deno' && rest[0] === 'eval') program = rest[1] ?? null;
+      else {
+        const flagAt = rest.findIndex(token => token === '--eval' || /^-[a-zA-Z]*[ceEr][a-zA-Z]*$/.test(token));
+        if (flagAt >= 0) program = rest[flagAt + 1] ?? null;
+      }
+      if (program && namesDangerousRemoval(program)) record('rm', []);
+    }
   }
 
   if (name === 'git') return gitRemovalOperations(unfiltered, start, record, operations, depth, opCwd, state.ctx, state.env);
@@ -1293,6 +1478,8 @@ interface HeredocOpener {
     delimiter: string;
     prefix: string;
     suffix: string;
+    /** True when the delimiter was quoted (`<<'EOF'` or `<<\EOF`): the shell expands nothing in the body. */
+    quoted: boolean;
 }
 
 /** A heredoc body is code unless it is plainly data (CORE-2911). Five rounds of
@@ -1369,6 +1556,7 @@ function heredocOpeners(line: string, startQuote: string | null): { openers: Her
         if (line[j] === '-') j += 1;
         while (line[j] === ' ' || line[j] === '\t') j += 1;
         let delimiter = '';
+        let escaped = false;
         const quoteChar = line[j] === "'" || line[j] === '"' ? line[j] : null;
         if (quoteChar) {
             j += 1;
@@ -1379,14 +1567,14 @@ function heredocOpeners(line: string, startQuote: string | null): { openers: Her
             if (j >= line.length) ambiguous = true;
             j += 1;
         } else {
-            if (line[j] === '\\') j += 1;
+            if (line[j] === '\\') { escaped = true; j += 1; }
             while (j < line.length && /[A-Za-z0-9_-]/.test(line[j])) {
                 delimiter += line[j];
                 j += 1;
             }
         }
         if (!delimiter || (j < line.length && !/[\s;&|<>()]/.test(line[j]))) ambiguous = true;
-        openers.push({ delimiter, prefix: line.slice(0, i), suffix: line.slice(j) });
+        openers.push({ delimiter, prefix: line.slice(0, i), suffix: line.slice(j), quoted: quoteChar !== null || escaped });
         i = j - 1;
     }
     return { openers, ambiguous, quote };
@@ -1454,6 +1642,192 @@ function changesDirectory(prefix: string): boolean {
     return tokenize(prefix).some((segment: string[]) => segment.some((token: string) => /^(--chdir|-[A-Za-z]*[CD])/.test(token)));
 }
 
+/** True when the text names a removal that can destroy a tree: a recursive
+ * `rm`, `git worktree remove`, `find -delete`, or a library form. A bare `rm -f`
+ * or `rmdir` names no such removal (CORE-2988): a direct `rm -f file` is allowed,
+ * so the same words in a shell-read body or a multi-line `bash -c` program are too. */
+function namesDangerousRemoval(text: string): boolean {
+    const raw = String(text ?? '');
+    const flat = raw.replace(/['"\\]/g, '');
+    const hit = /rmtree|remove_tree|removeTree|removedirs|remove_dir|Deno\.remove|FileUtils|rmSync|rimraf|rm_rf|rm_r\b|srm\b|shred|trash-put/.test(flat)
+        || /worktree\s+remove\b/.test(flat)
+        || /\brm\s+-[a-zA-Z]*[rR]/.test(flat)
+        || /\brm\s+--recursive\b/.test(flat)
+        || /\bfind\b[^\n]*-delete\b/.test(flat);
+    return hit || /worktree\s+remove\b/.test(raw) || /\brm\s+-[a-zA-Z]*[rR]/.test(raw) || /\brm\s+--recursive\b/.test(raw);
+}
+
+/** A target a string-building expression left behind (`%s`, `{}.format`): it is
+ * not a path the author wrote, so a removal naming only such targets is unknown. */
+function isJunkTarget(target: string): boolean {
+    return /%[sd(%]|\{[^}]*\}/.test(String(target ?? '')) || String(target ?? '').startsWith('+');
+}
+
+/** The words of a command prefix, quotes stripped, for the message checks. */
+function prefixWords(text: string): string[] {
+    return String(text ?? '').split(/\s+/).filter(Boolean).map((word: string) => word.replace(/^["']|["']$/g, ''));
+}
+
+/** True when the words hold `git ... commit` or a `gh` invocation carrying a
+ * `--body`/`--body-file` flag: the text it carries is a message, never a program. */
+function messageCommandWords(words: string[]): boolean {
+    const base = (word: string): string => (word.split('/').pop() ?? word);
+    const gitAt = words.findIndex((word: string) => base(word) === 'git');
+    const commitAt = words.findIndex((word: string, index: number) => index > gitAt && base(word) === 'commit');
+    const gitCommit = gitAt >= 0 && commitAt > gitAt && words.some((word: string) => word === '-m' || word === '--message' || word.startsWith('--message=') || word === '-F' || word === '--file' || word.startsWith('--file=') || /^-[a-zA-Z]*[mF][a-zA-Z]*$/.test(word));
+    const ghAt = words.findIndex((word: string) => base(word) === 'gh');
+    const ghBody = ghAt >= 0 && words.some((word: string) => word === '--body' || word.startsWith('--body=') || word === '--body-file' || word.startsWith('--body-file='));
+    return gitCommit || ghBody;
+}
+
+/** True when a heredoc's owner takes its body as a message: `git commit -F -` or
+ * `gh ... --body-file -` reads it from stdin, and `git commit -m "$(cat <<EOF"`
+ * / `gh ... --body "$(cat <<EOF"` captures a cat/tee body into the message. The
+ * body is data in every case (CORE-2988). */
+function messageHeredoc(prefix: string): boolean {
+  // Only the last command segment owns the heredoc: `git commit -F - ; bash
+  // <<EOF` feeds bash, not git, so a flat scan of the whole prefix must not
+  // credit the earlier segment's message flag (CORE-2988 review F1).
+  const segments = tokenize(prefix);
+  const words = stripRedirections(segments[segments.length - 1] ?? []).map((token: string) => token.replace(/^["']|["']$/g, ''));
+  const subAt = words.findIndex((word: string) => /^\$\((cat|tee)\b/.test(word) || /^`(cat|tee)\b/.test(word));
+  if (subAt >= 0) return messageCommandWords(words.slice(0, subAt));
+  const flagAt = words.findIndex((word: string) => word === '-F' || word === '--file' || word === '--file=-' || word === '-F-' || word === '--body-file' || word === '--body-file=-');
+  if (flagAt < 0) return false;
+  const joined = words[flagAt].endsWith('=-') || words[flagAt].endsWith('F-');
+  return (joined || words[flagAt + 1] === '-') && messageCommandWords(words);
+}
+
+/** The text after the last top-level `;`, `&` or `|` (outside quotes and
+ * substitutions): the command segment a `$(cat <<EOF` opener belongs to. */
+function lastSegmentText(text: string): string {
+  let quote = null;
+  let depth = 0;
+  let cut = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '$' && text[i + 1] === '(') { depth += 1; i += 1; continue; }
+    if (ch === '(' && depth > 0) depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
+    else if (depth === 0 && (ch === ';' || ch === '&' || ch === '|')) cut = i + 1;
+  }
+  return text.slice(cut);
+}
+
+/** A `$(cat <<EOF` opener inside a double-quoted message argument: the quote
+ * scanner cannot see it (bash resets quoting inside `$( )`), so the split scan
+ * synthesizes the opener when the text before `$(` is a message command. */
+function messageSubstitutionOpener(line: string): HeredocOpener | null {
+    const match = /\$\(\s*(cat|tee)\b[^<\n]*?<<(-)?[ \t]*(['"]?)([A-Za-z0-9_-]+)\3|`\s*(cat|tee)\b[^<\n]*?<<(-)?[ \t]*(['"]?)([A-Za-z0-9_-]+)\7/.exec(line);
+    if (!match) return null;
+    if (!messageCommandWords(prefixWords(lastSegmentText(line.slice(0, match.index))))) return null;
+    const delimiter = match[4] ?? match[8];
+    const quoted = (match[3] ?? match[7] ?? '') !== '';
+    const at = line.indexOf('<<', match.index);
+    return { delimiter, prefix: line.slice(0, at), suffix: line.slice(match.index + match[0].length), quoted };
+}
+
+/** True when a segment is a message command (`git commit -m/-F ...`, `gh ...
+ * --body/--body-file ...`): its multi-line quoted argument is a message body. */
+function isMessageSegment(raw: string[]): boolean {
+    const tokens = stripRedirections(raw.filter((token: string) => !SHELL_KEYWORDS.has(token)));
+    const start = commandIndex(tokens);
+    if (start >= tokens.length) return false;
+    return messageCommandWords(tokens.slice(start));
+}
+
+/** True when any segment in the text is a message command and every segment is. */
+function allSegmentsMessage(text: string): boolean {
+    const segments = tokenize(text).filter((segment: string[]) => segment.length > 0);
+    return segments.length > 0 && segments.every((segment: string[]) => isMessageSegment(segment));
+}
+
+/** True when the program that reads a heredoc body is a shell: its body is shell
+ * code parsed in place, so an empty parse means no dangerous removal, not an
+ * unknown one. */
+function shellReadsBody(prefix: string): boolean {
+    const segments = tokenize(prefix);
+    if (segments.length === 0) return false;
+    const tokens = stripRedirections(segments[segments.length - 1]);
+    const start = commandIndex(tokens);
+    const name = (tokens[start] ?? '').split('/').pop() ?? '';
+    return SHELLS.has(name);
+}
+
+/** True when a file a heredoc writes is consumed in the command outside its own
+ * opener line: named again (or by a glob one of the names matches), except as a
+ * message file (`git commit -F F`, `gh --body-file F`), or under a name a later
+ * command runs by convention (a Makefile `make` runs, a git hook `git commit` fires). */
+function fileConsumed(names: string[], lines: string[], openerLine: number, inBody: Set<number>): boolean {
+  if (names.length === 0) return false;
+  const outsideLines = lines.filter((_, index) => index !== openerLine && !inBody.has(index));
+  // Dot segments and a relative run after a literal `cd` name the same file
+  // (`/tmp/./note`, `cd /tmp; ./note`): resolve `.`/`..` lexically and track
+  // absolute `cd` targets through the outside segments (CORE-2988 review F3).
+  const normalize = (value: string): string => {
+    const absolute = value.startsWith('/');
+    const parts = [];
+    for (const part of value.split('/')) {
+      if (part === '' || part === '.') continue;
+      if (part === '..') {
+        if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop();
+        else if (!absolute) parts.push('..');
+        continue;
+      }
+      parts.push(part);
+    }
+    return (absolute ? '/' : '') + parts.join('/');
+  };
+  const base = (name: string): string => (name.split('/').pop() ?? name);
+  const RUNNERS = new Set<string>(['bash', 'sh', 'dash', 'zsh', 'ksh', 'source', '.', 'eval', 'env', 'sudo', 'xargs', 'python', 'python3', 'node', 'perl']);
+  const tokens = [];
+  let dir = null;
+  for (const segment of tokenize(outsideLines.join('\n'))) {
+    const segTokens = stripRedirections(segment.filter((token: string) => !SHELL_KEYWORDS.has(token)));
+    const start = commandIndex(segTokens);
+    const cmdBase = (segTokens[start] ?? '').split('/').pop() ?? '';
+    for (let i = 0; i < segTokens.length; i += 1) {
+      const token = segTokens[i];
+      tokens.push(token);
+      const prev = (segTokens[i - 1] ?? '').split('/').pop() ?? '';
+      const messageUse = (i > start && (segTokens[i - 1] === '-F' || segTokens[i - 1] === '--file' || segTokens[i - 1] === '--body-file'))
+        || /^--(file|body-file)=/.test(token) || /^-F.+/.test(token);
+      if (messageUse && names.some((name: string) => token === name || token.endsWith(`=${name}`) || token.slice(token.startsWith('-F') ? 2 : 0) === name)) continue;
+      // A resolved (dot-segment / after-cd) match counts where the file would
+      // run: command position or behind a runner. An exact token anywhere
+      // counts as before, as does a glob anywhere.
+      const runnable = i === start || RUNNERS.has(prev);
+      for (const name of names) {
+        if (token === name) return true;
+        if (runnable) {
+          if (normalize(token) === normalize(name)) return true;
+          if (dir !== null && !token.startsWith('/') && normalize(`${dir}/${token}`) === normalize(name)) return true;
+        }
+        if ((token.includes('*') || token.includes('?')) && (globMatch(token, name) || globMatch(token.split('/').pop() ?? token, base(name)))) return true;
+      }
+    }
+    if (cmdBase === 'cd' || cmdBase === 'pushd') {
+      const target = segTokens.slice(start + 1).find((token: string) => !token.startsWith('-'));
+      if (!target || target === '-') dir = null;
+      else if (target.startsWith('/')) dir = normalize(target);
+      else dir = dir !== null ? normalize(`${dir}/${target}`) : null;
+    }
+  }
+  const wordIs = (word: string) => (token: string): boolean => base(token) === word;
+  if (names.some((name: string) => ['Makefile', 'makefile', 'GNUmakefile'].includes(base(name))) && tokens.some(wordIs('make'))) return true;
+  if (names.some((name: string) => name.includes('/.git/hooks/'))) {
+    const gitAt = tokens.findIndex(wordIs('git'));
+    if (gitAt >= 0 && tokens.slice(gitAt).some(wordIs('commit'))) return true;
+  }
+  return false;
+}
+
 /** Blank the heredoc bodies that are plainly data, so prose in them is never
   * parsed as a command line (CORE-2911). Every other body stays in the text and is
   * parsed in place, with the `cd` before it. A cat or tee body is data only when
@@ -1464,29 +1838,38 @@ function changesDirectory(prefix: string): boolean {
   * caller can tell whether a shell reads one. A line the scan may read differently
   * from bash (a quote left open, `$'`, a continued line, an ambiguous delimiter)
   * returns the command unchanged and `bailed`: nothing is blanked. */
-function splitDataHeredocs(command: string, bodyHasRemoval: (body: string) => boolean): { command: string; named: string[]; bailed: boolean } {
-    const unchanged = { command, named: [] as string[], bailed: true };
-    if (command.includes("$'")) return unchanged;
+function splitDataHeredocs(command: string, bodyHasRemoval: (body: string) => boolean): { command: string; named: Array<{ text: string; shell: boolean }>; bailed: boolean } {
+    const unchanged = { command, named: [] as Array<{ text: string; shell: boolean }>, bailed: true };
+    // A `$'` on a scanned line makes the quote scan unreliable from there on, so
+    // the scan bails at that line. A `$'` inside a heredoc body is never scanned:
+    // body lines are consumed by the delimiter search below, so prose quoting
+    // `$'` in a message or a notes file does not bail the whole command (CORE-2988).
     const lines = command.split('\n');
     const kept = [...lines];
-    const heredocs: Array<{ opener: HeredocOpener; start: number; end: number; plain: { reader: string; names: string[] } | null }> = [];
+    const heredocs: Array<{ opener: HeredocOpener; line: number; start: number; end: number; plain: { reader: string; names: string[] } | null }> = [];
     let quote: string | null = null;
     let i = 0;
     while (i < lines.length) {
         const line = lines[i];
+        if (line.includes("$'")) return unchanged;
         const scan = heredocOpeners(line, quote);
         quote = scan.quote;
-        const { openers } = scan;
-        if (scan.ambiguous || line.endsWith('\\') || (openers.length > 0 && quote !== null)) return unchanged;
+        let { openers } = scan;
+        if (openers.length === 0) {
+            const synthesized = messageSubstitutionOpener(line);
+            if (synthesized) openers = [synthesized];
+        }
+        if (scan.ambiguous || line.endsWith('\\') || (scan.openers.length > 0 && quote !== null)) return unchanged;
         if (openers.length === 0) {
             i += 1;
             continue;
         }
+        const openerLine = i;
         i += 1;
         for (const opener of openers) {
             const start = i;
             while (i < lines.length && lines[i].trim() !== opener.delimiter) i += 1;
-            heredocs.push({ opener, start, end: i, plain: plainHeredoc(opener, openers.length) });
+            heredocs.push({ opener, line: openerLine, start, end: i, plain: plainHeredoc(opener, openers.length) });
             if (i < lines.length) i += 1;
         }
     }
@@ -1495,22 +1878,33 @@ function splitDataHeredocs(command: string, bodyHasRemoval: (body: string) => bo
     for (const heredoc of candidates) for (let k = heredoc.start; k < heredoc.end; k += 1) inBody.add(k);
     const outside = lines.filter((_: string, index: number) => !inBody.has(index)).join('\n');
     const canBeData = !SHELLISH.test(outside);
-    const named: string[] = [];
+    const named: Array<{ text: string; shell: boolean }> = [];
     for (const heredoc of heredocs) {
         const body = lines.slice(heredoc.start, heredoc.end);
         const text = body.join('\n');
         const copier = heredoc.plain !== null && (heredoc.plain.reader === 'cat' || heredoc.plain.reader === 'tee');
-        // A file the heredoc writes must not come up again in the command: it may be
-        // run or sourced there, and its body is then a program.
-        const written = heredoc.plain !== null && heredoc.plain.names.some((name: string) => outside.split(name).length > 2);
-        if (canBeData && heredoc.plain !== null && !written && body.length > 0 && isDataBody(body) && !(copier && bodyHasRemoval(text))) {
+        // A file the heredoc writes must not be consumed in the command: it may be
+        // run or sourced there, and its body is then a program. A message file
+        // (`git commit -F F`) is consumed as text, not as a program (CORE-2988).
+        const written = heredoc.plain !== null && fileConsumed(heredoc.plain.names, lines, heredoc.line, inBody);
+        // A body handed to git/gh as a message is data whatever it names -- unless
+        // the delimiter is unquoted and the body carries a substitution the shell
+        // expands (and runs) before git ever reads it (CORE-2988 review F1). The
+        // same quoted-or-no-substitution rule as copierFile below.
+        const message = body.length > 0 && messageHeredoc(heredoc.opener.prefix)
+            && (heredoc.opener.quoted || (!text.includes('$(') && !text.includes('`')));
+        // A cat/tee body copied into a file nothing runs is data even when its prose
+        // names a removal (CORE-2988), unless an unquoted delimiter lets the shell
+        // expand a substitution in it before the copy.
+        const copierFile = copier && heredoc.plain !== null && heredoc.plain.names.length > 0 && (heredoc.opener.quoted || (!text.includes('$(') && !text.includes('`')));
+        if (body.length > 0 && (message || (canBeData && heredoc.plain !== null && !written && (copierFile || (isDataBody(body) && !(copier && bodyHasRemoval(text))))))) {
             for (let k = heredoc.start; k < heredoc.end; k += 1) kept[k] = '';
             if (heredoc.end < lines.length) kept[heredoc.end] = '';
             continue;
         }
         if (body.length === 0) continue;
         if (changesDirectory(heredoc.opener.prefix)) kept[heredoc.start] = `cd "$XTRM_HEREDOC_DIR"; ${kept[heredoc.start]}`;
-        if (namesRemoval(text)) named.push(text);
+        if (namesRemoval(text)) named.push({ text, shell: shellReadsBody(heredoc.opener.prefix) });
     }
     return { command: kept.join('\n'), named, bailed: false };
 }
@@ -1542,7 +1936,7 @@ export function removalOperations(
     // `env` expands `~` for this shell; `childEnv` is what a nested program sees.
     const state: ParseState = { cwd, ctx: context, env: inherited, childEnv: inherited };
   let text = command;
-  let named: string[] = [];
+  let named: Array<{ text: string; shell: boolean }> = [];
   let bailed = false;
   if (typeof text === 'string' && text.includes('<<')) {
     // A cat or tee body is data only when the guard's own parse finds no removal in
@@ -1566,20 +1960,43 @@ export function removalOperations(
     // A quoted string that spans lines and names a removal is code: it may be fed
     // to a shell later (`eval "$x"`), so it is parsed with the cwd in effect here.
     for (const token of raw) {
-      if (token.includes('\n') && namesRemoval(token)) {
+      // A message argument (`git commit -m`, `gh --body`) is text even when it
+      // spans lines and names a removal (CORE-2988).
+      if (token.includes('\n') && namesRemoval(token) && !isMessageSegment(raw)) {
         const own = removalOperations(token, depth + 1, state.cwd, context, state.childEnv);
         operations.push(...own);
-        if (own.length === 0) operations.push(unknownRemoval(token, state.cwd));
+        if (own.length === 0 && namesDangerousRemoval(token)) operations.push(unknownRemoval(token, state.cwd));
       }
     }
     operations.push(...operationsFromSegment(raw, depth, state));
   }
-  for (const body of named) {
-    if (removalOperations(body, depth + 1, cwd, context, state.childEnv).length === 0) operations.push(unknownRemoval(body, cwd));
+  for (const entry of named) {
+    const own = removalOperations(entry.text, depth + 1, cwd, context, state.childEnv);
+    // Text no shell reads that names a dangerous removal is an unknown target
+    // (CORE-2988): an empty parse, or one whose only targets are string-built
+    // junk. A shell-read body is parsed in place above, so its empty parse is
+    // authoritative -- `rm -f`/`rmdir` there is not a removal of a tree.
+    if (!entry.shell && namesDangerousRemoval(entry.text)
+      && (own.length === 0 || own.every(op => op.kind === 'warning' || op.targets.length === 0 || op.targets.every(isJunkTarget)))) {
+      operations.push(unknownRemoval(entry.text, cwd));
+    }
   }
-  if (bailed && operations.length === 0 && namesRemoval(String(text))) operations.push(unknownRemoval(text, cwd));
+  if (bailed && operations.length === 0 && namesDangerousRemoval(String(text)) && !allSegmentsMessage(text)) operations.push(unknownRemoval(text, cwd));
   for (const program of substitutionPrograms(text)) {
     operations.push(...removalOperations(program, depth + 1, cwd, context, state.childEnv));
+  }
+  // A process substitution runs its program (parsed above), and when a shell
+  // with no program of its own reads it -- `source <(...)`, `bash < <(...)`,
+  // `tee >(bash)` -- the program's output is shell code whose text the guard
+  // cannot see: unknown, and unknown blocks (CORE-2986).
+  for (const sub of processSubstitutions(text)) {
+    const inner = removalOperations(sub.program, depth + 1, cwd, context, state.childEnv);
+    operations.push(...inner);
+    const before = tokenize(text.slice(0, sub.at));
+    const outerShell = sub.kind === '<' ? bareShellName(before[before.length - 1] ?? []) : null;
+    const programSegments = tokenize(sub.program);
+    const innerShell = bareShellName(programSegments[0] ?? []);
+    if ((outerShell !== null || innerShell !== null) && inner.length === 0) operations.push(unknownRemoval(sub.program, cwd));
   }
   return operations;
 }
