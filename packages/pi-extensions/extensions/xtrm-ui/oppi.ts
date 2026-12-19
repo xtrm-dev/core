@@ -7,6 +7,18 @@
  * definition per tool (Pi collects extension tools first-registration-wins,
  * so a rival oppi extension would silently lose to xtrm-ui, or vice versa).
  *
+ * Review fixes (CORE-3002, pr-reviewer findings 1-3/5-6): bash env is built
+ * Pi-1.10-style (ambient session/provider/model/reasoning env vars stripped,
+ * re-set from ctx) instead of inheriting process.env verbatim;
+ * output lands in a per-run mkdtemp subdir (0700) under the output dir with
+ * a >24h stale sweep instead of predictable /tmp paths; a pre-aborted signal
+ * short-circuits before spawn; the full-output copy is guarded and surfaces
+ * full_output_error. Accepted deviations (finding 4): structured output is
+ * the bounded sample (not stock's 1MiB tail), exit_code -1 for signalled
+ * processes (stock throws instead of returning), and the 300s default
+ * timeout (stated in the tool description). Background-job survival is
+ * Linux-only (/proc SigIgn detection; finding 7).
+ *
  * Deliberate adaptations vs upstream oppi:
  *  - No absolute system-prompt replacement. The prompt text lives in the
  *    tool descriptions / promptSnippet / promptGuidelines below, so Pi's
@@ -34,14 +46,17 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	closeSync,
 	copyFileSync,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	openSync,
 	readFileSync,
 	readSync,
 	readdirSync,
+	rmdirSync,
 	statSync,
 	unlinkSync,
 } from "node:fs";
@@ -235,7 +250,51 @@ async function stopForeground(pgid: number, exited: () => boolean): Promise<void
 	signalPid(pgid, "SIGKILL"); // the shell itself
 }
 
-let runCounter = 0;
+/**
+ * Pi 1.10 stock bash builds the child env as getShellEnv() minus the five
+ * session keys, re-set from ctx when a session is exposed
+ * (resolveSpawnContext in pi's bash tool). getShellEnv is not exported from
+ * pi-coding-agent's index, so PATH remains the launching process's.
+ */
+export interface BashEnvContext {
+	sessionManager?: { getSessionId?: () => string; getSessionFile?: () => string | null };
+	model?: { provider?: string; id?: string } | null;
+	thinkingLevel?: string;
+}
+
+export function buildBashEnv(ctx?: BashEnvContext | null, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...base };
+	for (const key of ["PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL"]) delete env[key];
+	try {
+		const sessionId = ctx?.sessionManager?.getSessionId?.();
+		if (sessionId) env.PI_SESSION_ID = sessionId;
+		const sessionFile = ctx?.sessionManager?.getSessionFile?.();
+		if (sessionFile) env.PI_SESSION_FILE = sessionFile;
+		if (ctx?.model?.provider) env.PI_PROVIDER = ctx.model.provider;
+		if (ctx?.model?.id) env.PI_MODEL = ctx.model.id;
+		if (ctx?.thinkingLevel) env.PI_REASONING_LEVEL = ctx.thinkingLevel;
+	} catch {}
+	return env;
+}
+
+/** Best-effort: drop run dirs whose output is older than a day. */
+function sweepStaleOutputs(dir: string): void {
+	try {
+		const cutoff = Date.now() - 24 * 3600 * 1000;
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			if (!entry.isDirectory() || !entry.name.startsWith("run-")) continue;
+			const path = join(dir, entry.name);
+			try {
+				if (statSync(path).mtimeMs < cutoff) {
+					for (const f of readdirSync(path)) {
+						try { unlinkSync(join(path, f)); } catch {}
+					}
+					try { rmdirSync(path); } catch {}
+				}
+			} catch {}
+		}
+	} catch {}
+}
 
 interface ShellRun {
 	exitCode: number | null;
@@ -318,17 +377,23 @@ async function runShell(
 	cwd: string,
 	timeoutS: number,
 	cfg: OppiConfig,
-	abort?: AbortSignal,
-	onUpdate?: unknown,
+	abort: AbortSignal | undefined,
+	onUpdate: unknown,
+	env: NodeJS.ProcessEnv,
 ): Promise<ShellRun> {
-	mkdirSync(cfg.outputDir, { recursive: true });
-	const outputFile = join(cfg.outputDir, `run-${process.pid}-${++runCounter}.log`);
-	const fd = openSync(outputFile, "w");
+	mkdirSync(cfg.outputDir, { recursive: true, mode: 0o700 });
+	try { chmodSync(cfg.outputDir, 0o700); } catch {}
+	sweepStaleOutputs(cfg.outputDir);
+	// Per-run private subdir (mkdtemp is 0700): no predictable path a local
+	// attacker can pre-plant as a symlink in shared /tmp.
+	const runDir = mkdtempSync(join(cfg.outputDir, "run-"));
+	const outputFile = join(runDir, "output.log");
+	const fd = openSync(outputFile, "w", 0o600);
 	const started = Date.now();
 	// stdout and stderr go to a file, not a pipe: a background job that keeps
 	// the descriptor can write to it forever without blocking this call or
 	// getting SIGPIPE when the call returns.
-	const child = spawn("bash", ["-c", command], { cwd, detached: true, stdio: ["ignore", fd, fd], env: process.env });
+	const child = spawn("bash", ["-c", command], { cwd, detached: true, stdio: ["ignore", fd, fd], env });
 	closeSync(fd);
 	let exited = false;
 	let timedOut = false;
@@ -406,7 +471,9 @@ export interface OppiBashDetails {
 	exitCode: number | null;
 	timedOut: boolean;
 	seconds: number;
+	aborted?: boolean;
 	fullOutputPath?: string;
+	fullOutputError?: string;
 	/** Pi TruncationResult-shaped, present when the model-facing text was cut. */
 	truncation?: {
 		content: string;
@@ -468,7 +535,7 @@ export function createOppiBashDefinition(cwd: string): ToolDefinitionLike {
 			params: { command: string; timeout?: number },
 			abort: AbortSignal | undefined,
 			onUpdate: unknown,
-			ctx: { cwd?: string } | undefined,
+			ctx: (BashEnvContext & { cwd?: string }) | undefined,
 		) {
 			const live = resolveOppiConfig();
 			const requested = params.timeout;
@@ -480,15 +547,30 @@ export function createOppiBashDefinition(cwd: string): ToolDefinitionLike {
 			const timeoutS = Math.min(requested ?? live.bashTimeoutS, MAX_TIMEOUT_S);
 			const runCwd = ctx?.cwd || cwd || process.cwd();
 			if (!existsSync(runCwd)) throw new Error(`Working directory does not exist: ${runCwd}`);
-			const run = await runShell(params.command, runCwd, timeoutS, live, abort, onUpdate);
+			if (abort?.aborted) {
+				return {
+					content: [{ type: "text" as const, text: "(no output)\n[command aborted]" }],
+					details: { exitCode: null, timedOut: false, seconds: 0, aborted: true } as OppiBashDetails,
+					structuredContent: { output: "", truncated: false, exit_code: -1, wall_time_seconds: 0 },
+					isError: true,
+				};
+			}
+			const run = await runShell(params.command, runCwd, timeoutS, live, abort, onUpdate, buildBashEnv(ctx));
 			const bounded = readBoundedOutput(run.outputFile, live.maxOutputChars);
 			let fullPath: string | undefined;
+			let fullOutputError: string | undefined;
 			if (bounded.text.length > live.maxOutputChars || bounded.sampled) {
-				fullPath = run.outputFile.replace(/\.log$/, ".full.log");
-				copyFileSync(run.outputFile, fullPath); // snapshot: background jobs may still append to the original
+				const candidate = run.outputFile.replace(/\.log$/, ".full.log");
+				try {
+					copyFileSync(run.outputFile, candidate); // snapshot: background jobs may still append to the original
+					fullPath = candidate;
+				} catch (err) {
+					fullOutputError = err instanceof Error ? err.message : String(err);
+				}
 			}
 			try {
 				unlinkSync(run.outputFile);
+				rmdirSync(join(run.outputFile, ".."));
 			} catch {}
 			const stats: TruncateStats = { totalLines: bounded.totalLines, totalChars: bounded.totalBytes };
 			const shaped = truncateMiddle(bounded.text, live.maxOutputChars, fullPath, bounded.sampled ? stats : undefined);
@@ -500,6 +582,7 @@ export function createOppiBashDefinition(cwd: string): ToolDefinitionLike {
 				);
 			else if (run.exitCode !== 0)
 				notes.push(run.exitCode === null ? `[killed by ${run.signal}]` : `[exit code ${run.exitCode}]`);
+			if (fullOutputError) notes.push(`[could not save the full output: ${fullOutputError}]`);
 			if (!run.timedOut && run.seconds >= 30) notes.push(`[took ${formatSeconds(run.seconds)}]`);
 			const body = bounded.text.trim() === "" ? "(no output)" : shaped.text.replace(/\n+$/, "");
 			const text = notes.length ? `${body}\n${notes.join(" ")}` : body;
@@ -507,7 +590,9 @@ export function createOppiBashDefinition(cwd: string): ToolDefinitionLike {
 				exitCode: run.exitCode,
 				timedOut: run.timedOut,
 				seconds: run.seconds,
+				...(run.aborted ? { aborted: true } : {}),
 				...(fullPath ? { fullOutputPath: fullPath } : {}),
+				...(fullOutputError ? { fullOutputError } : {}),
 				...(shaped.truncated
 					? {
 							truncation: {
@@ -533,6 +618,7 @@ export function createOppiBashDefinition(cwd: string): ToolDefinitionLike {
 					output: bounded.text,
 					truncated: shaped.truncated,
 					...(fullPath ? { full_output_path: fullPath } : {}),
+					...(fullOutputError ? { full_output_error: fullOutputError } : {}),
 					exit_code: run.exitCode ?? -1,
 					wall_time_seconds: Math.round(run.seconds * 10) / 10,
 				},

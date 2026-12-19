@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	buildBashEnv,
 	collapseCarriageReturns,
 	createOppiBashDefinition,
 	readBoundedOutput,
@@ -231,6 +232,34 @@ describe("bash executor", () => {
 			try { process.kill(pid, "SIGKILL"); } catch {}
 		}
 	}, 20_000);
+
+	test("bash env strips ambient session vars and injects ctx session vars (CORE-3002 review 1)", async () => {
+		const ambient = { ...process.env, PI_SESSION_ID: "ambient", PI_MODEL: "ambient-model" };
+		expect(buildBashEnv(undefined, ambient).PI_SESSION_ID).toBeUndefined();
+		expect(buildBashEnv(undefined, ambient).PI_MODEL).toBeUndefined();
+		const ctx = {
+			sessionManager: { getSessionId: () => "sess-42", getSessionFile: () => "/s.jsonl" },
+			model: { provider: "prov", id: "mod" },
+			thinkingLevel: "low",
+		};
+		const env = buildBashEnv(ctx, ambient);
+		expect(env).toMatchObject({ PI_SESSION_ID: "sess-42", PI_SESSION_FILE: "/s.jsonl", PI_PROVIDER: "prov", PI_MODEL: "mod", PI_REASONING_LEVEL: "low" });
+		const bash = createOppiBashDefinition(outDir);
+		const res = await bash.execute("id", { command: "printf '%s|%s|%s|%s' \"$PI_SESSION_ID\" \"$PI_PROVIDER\" \"$PI_MODEL\" \"$PI_REASONING_LEVEL\"" }, undefined, undefined, { cwd: outDir, ...ctx });
+		expect(res.content[0].text).toBe("sess-42|prov|mod|low");
+	});
+
+	test("pre-aborted signal short-circuits before spawn (CORE-3002 review 3)", async () => {
+		const bash = createOppiBashDefinition(outDir);
+		const ac = new AbortController();
+		ac.abort();
+		const started = Date.now();
+		const res = await bash.execute("id", { command: "sleep 5; echo done" }, ac.signal, undefined, { cwd: outDir });
+		expect(Date.now() - started).toBeLessThan(1500);
+		expect(res.isError).toBe(true);
+		expect(res.details.aborted).toBe(true);
+		expect(res.content[0].text).toContain("[command aborted]");
+	});
 
 	test("invalid timeout is rejected with the allowed range", async () => {
 		const bash = createOppiBashDefinition(outDir);
