@@ -113,7 +113,9 @@ export default function readLineNumbersExtension(pi: ExtensionAPI): void {
     // fabricate line numbers for a note that has no file lines. Skip it.
     if (event.content.length === 1 && event.content[0].type === "text") {
       const t = (event.content[0] as { text?: unknown }).text;
-      if (typeof t === "string" && /^Read image file \[/.test(t)) return undefined;
+      // CORE-3000: oppi's read renames this notice to `Image <path> [`.
+      // CORE-3002 review: paths may contain spaces; `.+` runs to the last ` [`.
+      if (typeof t === "string" && /^(Read image file|Image .+) \[/.test(t)) return undefined;
     }
 
     // Pi's `offset` is 1-based; the first displayed line keeps that number.

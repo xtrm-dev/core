@@ -226,6 +226,18 @@ describe("read-line-numbers extension (registered handler)", () => {
     expect(result).toBeUndefined();
   });
 
+  test("oppi Image notice with spaces in the path passes through (CORE-3002 review)", () => {
+    const result = runHandler({
+      type: "tool_result",
+      toolCallId: "call-img-spaces",
+      toolName: "read",
+      input: { path: "/a/my dir/photo 1.png" },
+      content: [{ type: "text", text: "Image /a/my dir/photo 1.png [image/png]\nprocessing failed" }],
+      isError: false,
+    });
+    expect(result).toBeUndefined();
+  });
+
   test("successful image result with attached image item passes through (case 10)", () => {
     const result = runHandler({
       type: "tool_result",
