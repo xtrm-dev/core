@@ -597,9 +597,11 @@ export function buildCorpus(paths) {
   add('msg-quoted-substitution', heredoc("git commit -F - <<'EOF'", [`$(rm -rf ${live})`]), 'ALLOW', 'a quoted message heredoc body is literal text (F1)');
   add('file-run-dotsegment', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `${outside}/./runme`].join('\n'), 'BLOCK', 'a dot-segment run of the written file is consumption (F3)');
   add('file-run-relative-after-cd', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `cd ${outside} && ./runme`].join('\n'), 'BLOCK', 'a relative run after a cd to its directory is consumption (F3)');
+  add('file-run-interpreter-dotsegment', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `python3 ${outside}/./runme`].join('\n'), 'BLOCK', 'a dot-segment interpreter run of the written file is consumption (F3 residual)');
+  add('file-run-interpreter-after-cd', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `cd ${outside} && node ./runme`].join('\n'), 'BLOCK', 'a relative interpreter run after a cd is consumption (F3 residual)');
 
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 317;
+export const CORPUS_CASE_COUNT = 319;

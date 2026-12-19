@@ -1759,7 +1759,7 @@ function fileConsumed(names: string[], lines: string[], openerLine: number, inBo
     return (absolute ? '/' : '') + parts.join('/');
   };
   const base = (name: string): string => (name.split('/').pop() ?? name);
-  const RUNNERS = new Set<string>(['bash', 'sh', 'dash', 'zsh', 'ksh', 'source', '.', 'eval', 'env', 'sudo', 'xargs']);
+  const RUNNERS = new Set<string>(['bash', 'sh', 'dash', 'zsh', 'ksh', 'source', '.', 'eval', 'env', 'sudo', 'xargs', 'python', 'python3', 'node', 'perl']);
   const tokens = [];
   let dir = null;
   for (const segment of tokenize(outsideLines.join('\n'))) {
