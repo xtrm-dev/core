@@ -7,16 +7,33 @@ import type { EngineInterface } from 'claude-code'
 
 type SbEnvelope<T> = { ok: boolean; data?: T; error?: string }
 
+// $.process.run env replaces the whole environment, so an override must
+// carry the session values sb cannot run without: PATH finds the bare `sb`
+// (and sb's own subprocesses), HOME finds its config, SUBSTRATE_HOLDER
+// names the journal participant. The caller's override wins over all three.
+// The names are read literally: the host lists a module's env reads at load.
+
 export async function sbJson<T>(
   $: EngineInterface,
   args: readonly string[],
   cwd: string | undefined,
   env?: Readonly<Record<string, string>>,
 ): Promise<T> {
+  let merged: Record<string, string> | undefined
+  if (env) {
+    merged = { ...env }
+    for (const [name, value] of [
+      ['PATH', await $.env.get('PATH')],
+      ['HOME', await $.env.get('HOME')],
+      ['SUBSTRATE_HOLDER', await $.env.get('SUBSTRATE_HOLDER')],
+    ] as const) {
+      if (value !== undefined && !(name in merged)) merged[name] = value
+    }
+  }
   const run = await $.process.run(['sb', ...args, '--json'], {
     timeoutMs: 30_000,
     ...(cwd ? { cwd } : {}),
-    ...(env ? { env } : {}),
+    ...(merged ? { env: merged } : {}),
   })
   let parsed: SbEnvelope<T> | null = null
   try {
