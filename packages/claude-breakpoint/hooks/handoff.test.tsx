@@ -66,6 +66,28 @@ test('CORE-2903: an MMD-bound session outside any checkout writes its handoff in
   expect(ran.filter(r => r.cwd === '/srv/core')).toEqual([])
 })
 
+// CORE-3006: $.process.run env replaces the whole environment. sbJson must
+// carry the session PATH (and HOME, SUBSTRATE_HOLDER) under any override, or
+// bare `sb` fails to spawn: ENOENT posix_spawn sb.
+test('CORE-3006: an env override still spawns sb with the session PATH', async ($, on) => {
+  const ran: Ran[] = []
+  setup(on, { SUBSTRATE_ISSUE_REF: 'MMD-6711', PATH: '/home/t/.local/bin:/usr/bin', SUBSTRATE_HOLDER: 'manager1' }, ran)
+  await $.session.start({ cwd: '/srv/mmd', surface: 'desktop', isInteractive: true })
+
+  const queued = await $.tool.run({ tool: 'mcp__breakpoint__checkpoint_and_compact', tool_use_id: 'c', summary: 'done', next: 'go on' } as never)
+  expect(queued.deny).toBeUndefined()
+  const append = ran.find(r => r.argv.slice(1, 3).join(' ') === 'journal append')
+  expect(append?.argv[0]).toBe('sb')
+  expect(append?.env?.PATH).toBe('/home/t/.local/bin:/usr/bin')
+  expect(append?.env?.HOME).toBe('/home/t')
+  expect(append?.env?.SUBSTRATE_HOLDER).toBe('manager1')
+  // The override itself survives, on top of the carried session env.
+  expect(append?.env?.SUBSTRATE_PROJECT).toBe('prj_mmd')
+  // A call with no override passes no env at all and inherits the session's.
+  const show = ran.find(r => r.argv.slice(1, 3).join(' ') === 'issue show')
+  expect(show?.env).toBeUndefined()
+})
+
 test('CORE-2903: with no SUBSTRATE_PROJECT the fallback folder stays the core checkout', async ($, on) => {
   const ran: Ran[] = []
   setup(on, { SUBSTRATE_ISSUE_REF: 'MMD-6711' }, ran)
