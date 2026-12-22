@@ -165,9 +165,15 @@ export async function appendHandoff(
 ): Promise<AppendResult> {
   if (!isSafeRef(ref)) return { ok: false, error: `unsafe issue ref ${ref}` }
   try {
+    // `--project` names the issue's project from any local folder, so the
+    // write lands even when that project's mapped checkout does not exist on
+    // this machine (CORE-3009); the env value agrees with the flag.
     const data = await sbJson<{ sequence?: number; seq?: number }>(
       $,
-      ['journal', 'append', ref, '--kind', 'handoff', '--semantic', JSON.stringify(semantic)],
+      [
+        'journal', 'append', ref, '--kind', 'handoff', '--semantic', JSON.stringify(semantic),
+        ...(projectId ? ['--project', projectId] : []),
+      ],
       place,
       projectId ? { SUBSTRATE_PROJECT: projectId } : undefined,
     )
