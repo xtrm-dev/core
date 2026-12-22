@@ -590,9 +590,17 @@ export const register: Register = (on, options) => {
     }
     let seq: number | null = null
     if (ref) {
-      const projectId = issue?.projectId || (await projectIdOf($, await placeOf($), ref))
-      // Write in the issue's own checkout: run in another project's folder, sb
-      // refuses a SUBSTRATE_PROJECT that contradicts it (CORE-2903).
+      // The session's declared project is the last resort: when no mapped
+      // checkout exists locally, `project list` cannot resolve it, but the
+      // append below names it with `--project` from the session folder.
+      const projectId =
+        issue?.projectId ||
+        (await projectIdOf($, await placeOf($), ref)) ||
+        str(await $.env.get('SUBSTRATE_PROJECT')) ||
+        undefined
+      // Write in the issue's own checkout when it exists locally (CORE-2903);
+      // when it does not, sbPlaceOf is undefined and the fallback folder
+      // carries the write through `--project` instead (CORE-3009).
       const at = settings.substrateCwd || !projectId ? await placeOf($) : ((await sbPlaceOf($, projectId)) ?? (await placeOf($)))
       const appended = await appendHandoff($, ref, semantic, at, projectId)
       if (!appended.ok) return { deny: `The handoff was not recorded on ${ref}, so nothing is queued: ${appended.error}` }
