@@ -59,7 +59,7 @@
           "version": "0.15.3"
         },
         "worktree-guard.mjs": {
-          "hash": "49d57313674af67656c7ec2854c6e94124b3100e88df7f1ff6ca7519f3929e45",
+          "hash": "6d4cc4850da04b0e19df5bd118037c407033df966c019944c99185bc866cb299",
           "version": "0.15.3"
         },
         "worktree-liveness.mjs": {
