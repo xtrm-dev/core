@@ -1205,7 +1205,7 @@
           "version": "0.15.3"
         },
         "security-ops/security-bootstrap/templates/.githooks/pre-push.template": {
-          "hash": "77c5fb174de6b2bc0eb332a4bf2e529b595a83ae295eaed857736db54f9b5a36",
+          "hash": "ca7bbae937e6f1ee827561d10aa3361f40eb3b30aa9339ccf4a8469f09af96c7",
           "version": "0.15.3"
         },
         "security-ops/security-bootstrap/templates/.github/workflows/gitleaks.yml": {

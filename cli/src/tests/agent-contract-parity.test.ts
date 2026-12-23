@@ -55,6 +55,8 @@ describe('agent-contract parity (ISSUE-136 + skills-v4 + substrate doctrine)', (
       expect(text).not.toMatch(/\bbv\b/);
       expect(text).not.toMatch(/\bbead\b/i);
       expect(text).not.toMatch(/Beads owns/i);
+      // MEMORY.md scope is limited to repositories in every managed copy.
+      expect(text).toMatch(/Do not create MEMORY\.md files in a repository/);
     }
   });
 
@@ -148,6 +150,7 @@ describe('agent-contract parity (ISSUE-136 + skills-v4 + substrate doctrine)', (
       /~\/\.claude\/skills\//,
       /`\/<name>`/,
       /\/hook-development/,
+      /`\/hook-development` needs the optional `xtrm-development` pack/,
       /`xt claude`/,
       /available_skills/,
       /\/skill:<name>/,
@@ -174,6 +177,7 @@ describe('agent-contract parity (ISSUE-136 + skills-v4 + substrate doctrine)', (
       /~\/\.claude\/skills\//,
       /`\/<name>`/,
       /\/hook-development/,
+      /`\/hook-development` needs the optional `xtrm-development` pack/,
       /`xt claude`/,
     ]) {
       expect(claude).toMatch(marker);
