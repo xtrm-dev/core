@@ -262,7 +262,7 @@ jobs:
           python-version: ${{ inputs.python-version }}
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # @earendil-works/pi-coding-agent (the pi binary sp spawns) requires
           # node >= 22.19. Bumped from 20 in xtrm-d8r36.5 smoke v9.
@@ -809,7 +809,7 @@ jobs:
         if: |
           ((steps.rx.outputs.status == 'success' || steps.rx.outputs.status == 'partial') && steps.rx.outputs.reconciled_count != '0')
           || steps.detect_edits.outputs.has_edits == 'true'
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3 — pinned to SHA per ossf scorecard
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.3 — pinned to SHA per ossf scorecard
         with:
           branch: xtrm-auto-reconcile/${{ github.sha }}
           commit-message: 'chore(service-skills): auto-reconcile drift [skip ci]'
