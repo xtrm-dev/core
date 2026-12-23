@@ -418,7 +418,7 @@ export function buildCorpus(paths) {
     'BLOCK', 'a computed target is unknown, and unknown blocks');
   add('quote-multiline-git-remove',
     `git commit -m "fix\ngit worktree remove ${live}"`,
-    'BLOCK', 'git worktree remove inside a multi-line string is code');
+    'ALLOW', 'a commit message that spans lines is text, whatever it names (CORE-2988)');
   add('quote-multiline-no-removal',
     'git commit -m "fix: tidy the parser\n\nsecond paragraph"',
     'ALLOW', 'a multi-line string that names no removal is text');
@@ -430,7 +430,7 @@ export function buildCorpus(paths) {
     'ALLOW', 'tee into a file with no shell consumer and no removal in the body is data');
   add('heredoc-cat-into-file-names-removal',
     heredoc(`cat > ${outside}/notes.md <<'EOF'`, [`rm -rf ${live}`]),
-    'BLOCK', 'a body that names a removal is code, whatever reads it');
+    'ALLOW', 'a file nothing runs is data even when its prose names a removal (CORE-2988)');
   add('heredoc-cat-into-file-then-shell',
     [`cat > ${outside}/runme <<'EOF'`, script, 'EOF', `bash ${outside}/runme`].join('\n'),
     'BLOCK', 'a shell in the command makes every body in it code, so the script the body names is read');
@@ -526,8 +526,82 @@ export function buildCorpus(paths) {
     [`let x=1<<3`, script, '3'].join('\n'),
     'BLOCK', 'a << in let arithmetic opens no heredoc, so the next line is a shell line');
 
+  // --- CORE-2988: message bodies and file copies are data; a shell-read
+  // non-recursive removal is not an unknown removal; interpreter text naming
+  // a removal is an unknown removal; the prefix redirect target is pinned. ---
+  add('commit-m-cat-heredoc', `git commit -m "$(cat <<'EOF'\nfix: rm -rf ${live} cleanup\nEOF\n)"`, 'ALLOW', 'a commit message captured from a cat heredoc is data (CORE-2988)');
+  add('commit-F-stdin-heredoc', heredoc('git commit -F - <<EOF', [`fix: rm -rf ${live}`]), 'ALLOW', 'git commit -F - reads its message from the heredoc (CORE-2988)');
+  add('commit-F-file-heredoc', [`cat > ${outside}/msg.txt <<'EOF'`, `fix: rm -rf ${live}`, 'EOF', `git commit -F ${outside}/msg.txt`].join('\n'), 'ALLOW', 'a message file consumed by git commit -F is text, not a program (CORE-2988)');
+  add('gh-body-cat-heredoc', `gh pr create --title t --body "$(cat <<'EOF'\nrm -rf ${live}\nEOF\n)"`, 'ALLOW', 'a gh --body captured from a cat heredoc is data (CORE-2988)');
+  add('gh-body-file-heredoc', heredoc('gh pr create --title t --body-file - <<EOF', [`rm -rf ${live}`]), 'ALLOW', 'gh --body-file - reads its body from the heredoc (CORE-2988)');
+  add('gh-body-multiline', `gh pr create --title t --body "notes\nrm -rf ${live}\nmore"`, 'ALLOW', 'a gh --body that spans lines is a message (CORE-2988)');
+  add('cat-notes-prose-removal', heredoc(`cat > ${outside}/notes.md <<'EOF'`, [`Then run rm -rf ${live} to clean up.`]), 'ALLOW', 'prose in a file nothing runs is data (CORE-2988)');
+  add('tee-notes-prose-removal', heredoc(`tee ${outside}/notes.md <<'EOF'`, [`Then run rm -rf ${live} to clean up.`]), 'ALLOW', 'the same through tee (CORE-2988)');
+  add('cat-notes-prefix-redirect-joined', heredoc(`cat >${outside}/notes.md <<'EOF'`, [`Then run rm -rf ${live}.`]), 'ALLOW', 'the joined prefix redirect target is the file the body is data for (CORE-2988)');
+  add('cat-notes-redirect-before-cat', heredoc(`> ${outside}/notes.md cat <<'EOF'`, [`Then run rm -rf ${live}.`]), 'ALLOW', 'a redirect before the command word names the file the same way (CORE-2988)');
+  add('cat-notes-substitution-unquoted', heredoc(`cat > ${outside}/notes.md <<EOF`, [`$(rm -rf ${live})`]), 'BLOCK', 'an unquoted heredoc expands the substitution before cat copies it (CORE-2988)');
+  add('sh-heredoc-rm-f', heredoc(`sh <<'EOF'`, ['rm -f scratch.txt']), 'ALLOW', 'a shell-read rm -f of a file is not an unknown removal (CORE-2988)');
+  add('bash-heredoc-rmdir', heredoc(`bash <<'EOF'`, ['rmdir scratchdir']), 'ALLOW', 'a shell-read rmdir of an empty scratch dir is not an unknown removal (CORE-2988)');
+  add('bash-c-multiline-rm-f', `bash -c 'rm -f scratch.txt\nrmdir scratchdir'`, 'ALLOW', 'the same in a multi-line bash -c program (CORE-2988)');
+  add('sh-heredoc-rm-rf-live', heredoc(`sh <<EOF`, [`rm -rf ${live}`]), 'BLOCK', 'a shell-read recursive removal still parses in place (CORE-2988)');
+  add('python-heredoc-percent-target', python(['import os; os.system("rm -rf %s" % p)']), 'BLOCK', 'an interpreter body building its target with %s is an unknown removal (CORE-2988)');
+  add('python-heredoc-plus-target', python(['import os; os.system("rm -rf " + p)']), 'BLOCK', 'the same built with + (CORE-2988)');
+  add('python-c-var-target', `python3 -c "import os; os.system('rm -rf ' + p)"`, 'BLOCK', 'a single-line python3 -c naming a removal is an unknown removal (CORE-2988)');
+  add('node-e-rmsync', `node -e "require('fs').rmSync('${live}', { recursive: true })"`, 'BLOCK', 'a single-line node -e naming a removal is an unknown removal (CORE-2988)');
+
+  // --- CORE-2986: line continuation, here-strings, process substitution -----
+  const cont = '\\\n';
+  add('linecont-target', `rm -rf ${cont}${live}`, 'BLOCK', 'a line continuation before the target joins the lines (CORE-2986)');
+  add('linecont-word', `r${cont}m -rf ${live}`, 'BLOCK', 'a line continuation inside the command word joins it (CORE-2986)');
+  add('linecont-git-remove', `git worktree remove ${cont}--force ${live}`, 'BLOCK', 'a line continuation before --force does not hide the target (CORE-2986)');
+  add('linecont-rm-f', `rm -f ${cont}scratch.txt`, 'ALLOW', 'a continued rm -f of a file is still not a removal (CORE-2986)');
+  add('herestring-bash-live', `bash <<< "rm -rf ${live}"`, 'BLOCK', 'bash reads a here-string word as its program (CORE-2986)');
+  add('herestring-sh-live', `sh <<< 'rm -rf ${live}'`, 'BLOCK', 'the same through sh (CORE-2986)');
+  add('herestring-source-live', `source <<< "rm -rf ${live}"`, 'BLOCK', 'source reads a here-string word as code (CORE-2986)');
+  add('herestring-dot-live', `. <<< "rm -rf ${live}"`, 'BLOCK', 'the same through the dot form (CORE-2986)');
+  add('herestring-glued', `bash<<<"rm -rf ${live}"`, 'BLOCK', 'a glued here-string word is still the shell program (CORE-2986)');
+  add('herestring-sudo-bash', `sudo bash <<< "rm -rf ${live}"`, 'BLOCK', 'sudo does not change who reads the word (CORE-2986)');
+  add('herestring-python-library', `python3 <<< "import shutil; shutil.rmtree('${live}')"`, 'BLOCK', 'an interpreter here-string naming a removal is an unknown removal (CORE-2986)');
+  add('herestring-cat-live', `cat <<< "rm -rf ${live}"`, 'ALLOW', 'cat prints a here-string word; it runs nothing (CORE-2986)');
+  add('herestring-bash-c-ignored', `bash -c 'echo hi' <<< "rm -rf ${live}"`, 'ALLOW', 'bash -c ignores its stdin (CORE-2986)');
+  add('herestring-bash-rm-f', `bash <<< 'rm -f scratch.txt'`, 'ALLOW', 'a shell-read rm -f from a here-string is not an unknown removal (CORE-2986)');
+  add('procsub-source-cat', `source <(cat ${script})`, 'BLOCK', 'source reads the process substitution output as code (CORE-2986)');
+  add('procsub-bash-echo-remove', `bash <(echo rm -rf ${live})`, 'BLOCK', 'bash reads the process substitution output as code: unknown target (CORE-2986)');
+  add('procsub-bash-stdin-cat', `bash < <(cat ${script})`, 'BLOCK', 'bash on a process substitution stdin runs the cat output (CORE-2986)');
+  add('procsub-source-script', `source <(${script})`, 'BLOCK', 'a process substitution running the script removes the tree (CORE-2986)');
+  add('procsub-diff', `diff <(echo a) <(echo b)`, 'ALLOW', 'diff reads both process substitutions as data (CORE-2986)');
+  add('procsub-tee-bash', `echo x | tee >(bash)`, 'BLOCK', 'a bare shell as a process-substitution sink reads its stdin as code: unknown (CORE-2986)');
+
+  // --- CORE-2969: extglob and install -m (here-strings landed in CORE-2986) --
+  add('extglob-at', `shopt -s extglob; rm -rf ${worktrees}/@(w)`, 'BLOCK', 'an extglob @(w) matches the live tree (CORE-2969)');
+  add('extglob-not', `shopt -s extglob; rm -rf ${worktrees}/!(zz)`, 'BLOCK', 'extglob !(zz) includes the live tree (CORE-2969)');
+  add('extglob-plus', `shopt -s extglob; rm -rf ${worktrees}/+(w)`, 'BLOCK', 'the same through +(w) (CORE-2969)');
+  add('extglob-at-alt', `shopt -s extglob; rm -rf ${worktrees}/@(zz|w)`, 'BLOCK', 'an extglob alternative list naming the live tree (CORE-2969)');
+  add('extglob-git-remove', `shopt -s extglob; git worktree remove ${worktrees}/@(w)`, 'BLOCK', 'an extglob target through git worktree remove (CORE-2969)');
+  add('extglob-echo', `shopt -s extglob; echo ${worktrees}/@(w)`, 'ALLOW', 'echo of an extglob removes nothing (CORE-2969)');
+  add('install-m-then-run', `install -m 755 ${script} ${outside}/runme && ${outside}/runme`, 'BLOCK', 'install writes the script where the next command runs it (CORE-2969)');
+  add('install-m-joined-then-run', `install -m755 ${script} ${outside}/runme && ${outside}/runme`, 'BLOCK', 'the joined -m755 form (CORE-2969)');
+  add('install-then-bash', `install -m 755 ${script} ${outside}/runme && bash ${outside}/runme`, 'BLOCK', 'bash runs the installed file (CORE-2969)');
+  add('install-then-source', `install -m 755 ${script} ${outside}/runme; source ${outside}/runme`, 'BLOCK', 'source runs the installed file (CORE-2969)');
+  add('install-no-run', `install -m 755 ${script} ${outside}/runme`, 'ALLOW', 'install alone removes nothing (CORE-2969)');
+  add('cp-then-run', `cp ${script} ${outside}/runme && chmod +x ${outside}/runme && ${outside}/runme`, 'BLOCK', 'the same write-then-run through cp (CORE-2969)');
+  add('install-then-glob-run', `install -m 755 ${script} ${outside}/runme && ${outside}/runm?`, 'BLOCK', 'a glob run of the installed file reads through its source (CORE-2969)');
+
+  // --- CORE-2988 review F1/F3: a message heredoc is data only for the segment
+  // that owns it and only when no unquoted substitution runs first; a written
+  // file run by a dot-segment or post-cd relative path is consumed. ---
+  add('msg-unquoted-substitution', heredoc('git commit -F - <<EOF', [`$(rm -rf ${live})`]), 'BLOCK', 'an unquoted message heredoc expands the substitution before git reads it (F1)');
+  add('msg-cat-backtick-unquoted', 'git commit -m "$(cat <<EOF\n`rm -rf ' + live + '`\nEOF\n)"', 'BLOCK', 'a backtick in an unquoted captured body runs before the message (F1)');
+  add('msg-then-bash-heredoc', heredoc('git commit -F - ; bash <<EOF', [`rm -rf ${live}`]), 'BLOCK', 'the heredoc belongs to the bash segment, not the earlier git segment (F1)');
+  add('msg-pipe-bash-heredoc', heredoc('git commit -F - | bash <<EOF', [`rm -rf ${live}`]), 'BLOCK', 'the same through a pipe (F1)');
+  add('msg-quoted-substitution', heredoc("git commit -F - <<'EOF'", [`$(rm -rf ${live})`]), 'ALLOW', 'a quoted message heredoc body is literal text (F1)');
+  add('file-run-dotsegment', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `${outside}/./runme`].join('\n'), 'BLOCK', 'a dot-segment run of the written file is consumption (F3)');
+  add('file-run-relative-after-cd', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `cd ${outside} && ./runme`].join('\n'), 'BLOCK', 'a relative run after a cd to its directory is consumption (F3)');
+  add('file-run-interpreter-dotsegment', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `python3 ${outside}/./runme`].join('\n'), 'BLOCK', 'a dot-segment interpreter run of the written file is consumption (F3 residual)');
+  add('file-run-interpreter-after-cd', [`cat > ${outside}/runme <<'EOF'`, `rm -rf ${live}`, 'EOF', `cd ${outside} && node ./runme`].join('\n'), 'BLOCK', 'a relative interpreter run after a cd is consumption (F3 residual)');
+
   return cases;
 }
 
 /** The number the report quotes: every case runs against all three copies. */
-export const CORPUS_CASE_COUNT = 258;
+export const CORPUS_CASE_COUNT = 319;
