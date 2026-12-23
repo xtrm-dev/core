@@ -378,21 +378,21 @@ def other_writer_refusal(key, verb):
         _say('CAREFULLY', 'OW-02', f'JIRA_FORCE_WRITE=1 skipped the other-writer check on {key}, which changed '
                                    f'{age:.0f} min ago by {author!r}. --force is for a change you have READ, never '
                                    'for an assumption about its age, and the only record that you read it is the '
-                                   'text you write quoting it. Rule: post-guard.py:270-277 and project-management '
-                                   'SKILL.md:302-307. Do: quote the comment you read, with its id and UTC time, in the '
+                                   'text you write quoting it. Rule: post-guard.py:270-277 and jira.md '
+                                   '"Write variables". Do: quote the comment you read, with its id and UTC time, in the '
                                    'body you write.')
         return None
     event = 'OW-03' if verb == 'move' else 'OW-01'
     if verb == 'move':
         text_out = (f'another writer changed {key} within the hour, so this lane does not move it. One row has one '
                     'writer, and two writes inside an hour is the shape that lost a decision. Rule: board-audit '
-                    'SKILL.md:334 and 297-344. Do: report the row to the coordinator and wait; a re-read after the '
+                    'SKILL.md section 2, step 3. Do: report the row to the coordinator and wait; a re-read after the '
                     'other writer settles is the next step.')
     else:
         text_out = (f'{key} changed {age:.0f} minutes ago by {author} (comment at {utc(created)}), and the newest '
                     f'comment is: {text[:240]!r}. Nothing was written. A second writer on one row produces two '
                     'answers and the later one overwrites a decision the first one never saw. Rule: '
-                    'post-guard.py:263-277, project-management SKILL.md:302-307 and board-audit SKILL.md:334. '
+                    'post-guard.py:263-277, jira.md "Write variables" and board-audit SKILL.md section 2, step 3. '
                     'Do: read that comment, decide whether its content changes what you were going to do, and '
                     'either stop or write a change that names it (JIRA_FORCE_WRITE=1 once you have read it).')
     return 409, _say('REFUSED', event, text_out)
@@ -402,7 +402,7 @@ def transition_direction(key, body):
     """(status, text) when a transition POST must be refused, else None (TX-02 / TX-04)."""
     if not isinstance(body, dict):
         return _refuse(400, 'TX-02', 'the transition request body is not a JSON object, so its id cannot be checked. '
-                                     'Rule: board-audit SKILL.md:44-49. Do: send {"transition": {"id": "<id>"}} '
+                                     'Rule: board-audit SKILL.md section 2, Jira traps. Do: send {"transition": {"id": "<id>"}} '
                                      'with an id read live from the row.')
     fields = body.get('fields') if isinstance(body.get('fields'), dict) else {}
     update = body.get('update') if isinstance(body.get('update'), dict) else {}
@@ -410,7 +410,7 @@ def transition_direction(key, body):
         return _refuse(400, 'TX-04', 'the move carried a comment in the same request. Jira answers 204 for that '
                                      'request and silently drops the comment, so the board shows a move with no '
                                      'reason and the comment id you report does not exist. Rule: board-audit '
-                                     'SKILL.md:49. Do: send the move alone, then post the comment through the guarded '
+                                     'SKILL.md section 2, Jira traps. Do: send the move alone, then post the comment through the guarded '
                                      'comment path, then re-read the comment list and report the id you read back.')
     tid = str((body.get('transition') or {}).get('id') or '')
     live = TRANSITION_IDS_READ.get(key) or {}
@@ -421,7 +421,7 @@ def transition_direction(key, body):
                                      'Deferred in another (one id meant Blocked on one board and Deferred on '
                                      'another), so a '
                                      'remembered id moves tickets into the wrong status. Rule: board-audit '
-                                     'SKILL.md:44-49 and batch-protocol.md:7-10. Do: run `jira.py transition-by-id '
+                                     'SKILL.md section 2, Jira traps, and batch-protocol.md. Do: run `jira.py transition-by-id '
                                      '<KEY> <id>` (or `jira.py transition <KEY> "<status name>"`), which reads '
                                      'GET /rest/api/3/issue/<KEY>/transitions in the same process, prints each id '
                                      f'beside its name, and moves only an id it just read. Offered live now: {shown}.')
@@ -444,7 +444,7 @@ def link_direction(body):
         return {k: v for k, v in body.items() if k != BLOCK_MARKER}
     ref = ('In Jira the link type Blocks is read inward-to-outward, so inwardIssue is the blocker and '
            'outwardIssue is the blocked ticket. Reversed, the board says the wrong work is waiting. Rule: '
-           'verification.md:39-46 and waiting-production-audit.md:64-71. Do: declare `_blocks: {"blocker": '
+           'verification.md "Blocks links" and waiting-production-audit.md §1b. Do: declare `_blocks: {"blocker": '
            '<KEY>, "blocked": <KEY>}` (or call `jira.py link <BLOCKER> <BLOCKED>`), which builds '
            '{"inwardIssue": BLOCKER, "outwardIssue": BLOCKED}; the declaration is stripped before the request '
            'and the link is re-read at GET /rest/api/3/issueLink/<id>.')
@@ -476,16 +476,16 @@ def _verify_link(status, out):
     if st != 200 or not inward or not outward:
         return _refuse(409, 'LK-02', f'link {lid} was created but GET /rest/api/3/issueLink/{lid} could not be read '
                                      f'(HTTP {st}), so the direction is unproven and the link is not reported as '
-                                     'done. Rule: verification.md:39-46. Do: read the endpoint, print '
+                                     'done. Rule: verification.md "Blocks links". Do: read the endpoint, print '
                                      'inwardIssue.key and outwardIssue.key with the type name, and only then '
                                      'report the link.')
     _say('DONE', 'LK-03', f'link {lid} created: {inward} blocks {outward}. Checked: '
                             f'GET /rest/api/3/issueLink/{lid} shows type {kind} with inwardIssue {inward} and '
-                            f'outwardIssue {outward}. Rule: verification.md:39-46.'
+                            f'outwardIssue {outward}. Rule: verification.md "Blocks links".'
                             if str(kind).lower() == 'blocks' else
                             f'link {lid} created: type {kind}, inwardIssue {inward}, outwardIssue {outward}. '
                             f'Checked: GET /rest/api/3/issueLink/{lid} reads both ends back. Rule: '
-                            'verification.md:39-46.')
+                            'verification.md "Blocks links".')
     return status, out
 
 
@@ -537,7 +537,7 @@ def call(method, path, body=None):
             return _refuse(400, 'DP-02', f'a ticket with this summary already exists as {dup}. A scripted create once '
                                        'produced eight duplicate tickets from a re-import, and a duplicate splits '
                                        'the history, the sprint view and the audit. Rule: jira.md:173-188 and '
-                                       'board-audit SKILL.md:368-370. Do: search label substrate:<ref> and the '
+                                       'board-audit SKILL.md section 2, Jira traps. Do: search label substrate:<ref> and the '
                                        'exact summary first, compare the summary as an exact string after the read, '
                                        'then either reuse the existing ticket or change the title.')
         st, out = _raw_call(method, path, body)
@@ -622,7 +622,7 @@ def _move(key, tid, name, evidence=None):
                                        'merged on master, or being promoted to stable, says nothing about the image '
                                        'that serves traffic; the running image SHA is the only authority, and a '
                                        'ticket may be called done while its change is not live. Rule: '
-                                       'waiting-production-audit.md:8-11 and 32-41, project-management references/production.md "Production windows". '
+                                       'waiting-production-audit.md §0 and §1, project-management references/production.md "Production windows". '
                                        'Do: read the running image SHA and the merge commit, paste both values into '
                                        'the comment, and pass them as JIRA_DEPLOY_EVIDENCE (or the evidence '
                                        'argument) so this check sees them.')
@@ -637,7 +637,7 @@ def _move(key, tid, name, evidence=None):
                                        f'(HTTP {label_status}). The board now cannot tell an agent write from a '
                                        "person's write, which is the evidence the next auditor needs. The move "
                                        'continues and is not rolled back. Rule: jira.md:13-15 and board-audit '
-                                       'SKILL.md:108-119. Do: fix the label with a separate edit that keeps every '
+                                       'SKILL.md section 2, Jira traps. Do: fix the label with a separate edit that keeps every '
                                        'existing label, then re-read the label list; if it still fails, report the '
                                        'row as unlabelled rather than silent.')
     st, out = call('POST', f'/rest/api/3/issue/{key}/transitions', {'transition': {'id': tid}})
@@ -659,14 +659,14 @@ def _move(key, tid, name, evidence=None):
                                f'status reads {seen}, the label {ACTOR_LABEL} is '
                                f'{"present" if labelled else "MISSING"}, and the row was read back with '
                                f'GET /rest/api/3/issue/{key}. The move is recorded by id in this output so a later '
-                               'reader can repeat it. Rule: verification.md:5-8 and jira.md:13-15.')
+                               'reader can repeat it. Rule: verification.md "Per row" and jira.md:13-15.')
         return st, out
     _UNVERIFIED = True
     return _refuse(409, 'TX-05', f'{key} was sent transition id {tid} for {name!r} and Jira answered HTTP {st}, but '
                                   f'{MOVE_REREAD_TRIES + 1} re-reads of GET /rest/api/3/issue/{key} over about '
                                   f'{MOVE_REREAD_TRIES * MOVE_REREAD_SECONDS:.1f} s show status {seen} (HTTP {rst}). '
                                   'The move is UNVERIFIED, and this is not a failed move: it may still apply, so '
-                                  'this run exits 3 and the move must not be retried. Rule: verification.md:5-8 and '
+                                  'this run exits 3 and the move must not be retried. Rule: verification.md "Per row" and '
                                   'jira.md:13-15. Do: read the row directly and report what it says; if it still does '
                                   'not show the new status, report the row to the coordinator instead of moving it '
                                   'again.')
@@ -684,7 +684,7 @@ def transition(key, status, evidence=None):
         return _refuse(400, 'TX-01', f'the ticket {key} has no move to {status!r}. Jira offers these moves right now: '
                                     f'{shown}. A move is chosen from the live list, never from a name remembered '
                                     "from a skill file, because a project's transition ids and names change "
-                                    'between projects. Rule: jira.md:111-128 and board-audit SKILL.md:44-49. Do: '
+                                    'between projects. Rule: jira.md:111-128 and board-audit SKILL.md section 2, Jira traps. Do: '
                                     'pick the id from the list printed above, then run the move again.')
     return _move(key, ids[0], live[ids[0]], evidence)
 
@@ -703,7 +703,7 @@ def transition_by_id(key, tid, evidence=None):
                                     'Blocked in one project and Deferred in another (one id meant Blocked on one '
                                     'board and Deferred on another), so a remembered id moves tickets into the '
                                     'wrong status. '
-                                    'Rule: board-audit SKILL.md:44-49 and batch-protocol.md:7-10. Do: run `jira.py '
+                                    'Rule: board-audit SKILL.md section 2, Jira traps, and batch-protocol.md. Do: run `jira.py '
                                     f'transition-by-id {key} <id>` with an id from the live list — {shown} — or '
                                     f'`jira.py transition {key} "<status name>"` to let it resolve the live id.')
     print(f'move {live[tid]!r} (id {tid}) read live from {key} in this run')

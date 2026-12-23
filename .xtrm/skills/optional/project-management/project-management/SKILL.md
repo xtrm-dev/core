@@ -90,8 +90,9 @@ A default is what to do without a better reason. With one, depart from it and wr
 - **D4 Journal first, wake on events.** Every message wakes its receiver, and a wake re-reads its whole context and instructions: that is
   the usage quota, not the message. So decide what your contract lets you decide and journal it; others read it on their own cycle. Send a message only when the receiver must act or decide now: a blocker, a decision due within 2 h, a production anomaly, a
   data-correctness finding, a contract conflict. On crossed messages, act on the newest. Put several questions in one message. Do not message only to inform, acknowledge or report progress. Pass refs (issue, journal seq, PR head SHA), not retellings. The manager reads every lead journal each cycle and rules there; a blocker addressed to it is answered when it arrives.
-- **D5 Reviews and second opinions.** Review depth follows the PR's risk class (CORE-2908). Claude `pr-reviewer` for code, schema, config that changes behaviour, and agent doctrine; the DeepSeek
-  `pr-reviewer` for documentation and one-line config. One reviewer per PR family; every new head goes to the same reviewer as a delta review. The
+- **D5 Reviews and second opinions.** Depth follows the PR's risk class (CORE-2908). `low` (docs, skills, text): one light Sonnet review of the final
+  head. `standard`: one Sonnet `pr-reviewer`. `high` (production, credentials, hooks, migrations, release paths, HIGH/CRITICAL code): an Opus
+  `pr-reviewer`. Flash models do not review. One reviewer per PR family; a new head goes to the same reviewer as a delta review. The
   advisor (Opus) argues each option, not one lean; whoever decides writes their own position before reading it.
 - **D6 Land as soon as ready.** One PR per code area; a lead merges its master-only PRs on review; the manager merges what deploys, rides a
   promotion or spans workstreams. A night carries several changes, each with its own verify and rollback. A faster way to the goal changes the schedule the same day.
@@ -106,7 +107,7 @@ A default is what to do without a better reason. With one, depart from it and wr
 - **D10 Runtime by lifetime.** A bounded job with a contract and one result (review, probe, test, research, a LOW/MEDIUM build) is a
   specialist (`specialist_dispatch`): its lifecycle, feed and result are tracked for you. A long-lived seat that steers others or talks to the
   operator (manager, lead, board helper, a multi-day builder) is an `xt` session. Whoever launches an `xt` session closes it the cycle its
-  issue closes (`references/launching.md`, "Reaping") until the reaper does it (CORE-2910).
+  issue closes (`references/launching.md`, "Reaping"). `xt reap --sessions` sweeps finished, idle panes a launcher forgot.
 
 ## Changing this doctrine
 

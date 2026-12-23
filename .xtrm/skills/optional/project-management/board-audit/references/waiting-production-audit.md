@@ -1,18 +1,15 @@
-# METHOD — deciding and evidencing the Waiting Production status (rev 4)
+# METHOD — deciding and evidencing the Waiting Production status
 
-Proposal only: the worker that produced this method applied no status. Rev 2 replaces rev 1's
-premise, which was wrong in a way worth recording.
+Proposal only: this method applies no status.
 
-## 0. What rev 1 got wrong
+## 0. The running image decides, not the branch
 
-Rev 1 tested "the merge commit is not an ancestor of `origin/stable`" and called a row that failed
-that test *not deployed*. Being merged to `master` and promoted to `stable` says nothing about what
+"The merge commit is not an ancestor of `origin/stable`" does not mean *not deployed*. Being merged to `master` and promoted to `stable` says nothing about what
 runs: each container has its own image, and the images lag the branch by days. The running image SHA
 is the only authority on what production does.
 
-Measured with the project's deploy-status command (`make deploy-status` on the reference board,
-2026-10-30): each running service reported its own image SHA and start time, and the start times spread
-from 2026-10-17 to 2026-10-29 against a branch tip of 2026-10-30. Record per service: container, running
+The project's deploy-status command (`make deploy-status` on the reference board) reports, for each running
+service, its own image SHA and start time; the start times can spread over two weeks behind the branch tip. Record per service: container, running
 image, git SHA, start time.
 
 - An image tagged with a registry digest carries no git SHA in its tag: read the SHA from the deploy
@@ -21,7 +18,7 @@ image, git SHA, start time.
 - An image deployed from another repository, or a third-party image, has no SHA in this repository: the
   service is unmeasurable here, not live and not stale.
 
-## 1. The rule (rev 2, plus the exclusion in §1b)
+## 1. The rule (with the status definition in §1b)
 
 A row belongs in **Waiting Production** when all four facts hold and all four are shown:
 
@@ -34,26 +31,24 @@ A row belongs in **Waiting Production** when all four facts hold and all four ar
    <running-sha>` returns 1.
 4. **Nothing of its own open** — no open PR binds the ticket.
 
-Two refinements matter and both were tested:
+Two refinements matter:
 
 - **Scope, not membership.** A shared base Dockerfile that copies most of the source tree into every
   image makes *membership* say an API change affects every service built from it. It does — as image
-  content — but that is a host-wide staleness fact (several services ran code from 2026-10-17 to
-  2026-10-26), not a per-row status. The audit
+  content — but that is a host-wide staleness fact, not a per-row status. The audit
   scopes a change to the service whose code path it belongs to (§2) and reports staleness once, as a
   finding.
 - **Window rows are ordinary rows under this rule.** A `<prefix> window: <what>` row is a production
   *step*; if its code is not in the running image, Waiting Production is exactly its status.
 
-## 1b. The status definition — ADOPTED by fri30-coord 2026-10-30
+## 1b. The status definition
 
 > A row is Waiting Production when EVERY build vehicle it needs (PR/commit) is merged, and only its
 > own production step remains (deploy, window, switch-on). It is NOT Waiting Production if ANY
 > prerequisite window or row has not run yet. Purge, drop and reader-switch rows after an unrun writer
 > or parity step fail the test.
 
-This replaces rev 3's "window rows are excluded" rule, which was wrong: `PROJ-274` and `PROJ-338` are
-window rows and are ruled Waiting Production.
+Window rows are not excluded: a window row can be Waiting Production.
 
 **How to apply it.**
 
@@ -64,38 +59,24 @@ window rows and are ruled Waiting Production.
 | ran | status in config `done_statuses` (the done category). Every other status, Waiting Production included, is NOT RUN |
 | verdict | WP: every vehicle merged, and no unrun prerequisite **whose output its own step consumes**. NOT-WP: any vehicle unmerged, or such a prerequisite unrun |
 
-**Adopted refinement of the "ANY prerequisite" clause.** Read literally, clause 2 fails its own
-examples: `PROJ-274` has unrun inward `Blocks` links to 482, 498, 547 and 548, and `PROJ-338` to 486
-and 498, yet both are ruled WP. The clause that separates the ruling's four examples is whether the
+**Adopted refinement of the "ANY prerequisite" clause.** Read literally, the clause would refuse a
+deploy row that has unrun inward `Blocks` links although its vehicles are merged. What decides is whether the
 row's own step **consumes the output** of the unrun prerequisite: a service deploy needs code and an
 image and does not consume a writer swap's output at execution time, while a purge, a drop or a
-reader switch consumes the writer's output. fri30-coord adopted this wording on 2026-10-30 and upheld
-the two cut rows.
+reader switch consumes the writer's output.
 
-**Worked examples carried in the ruling:**
+**Worked examples:**
 
-- `ISSUE-342` — NOT WP. Vehicle #1149 merged, but the freeze consumes the output of the `ISSUE-386`
-  allowlist rotation, which has not run.
-- `ISSUE-520` — NOT WP, unmeasured. Stale in-progress window; the owner question is posted as a Jira
-  comment on the row, so its own step is not established as the remaining one.
-- `PROJ-274`, `PROJ-338` — WP (vehicles merged; the deploy is the remaining step).
-- `ISSUE-354`, `ISSUE-361` — NOT WP (the bridge and the purge/drop consume an unrun writer and parity
-  step's output).
+- A freeze whose vehicle is merged but which consumes the output of an allowlist rotation that has not run: NOT WP.
+- A stale in-progress window with an open owner question on the row: NOT WP, unmeasured, because its own step is
+  not established as the remaining one.
+- A deploy whose vehicles are merged, so that the deploy is the remaining step: WP.
+- A bridge, or a purge/drop, that consumes the output of an unrun writer or parity step: NOT WP.
 
-**Binding correction (rev 5).** A `#n` mention in row text is a *reference*, not a vehicle: `ISSUE-346`
-names #938, #943, #946, #1099 and #1103, and only #938 is its governing vehicle (#1099 removes a stale
-options read path). Where a row names no governing PR, the binding falls back to the PR whose body
-carries `Jira binding:` for that ticket. Applied to all 22 rows, 16 rows change under a
-"any mention counts" reading and none changes under "governing vehicle only" — so the governing reading
-is the one used in the audit.
-
-**One correction to the wording, with evidence.** Taken literally, "NOT Waiting Production if ANY
-prerequisite has not run" contradicts the ruling itself: `PROJ-274` blocks-by `ISSUE-482`, `ISSUE-498`,
-`ISSUE-547`, `ISSUE-548` (all unrun) and names `ISSUE-548` and `ISSUE-482` in its own Preconditions,
-yet it is ruled WP. The distinction that actually separates the four ruled examples is whether the row's
-own step **consumes the output** of the unrun prerequisite: a deploy needs code and an image (vehicles),
-a purge/drop/reader switch needs the writer's output. Written that way, all 22 verdicts hold and
-`ISSUE-354`/`ISSUE-361` fail by deduction rather than by ruling.
+**Binding.** A `#n` mention in row text is a *reference*, not a vehicle: a row can name five PRs and have one
+governing vehicle. Where a row names no governing PR, the binding falls back to the PR whose body
+carries `Jira binding:` for that ticket. Counting any mention as a vehicle changes most verdicts, so use the
+governing vehicle only.
 
 ## 2. The mapping rule (path → service)
 
@@ -117,20 +98,18 @@ command per PR, identical to `gh pr view <n> --json files` for a merge commit, w
 
 | fact | command |
 |---|---|
-| open rows | `POST /rest/api/3/search/jql`, `jql = project = $PM_JIRA_PROJECT AND statusCategory != Done` (318 rows, 4 pages) |
+| open rows | `POST /rest/api/3/search/jql`, `jql = project = $PM_JIRA_PROJECT AND statusCategory != Done` (all pages) |
 | built | `gh pr list --state merged --limit 400 --json number,body,title,mergeCommit,mergedAt` (merge SHA pasted, never typed) |
-| still open | `gh pr list --state open` (59 PRs) |
+| still open | `gh pr list --state open` |
 | scope | `git show --name-only --format= <merge-sha>` |
 | live | the deploy-status command, then `git merge-base --is-ancestor <merge-sha> <running-sha>` per scoped container |
 
-**Stamp discipline.** A stamp is only usable if it names the clock it came from. Rev 1 and rev 2 of
-this audit carried stamps one hour ahead of host UTC (16:04Z reported while the host read 15:04Z).
-Every stamp is now produced by `date -u` **cross-checked against `timedatectl`'s Universal time in the
+**Stamp discipline.** A stamp is only usable if it names the clock it came from. Every stamp is produced by `date -u` **cross-checked against `timedatectl`'s Universal time in the
 same command batch**, and both are printed in the artefact. A stamp that disagrees with the host
 clock invalidates deadline claims built on it, so the check costs one line and is not optional.
 
-Fetch the refs explicitly; all five running SHAs were already present in this clone
-(`git cat-file -e <sha>^{commit}`), so no fetch of a tag was needed:
+Fetch the refs explicitly, and check that each running SHA is present in the clone
+(`git cat-file -e <sha>^{commit}`):
 
 ```
 git fetch origin +refs/heads/master:refs/remotes/origin/master +refs/heads/stable:refs/remotes/origin/stable
@@ -139,26 +118,22 @@ git rev-parse --short origin/master origin/stable
 
 ## 4. Controls (mandatory, from the same artefact)
 
-- **Positive** — a non-window row known to be built and not live must appear: `ISSUE-425` (PR #906,
-  merge `5482a00b33`); scoped to two services, `merge-base --is-ancestor 5482a00b33 <running-sha>` →
-  rc=1 against both running SHAs.
-- **Negative** — a row already live must NOT appear: `ISSUE-165` (PR #865, merge `553cad6f5f`) is LIVE
-  on the service that contains it (`… <running-sha>` → rc=0), and is absent from the proposal.
-- **Window control (rev 3's exclusion withdrawn by §1b)** — `PROJ-338` is a window row, NOT-LIVE by
-  ancestry, and ruled WP. It must **appear**: a run that drops it still applies rev 3's window exclusion.
-- **Instrument control** — `ISSUE-419`/`ISSUE-423`, which rev 1 called *stale-deployed* because their
-  merges were on `stable`, are NOT-LIVE under the running SHAs. Rev 1's answer and rev 2's answer
-  disagree on exactly the rows the premise correction predicted, which is why the correction is
-  verified rather than accepted.
+- **Positive** — a non-window row known to be built and not live must appear:
+  `merge-base --is-ancestor <merge-sha> <running-sha>` → rc=1 against every service it is scoped to.
+- **Negative** — a row already live must NOT appear: rc=0 on the service that contains it, and the row is absent
+  from the proposal.
+- **Window control** — a window row that is NOT-LIVE by ancestry and WP by §1b must **appear**: a run that drops
+  it excludes window rows by mistake.
+- **Instrument control** — a row whose merge is on `stable` but not in the running image must be NOT-LIVE. A run
+  that calls it deployed is testing the branch instead of the image.
 
 ## 5. Traps, each observed
 
-- **A status is a claim, not a measurement.** 5 of the 8 rows carrying Waiting Production have no PR
-  binding at all, and 2 more are NOT-LIVE only by luck of an old image.
-- **Services run stale code.** On 2026-10-30 four services ran images from 2026-10-17 to 2026-10-26
-  against a `master` tip of 2026-10-30. Report this as one host-level number per service; do not let
+- **A status is a claim, not a measurement.** Rows can carry Waiting Production with no PR
+  binding at all, or be NOT-LIVE only by luck of an old image.
+- **Services run stale code**, sometimes weeks behind the `master` tip. Report this as one host-level number per service; do not let
   it turn every row into Waiting Production.
-- **19 of 51 rows are unmeasurable** because their PRs touch docs, tests, make targets or compose
+- **Some rows are unmeasurable** because their PRs touch docs, tests, make targets or compose
   files only. Their absence from the proposal is not absence of work; it is absence of evidence, and
   it needs its own fix (a deploy manifest per PR, or a `no-image` marker).
 - **The 400-PR window is a window**; state it with the read time. Every row is invalidated by the next

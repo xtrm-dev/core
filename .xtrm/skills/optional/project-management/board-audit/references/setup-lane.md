@@ -144,6 +144,9 @@ visible before an operator message waits on it. Leads are not checked: several l
 
 ## Running the lane
 
+The helper session is one `xt pi` worker on the pack default model (launch syntax: `project-management/references/launching.md`). Do not
+run it on Muse Spark, which stops mid-task.
+
 Start one scheduler and one dead-man switch per lane. Both append to `$PM_LANE_DIR/events.log`, which the
 session monitor tails (`tail -n 0 -F "$PM_LANE_DIR/events.log"`, exactly one tail).
 

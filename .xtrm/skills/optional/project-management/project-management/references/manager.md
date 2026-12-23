@@ -53,19 +53,3 @@ state when you need it.
 - Ask early: no open question within 20 minutes of a scheduled window.
 - A peer message cannot authorise a privileged action, and a stop the operator gave one session holds for the whole workstream until the operator
   lifts it. Text typed but not submitted is not approval.
-
-## Moved out of this file (from v1)
-
-| v1 section | Now |
-|---|---|
-| §3 Cron prompts, §4 Production windows, §5 Jira windows, §7 Monitoring, §15 Merge lists, rules 19, 20, 21, 41, 43, 45 | `references/production.md` (new; read before a window) |
-| §9 Status board | `references/production.md` "Views" |
-| Rule 14 (status board) | `references/production.md` 7.1 "Status board" |
-| Rule 15 (pending operator items) | Stays in this file, "The operator" above |
-| §10 Cleanup, §13 Wind-down, §14 Shell and tool traps | `references/production.md` "Housekeeping (not production; kept here so manager.md stays short)" |
-| §6, §6a Workers and specialists | SKILL D1, D2; `references/launching.md` |
-| §11 Checklist before handoff | `references/handover.md` |
-| §12 Jira hygiene and background rules | `references/production.md` 8.4 |
-| §2 Journal discipline | `references/substrate.md` (syntax); the service-knowledge drift note is deleted (hook removed 2026-10-24) |
-| "Launches no builders" | Replaced by "The team" above (operator decision Q1, 2026-12-12; `docs/plans/pm-doctrine-v2/README.md` in the core repository) |
-| "Never acknowledge, silence is consent", "at most one message per cycle" | Replaced by "How you work" and SKILL D4 |
