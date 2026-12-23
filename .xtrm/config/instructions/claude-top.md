@@ -55,14 +55,14 @@ Domain packs (`sre-ops`, `security-ops`, `research-methods`, `xtrm-development`,
 
 ## Rule conflict — TaskCreate / TodoWrite
 
-Durable work lives in Substrate, not in chat task lists. Runtime-local task planning coexists with the Issue contract — the Issue is the durable authority; local plans are ephemeral execution tracking. Resume via the Resume Capsule (`sb issue resume`); never re-derive state from conversation history. Do not create MEMORY.md files.
+Durable work lives in Substrate, not in chat task lists. Runtime-local task planning coexists with the Issue contract — the Issue is the durable authority; local plans are ephemeral execution tracking. Resume via the Resume Capsule (`sb issue resume`); never re-derive state from conversation history. Do not create MEMORY.md files in a repository (Claude Code's own memory folder is outside it).
 
 <!-- contract:end -->
 
 ## Runtime notes (Claude Code)
 
-- Project skills catalog: Claude's native skill discovery (`~/.claude/skills/`); force-load a skill's body at turn 1 via `/skill-<name>`.
+- Project skills catalog: Claude's native skill discovery (`~/.claude/skills/`); force-load a skill's body at turn 1 via `/<name>`.
 - Full workflow examples + prompt-shaping guidance: `/using-xtrm` on demand for both runtimes.
-- Hook/skill work: `/hook-development`, `/skill-creator`.
+- Hook/skill work: `/skill-creator`; `/hook-development` needs the optional `xtrm-development` pack.
 - Worktree launch: `xt claude` — launch Claude Code in a sandboxed worktree; `xt claude --role <specialist>` for an interactive specialist session (e.g. `chain-coordinator`, `pr-reviewer`, `sre-triage`). Coordination and escalation live in `/multiplexing` Pattern 7 and `/using-specialists`.
 - Claude Code notes: prefer targeted reads over full-file dumps. For a symbol you are about to change, establish callers and blast radius with `codegraph callers` / `codegraph impact` on a fresh index (`codegraph status --strict` exit 0); `ast-grep` finds the edit sites when you cannot name the symbol.

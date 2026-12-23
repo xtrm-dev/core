@@ -26,9 +26,10 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     done
 done < /dev/stdin
 
-# ── Existing: skill-staleness check ──────────────────────────────────────
-if command -v python3 &>/dev/null && [ -f "/home/dawid/projects/jaggers-agent-tools/project-skills/service-skills-set/.claude/git-hooks/skill_staleness.py" ]; then
-    python3 "/home/dawid/projects/jaggers-agent-tools/project-skills/service-skills-set/.claude/git-hooks/skill_staleness.py" || true
+# ── Skill-staleness check (skipped when the repo has no service-knowledge install) ──
+staleness="$(git rev-parse --show-toplevel 2>/dev/null)/.xtrm/skills/default/service-knowledge/install/git-hooks/skill_staleness.py"
+if command -v python3 &>/dev/null && [ -f "$staleness" ]; then
+    python3 "$staleness" || true
 fi
 
 # pre-commit framework: push-stage hooks (semgrep, osv-scanner)

@@ -146,7 +146,7 @@ describe('agent-contract parity (ISSUE-136 + skills-v4 + substrate doctrine)', (
     for (const marker of [
       /Claude Code/,
       /~\/\.claude\/skills\//,
-      /\/skill-<name>/,
+      /`\/<name>`/,
       /\/hook-development/,
       /`xt claude`/,
       /available_skills/,
@@ -172,7 +172,7 @@ describe('agent-contract parity (ISSUE-136 + skills-v4 + substrate doctrine)', (
     for (const marker of [
       /Claude Code/,
       /~\/\.claude\/skills\//,
-      /\/skill-<name>/,
+      /`\/<name>`/,
       /\/hook-development/,
       /`xt claude`/,
     ]) {
