@@ -107,7 +107,7 @@ A default is what to do without a better reason. With one, depart from it and wr
 - **D10 Runtime by lifetime.** A bounded job with a contract and one result (review, probe, test, research, a LOW/MEDIUM build) is a
   specialist (`specialist_dispatch`): its lifecycle, feed and result are tracked for you. A long-lived seat that steers others or talks to the
   operator (manager, lead, board helper, a multi-day builder) is an `xt` session. Whoever launches an `xt` session closes it the cycle its
-  issue closes (`references/launching.md`, "Reaping"). `xt reap --sessions` sweeps finished, idle panes a launcher forgot.
+  issue closes (`references/launching.md`, "Reaping"). `xt reap --sessions --apply` sweeps finished, idle panes a launcher forgot (bare `--sessions` is a dry run that only prints its plan).
 
 ## Changing this doctrine
 
