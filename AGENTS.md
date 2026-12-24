@@ -81,14 +81,14 @@ Domain packs (`sre-ops`, `security-ops`, `research-methods`, `xtrm-development`,
 
 ## Rule conflict — TaskCreate / TodoWrite
 
-Durable work lives in Substrate, not in chat task lists. Runtime-local task planning coexists with the Issue contract — the Issue is the durable authority; local plans are ephemeral execution tracking. Resume via the Resume Capsule (`sb issue resume`); never re-derive state from conversation history. Do not create MEMORY.md files.
+Durable work lives in Substrate, not in chat task lists. Runtime-local task planning coexists with the Issue contract — the Issue is the durable authority; local plans are ephemeral execution tracking. Resume via the Resume Capsule (`sb issue resume`); never re-derive state from conversation history. Do not create MEMORY.md files in a repository (Claude Code's own memory folder is outside it).
 
 <!-- contract:end -->
 
 ## Runtime notes (Claude Code + Pi)
 
 - Claude Code reads this file directly when no `CLAUDE.md` exists (2.1.277+); an existing `CLAUDE.md` that imports it with `@AGENTS.md` still works, and both files carry the same contract body from one source.
-- Claude Code skills: native discovery (`~/.claude/skills/`); force-load a skill's body at turn 1 via `/skill-<name>`. Hook and skill work: `/hook-development`, `/skill-creator`.
+- Claude Code skills: native discovery (`~/.claude/skills/`); force-load a skill's body at turn 1 via `/<name>`. Hook and skill work: `/skill-creator`; `/hook-development` needs the optional `xtrm-development` pack.
 - Claude Code worktree launch: `xt claude` — Claude Code in a sandboxed worktree; `xt claude --role <specialist>` for an interactive specialist session.
 - Pi skills: native `<available_skills>` metadata; force-load a skill's body at turn 1 via `/skill:<name>`.
 - Pi worktree launch: `xt pi` — Pi in a sandboxed worktree; `xt pi --role <specialist>` for an interactive specialist session (e.g. `chain-coordinator`, `pr-reviewer`, `sre-triage`).

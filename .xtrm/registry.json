@@ -338,7 +338,7 @@
           "version": "0.15.3"
         },
         "service-knowledge/install/git-hooks/skill_staleness.py": {
-          "hash": "39d1ac16dee329bab34a646216e2d851856a07d53f6c0f909709fe217f2ba22f",
+          "hash": "4e6353ae291be30cca7bee8a3400c7c5a4449fa9f5dbd7524b74bc439fc1725b",
           "version": "0.15.3"
         },
         "service-knowledge/install/install-service-knowledge.py": {
@@ -1205,7 +1205,7 @@
           "version": "0.15.3"
         },
         "security-ops/security-bootstrap/templates/.githooks/pre-push.template": {
-          "hash": "71e86abf117b91ed38b8231eb663b4aca4a028ea9a875bdf77b57856de721b80",
+          "hash": "ca7bbae937e6f1ee827561d10aa3361f40eb3b30aa9339ccf4a8469f09af96c7",
           "version": "0.15.3"
         },
         "security-ops/security-bootstrap/templates/.github/workflows/gitleaks.yml": {
@@ -1640,15 +1640,15 @@
           "version": "0.15.3"
         },
         "instructions/agent-contract.md": {
-          "hash": "7ff6ec23267012c94751d628c0aef72c1c9c372bc487493c0d274fcaa1e3fb1d",
+          "hash": "ef5cdff37c5f9c43fd6f1082a4ad616fd1dc50e712b9bca5c3b8169ee1fe698c",
           "version": "0.15.3"
         },
         "instructions/agents-top.md": {
-          "hash": "1786b9e4b2523aa021e43390ea0fa245b22ddf5f8febc5f3d219f9adcb391988",
+          "hash": "81b69c6f210b84eeb9ab8bb2354280d0459b21edf0afc01036ab08b68586fb5c",
           "version": "0.15.3"
         },
         "instructions/claude-top.md": {
-          "hash": "31048f092934d7f53084eed9380687e217b6fe29237cee4bc9a8ce51a008446a",
+          "hash": "e994130d9a58d2462bbf6b6569b1c57637c36383e972d62ad3481610111ebf0f",
           "version": "0.15.3"
         },
         "instructions/global-system-prompt.md": {

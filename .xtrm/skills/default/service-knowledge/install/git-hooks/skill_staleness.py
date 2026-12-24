@@ -136,8 +136,7 @@ def check_skill_staleness(
         return (
             f"  {service}: SKILL.md older than changed source\n"
             f"    Trigger: {stale_triggers[0]}\n"
-            f"    Action:  python3 /path/to/jaggers-agent-tools/project-skills/install.py {service} --force\n"
-            f"             Then perform Phase 2 deep dive (see SKILL.md)"
+            f"    Action:  update the {service} SKILL.md with the service-knowledge skill"
         )
     return None
 

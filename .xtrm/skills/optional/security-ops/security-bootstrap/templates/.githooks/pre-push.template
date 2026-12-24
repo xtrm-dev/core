@@ -7,6 +7,11 @@ set -uo pipefail
 PROTECTED_BRANCHES="main master"
 remote="${1:-origin}"
 
+# Capture the push-info lines once: both the protected-branch loop below
+# and skill_staleness.py read them from stdin, and a drained pipe would
+# starve the second reader (the staleness check would silently never fire).
+push_info="$(cat)"
+
 while read -r local_ref local_sha remote_ref remote_sha; do
     # Block by destination ref — covers `git push origin HEAD:main` etc.
     branch="${remote_ref#refs/heads/}"
@@ -24,11 +29,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             exit 1
         fi
     done
-done < /dev/stdin
+done <<< "$push_info"
 
-# ── Existing: skill-staleness check ──────────────────────────────────────
-if command -v python3 &>/dev/null && [ -f "/home/dawid/projects/jaggers-agent-tools/project-skills/service-skills-set/.claude/git-hooks/skill_staleness.py" ]; then
-    python3 "/home/dawid/projects/jaggers-agent-tools/project-skills/service-skills-set/.claude/git-hooks/skill_staleness.py" || true
+# ── Skill-staleness check (skipped when the repo has no service-knowledge install) ──
+staleness="$(git rev-parse --show-toplevel 2>/dev/null)/.xtrm/skills/default/service-knowledge/install/git-hooks/skill_staleness.py"
+if command -v python3 &>/dev/null && [ -f "$staleness" ]; then
+    printf '%s\n' "$push_info" | python3 "$staleness" || true
 fi
 
 # pre-commit framework: push-stage hooks (semgrep, osv-scanner)

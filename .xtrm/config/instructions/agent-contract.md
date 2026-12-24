@@ -56,6 +56,6 @@ Domain packs (`sre-ops`, `security-ops`, `research-methods`, `xtrm-development`,
 
 ## Rule conflict — TaskCreate / TodoWrite
 
-Durable work lives in Substrate, not in chat task lists. Runtime-local task planning coexists with the Issue contract — the Issue is the durable authority; local plans are ephemeral execution tracking. Resume via the Resume Capsule (`sb issue resume`); never re-derive state from conversation history. Do not create MEMORY.md files.
+Durable work lives in Substrate, not in chat task lists. Runtime-local task planning coexists with the Issue contract — the Issue is the durable authority; local plans are ephemeral execution tracking. Resume via the Resume Capsule (`sb issue resume`); never re-derive state from conversation history. Do not create MEMORY.md files in a repository (Claude Code's own memory folder is outside it).
 
 <!-- contract:end -->
