@@ -1,10 +1,8 @@
 # Hygiene predicates — CANONICAL for this lane
 
-Ruling: fri30-coord, 2026-10-30 ~19:15Z — "ADOPT your documented predicates as canonical now."
-Reason: the three saved filters in config `hygiene_filters` ("Open without dates", "Overdue, not done",
-"Next 48 hours") answered `404` (a localised "cannot use the selected filter") to the Jira credential this
-lane uses (deleted, or never shared). Positive control on the same endpoint and credential: other saved
-filters of the board returned 200 with their JQL, and `GET /rest/api/3/filter/favourite` returned `[]`.
+These predicates replace a live read of the three saved filters in config `hygiene_filters` ("Open without dates",
+"Overdue, not done", "Next 48 hours"): a saved filter that is deleted or not shared with the lane's Jira credential
+answers `404`.
 
 Cycle reports cite THIS FILE and the JQL key below. They do not carry `FILTER-UNAVAILABLE`, and the
 operator is never asked to re-share the filters. All predicates are `project = $PM_JIRA_PROJECT` (the scripts substitute the key) and are read with `GET /rest/api/3/search/jql?jql=...&maxResults=100`
@@ -21,23 +19,23 @@ predicate; a `FAILED` predicate prints `CONTROL-FAILED` and its number is not a 
 Exit status 3 means a control failed.
 
 - **CTRL-pop** — population control, not a control of any predicate:
-  `project = $PM_JIRA_PROJECT AND labels = window AND statusCategory != Done` (113 rows on 2026-10-31). An empty or
+  `project = $PM_JIRA_PROJECT AND labels = window AND statusCategory != Done`. An empty or
   implausible result means the credential or the endpoint broke, not that the board is empty.
-- **H1** — positive: an actual H1 row (e.g. ISSUE-356) must return 1 under H1. Negative: an open window
-  that HAS a due date (e.g. ISSUE-587) must return 0 under H1.
+- **H1** — positive: an actual H1 row must return 1 under H1. Negative: an open window
+  that HAS a due date must return 0 under H1.
 - **H2** — positive: an actual H2 row (missing its due date or its slot start) → 1. Negative: an open
   window that HAS both fields → 0 (same population, opposite field values).
-- **H3** — positive: a row with a date pattern in its summary (ISSUE-528) → 1. Negative: a window whose
-  summary has no date pattern (ISSUE-587) → 0.
+- **H3** — positive: a row with a date pattern in its summary → 1. Negative: a window whose
+  summary has no date pattern → 0.
 - **H4** — positive: `parent IS EMPTY` must accept a row where the field really is empty, taken from
-  outside the window population (ISSUE-585) → 1. Negative: a window that HAS a parent (ISSUE-587) → 0.
+  outside the window population → 1. Negative: a window that HAS a parent → 0.
   H4 = 0 therefore means "no window is parentless", not "the predicate is broken". A positive control
   inside the window population is impossible while H4 = 0, and demanding one would force a false alarm.
-- **O1w** — positive: an actual O1w row (ISSUE-566) → 1. Negative: an overdue `Blocked` window
-  (ISSUE-521) → 0, because Blocked is not workable.
+- **O1w** — positive: an actual O1w row → 1. Negative: an overdue `Blocked` window
+  → 0, because Blocked is not workable.
 
 Superseded control, do not reuse: HC3 (`parent is EMPTY`) as H4's "negative control" was the same
-predicate as H4, so H4 = 0 was uncontrolled (caught 2026-10-31, fixed here).
+predicate as H4, so H4 = 0 was uncontrolled.
 
 ## H1 — windows with no due date (mirrors "Open without dates" for the subset that is a defect)
 
@@ -45,10 +43,8 @@ predicate as H4, so H4 = 0 was uncontrolled (caught 2026-10-31, fixed here).
 project = $PM_JIRA_PROJECT AND labels = window AND statusCategory != Done
   AND issuetype in (Task, Story) AND duedate is EMPTY
 ```
-Report the keys. Widening to all types (no `labels = window`) returns ~160 rows of ordinary backlog and is
+Report the keys. Widening to all types (no `labels = window`) returns the ordinary backlog and is
 not a defect list — the label-restricted subset is the finding.
-Observed 2026-10-30 19:09Z: 11 open rows (ISSUE-247, 292, 309, 315, 318, 325, 327, 328, 354, 356, 564);
-15 including terminal statuses.
 
 ## H2 — windows missing a slot field (due date or slot start)
 
@@ -56,9 +52,8 @@ Observed 2026-10-30 19:09Z: 11 open rows (ISSUE-247, 292, 309, 315, 318, 325, 32
 project = $PM_JIRA_PROJECT AND labels = window AND (duedate is EMPTY OR <custom_fields.window_start> is EMPTY)
 ```
 The documented health check says this must return 0; it does not. Report the count and the status
-breakdown, never a per-row fix list (62 rows on 2026-10-30, spread over eight statuses, open and
-terminal alike). Slot fields on a closed
-window are a record unless the window never ran (`board-audit`, standing rules).
+breakdown, never a per-row fix list (open and terminal rows alike). Slot fields on a closed
+window are a record unless the window never ran (`references/batch-protocol.md`, "Window rows").
 
 ## H3 — dates in window titles
 
@@ -66,14 +61,13 @@ window are a record unless the window never ran (`board-audit`, standing rules).
 project = $PM_JIRA_PROJECT AND labels = window AND summary ~ "10-*"
 ```
 Must be 0 by the row rule (dates live in the start-date field, duedate, and the window-start and window-end fields; config `custom_fields`).
-Observed 2026-10-30: 19 rows, mostly closed.
 
 ## H4 — parentless windows
 
 ```
 project = $PM_JIRA_PROJECT AND labels = window AND parent is EMPTY
 ```
-Observed 2026-10-31: **0** — clean. Its control is the pair described above: the mechanism demonstrably
+Its control is the pair described above: the mechanism demonstrably
 accepts a parentless issue, and rejects a window that has a parent.
 
 ## O1w — overdue and workable windows (mirrors "Overdue, not done", the high-signal subset)
@@ -83,8 +77,7 @@ project = $PM_JIRA_PROJECT AND statusCategory != Done AND status not in (Blocked
   AND duedate < now() AND labels = window
 ```
 `Blocked` and `Deferred` are excluded because they are not workable: the saved overdue filter tests
-"workable and past its date", not "past its date" (ISSUE-335 was falsely reported late by the looser predicate).
-5 rows on 2026-10-30 (ISSUE-365, 388, 457, 497, 520).
+"workable and past its date", not "past its date".
 
 ## O1b — overdue and workable, all types (context, not a defect list)
 
@@ -92,10 +85,8 @@ project = $PM_JIRA_PROJECT AND statusCategory != Done AND status not in (Blocked
 project = $PM_JIRA_PROJECT AND statusCategory != Done AND status not in (Blocked, Deferred)
   AND duedate < now()
 ```
-The broad predicate legitimately includes Stories (ISSUE-432 … ISSUE-447) and long-dead rows (ISSUE-49,
-ISSUE-68); report those separately, not as window misses. O1b carries no separate control pair: it
-differs from O1w only by the label restriction, and its population is reported as context. Before
-MMD-3546 this file called both rows `O1` while the script reported `O1w` and `O1b`.
+The broad predicate legitimately includes Stories and long-dead rows; report those separately, not as window misses. O1b carries no separate control pair: it
+differs from O1w only by the label restriction, and its population is reported as context.
 
 ## N1 — next 48 hours (mirrors "Next 48 hours")
 
@@ -106,14 +97,13 @@ project = $PM_JIRA_PROJECT AND labels = window AND statusCategory != Done
 Slot-time matching is deliberately **by due date, not by the window-start field**: a JQL range on that field compares
 in the value's STORED offset, so a 09:07Z window answers a `10:00-11:00` query and misses a `09:00-10:00`
 one. Query wide by date, then convert each row to UTC with `zoneinfo` before trusting the match.
-Observed 2026-10-30: 26 rows.
 
 ## N2 — open items with no due date, all types (context, not a defect list)
 
 ```
 project = $PM_JIRA_PROJECT AND statusCategory != Done AND duedate is EMPTY
 ```
-160 rows on 2026-10-30. Reported only as a board-shape number.
+Reported only as a board-shape number.
 
 ## Reporting rules
 
@@ -155,9 +145,8 @@ RECENT window; entries created after 00:00Z) and today's merged PRs
 - a journal mention with no closure and no merge is `INFO`, never drift.
 
 **Never read the journal with `show` for a "today" question.** `show` returns the OLDEST entries first,
-so any `--limit` below the head silently hides the recent window. At `--limit 400` on 2026-10-31 it
-stopped at seq 400 (2026-10-21) while the head was 1790, and the sweep reported "no drift today" — a
-blind instrument reading as a quiet board (MMD-3223 cycle 09:36Z). The script now reads `timeline` and
+so any `--limit` below the head silently hides the recent window, and the sweep reports "no drift today" — a
+blind instrument reading as a quiet board. The script reads `timeline` and
 enforces three coverage controls, printing `UNMEASURED` instead of a zero when any fails:
 
 1. **live** — the newest entry is younger than 3600 s (catches a stale or cached read);
@@ -166,16 +155,11 @@ enforces three coverage controls, printing `UNMEASURED` instead of a zero when a
 3. **not at the limit** — a window exactly at `--limit` is truncation, not coverage.
 
 Negative control for all three: run the cycle with a stub `sb` on `PATH` that returns entries two hours
-old; it must print `drift: UNMEASURED`. A real read prints its rows (2026-10-31 12:45Z: 4 rows, including
-ISSUE-335 `Deferred` with merged PR #1160).
-
-
+old; it must print `drift: UNMEASURED`. A real read prints its rows.
 
 Ticket-to-PR matching is by `<PM_JIRA_PROJECT>-\d+` in the PR title and body, so a PR that mentions many tickets can
 produce a false candidate: report `MISMATCH` rows as candidates, not as facts, to the owning lead (the
 manager when the row has no workstream parent).
 
 Prove the instrument before trusting a quiet day: today's sweep returning nothing is a measurement only
-after `--since=<yesterday>` produces rows. On 2026-10-31 the replay of 2026-10-30 produced 17 rows
-(14 OK, 3 candidate mismatches: ISSUE-477 `Blocked`, ISSUE-482 `Pronto`, ISSUE-483 `Blocked`, each with a
-merged PR), while the same `gh` command returned 0 for 2026-10-31 and 23 for 2026-10-30.
+after `--since=<yesterday>` produces rows.

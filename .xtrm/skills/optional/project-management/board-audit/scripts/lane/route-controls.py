@@ -32,10 +32,8 @@ NEGATIVE_LITERAL = [
     ("ok.", None, "info", "bare ack"),
 ]
 
-# DOCUMENTED DIVERGENCE, not a defect. board-audit SKILL.md says "@xtrm-bot ok." must be INFO, while
-# route-watch.py carries a LATER dated ruling (coordinator, 2026-11-01T12:00Z): every operator comment that
-# tags the bot is a DECISION about the row it sits on, ordered before the ACK test on purpose. The later,
-# narrower rule wins and it matches the "err toward forwarding" doctrine, so the control encodes the code.
+# Every operator comment that tags the bot is a DECISION about the row it sits on, ordered before the ACK test
+# on purpose (coordinator ruling, 2026-11-01T12:00Z). board-audit SKILL.md section 5 says the same.
 MENTION_CASES = [
     ("@xtrm-bot ok.", "decision", "mention-bot", "bot mention outranks the ack test (2026-11-01T12:00Z ruling)"),
 ]

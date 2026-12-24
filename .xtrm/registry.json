@@ -781,27 +781,27 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/references/agentrun.md": {
-          "hash": "cc2ff8ac1cdebe7a92b877b0cbdfafa08f8519d17708360d3834f565e2af16d6",
+          "hash": "7a16238e65651cf051a1618ab555ab14be32afd99dea680d98ec4a5daed38ce8",
           "version": "0.15.3"
         },
         "project-management/board-audit/references/audit-harness.md": {
-          "hash": "95ddc0b30091c09283565ac21aa38420a3a33055e35d311b1c7db976ea81679e",
+          "hash": "2098e58b3638b7496f0c004248d378835c2581583b6488c7cc30221817c8a3c5",
           "version": "0.15.3"
         },
         "project-management/board-audit/references/batch-protocol.md": {
-          "hash": "97f2a80498ca7e673111a3a5148f65dad50e9987acbf71eadbd10cc527cb62c9",
+          "hash": "9ad5541a325b667f40c61f9ae14824ec738fafc923382baa90aac2637e09a604",
           "version": "0.15.3"
         },
         "project-management/board-audit/references/hygiene-predicates.md": {
-          "hash": "c610020f88878f3777364b56d3ef0d1c5a1bde2d0f386da19bafc9e6246b7f6c",
+          "hash": "094e1c834d955ac14ccb78b9e93291f7aa90087991f69f1250168a2d284b1a94",
           "version": "0.15.3"
         },
         "project-management/board-audit/references/lane-automation.md": {
-          "hash": "ca6fe5b26c94fe0d999953e00c072c7cf96f200b8e902804741932eec31192b9",
+          "hash": "11dd26bc3b7a88efa9e813d75096ceac4ac5ca4107b89e92349eac89499cf4d2",
           "version": "0.15.3"
         },
         "project-management/board-audit/references/setup-lane.md": {
-          "hash": "802e3e7df31cc70f0b264897d3b26f1026aa0d336c1db8aac914d6ecdc11e8ed",
+          "hash": "1cbd2da65030866a1c67eac4a61b9b25a47a7955dd4ff80437500a049417ca32",
           "version": "0.15.3"
         },
         "project-management/board-audit/references/setup.md": {
@@ -809,11 +809,11 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/references/verification.md": {
-          "hash": "536b0bb6870e62745d98fc65f040461b2a011b2cf578afa36e0d594894c1ea40",
+          "hash": "903e224076ef21ea68fa44d313233f56072141f9bb1298798ad55f9c52a0310f",
           "version": "0.15.3"
         },
         "project-management/board-audit/references/waiting-production-audit.md": {
-          "hash": "a3051b9b6418bfe5d235c86b47e629b63539a81f36eba5871f5d4a2f46d63223",
+          "hash": "e9d8422d54e84d1a21afb20de77ae5903f5897997425b6f0c4a69862912b4c94",
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/agentrun-config-stock.mjs": {
@@ -849,7 +849,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/cycle/cycle.py": {
-          "hash": "00d7f3e042ad71ffe592ff7e08093d449008a19e33568d889e214fa9cedde874",
+          "hash": "84e9052274c619055346c456ab7a839d9a47c5c1c5b2530acb930414f4bc4421",
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/cycle/jiratext.py": {
@@ -925,7 +925,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/route-controls.py": {
-          "hash": "7ae463110fc6a47dec0e3e3dccf7cd010a51528c06da18a1ee1f5d2161961226",
+          "hash": "4ce11efa4883902e69b6b6a696040ba7580ff2fcd9820a7437022319a59e02e6",
           "version": "0.15.3"
         },
         "project-management/board-audit/scripts/lane/route-forward.py": {
@@ -981,7 +981,7 @@
           "version": "0.15.3"
         },
         "project-management/board-audit/SKILL.md": {
-          "hash": "bc5fd95103acd0581321e0c72430b893f774e659071e6265b2b44e827dda2c79",
+          "hash": "d62a644c214bfa817230d4ec7291bbe8aad0864d59c52131e2d4c330845c3060",
           "version": "0.15.3"
         },
         "project-management/board-audit/workflows/board-batch-verdicts-v3.json": {
@@ -1033,7 +1033,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/eval.md": {
-          "hash": "fb69619b9949dfd4bbdee231afe9eaef79686aa00f0e986087b7bf3ad6e2feb1",
+          "hash": "55197fe69a2d09750979786e7e7cb1850f8a6b66aa3405202f8ebf561bd234e9",
           "version": "0.15.3"
         },
         "project-management/project-management/references/handover.md": {
@@ -1041,7 +1041,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/instructions.md": {
-          "hash": "e153d15965e7c3cb84c9c699f03141382c506387f8c32809a79685c32196b65d",
+          "hash": "2b6d97213e571c313783a28c6ea50160d47f151e24d6986ae83520d7fb02d8c3",
           "version": "0.15.3"
         },
         "project-management/project-management/references/jira.md": {
@@ -1049,7 +1049,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/launching.md": {
-          "hash": "1f2fa93a68b13e44e84ff6674053ff9e120f9ff1e687e007b54a4f7d0b139f28",
+          "hash": "125ded1ef3e7f4aedf5c66982f559f05fd2600158df23d23a9f4ac7f7c1c4f16",
           "version": "0.15.3"
         },
         "project-management/project-management/references/lead.md": {
@@ -1057,11 +1057,11 @@
           "version": "0.15.3"
         },
         "project-management/project-management/references/manager.md": {
-          "hash": "a6e0f04099612f45bd3062b63e3d6ea519cc95d0caffe4adbeba8bbfd5fd8447",
+          "hash": "f0469d2abf9efade6703f15d43dde2fd9742dc8d9ae51fd98c36ac58b7848c31",
           "version": "0.15.3"
         },
         "project-management/project-management/references/production.md": {
-          "hash": "b2434cec1b352157ad69c3683ab87c306ee9ca0aeee74763aa9708bfedfcb1bf",
+          "hash": "9f3ef85c4a0d3f9835c9e51d48ba0e60ae635eb95651f63fae6a03ec775d2836",
           "version": "0.15.3"
         },
         "project-management/project-management/references/project-start.md": {
@@ -1085,7 +1085,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/jira.py": {
-          "hash": "400aa1e0cfef6a5078216b47fb655011c3135cf76ba7df10a6f9aa1ee7a9bec5",
+          "hash": "7b34de5fb52745ce7ad4c545bbe2c7beb8bc0da08643bdd3460462a52fe6a05b",
           "version": "0.15.3"
         },
         "project-management/project-management/scripts/pm_check.py": {
@@ -1137,7 +1137,7 @@
           "version": "0.15.3"
         },
         "project-management/project-management/SKILL.md": {
-          "hash": "bb4cd3bcce5c62ddfd03bf83d0c6dd3b2a76278fd7a79444157422cb8816ddfd",
+          "hash": "8d7c96e1e0ecdb41c966f1c77e8610ba93548f2c047038d266fea15a4010cc33",
           "version": "0.15.3"
         },
         "project-management/status-board-keeper/references/integration.md": {

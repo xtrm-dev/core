@@ -146,7 +146,7 @@ The manager's full daily list is `references/manager.md`, "Cadence"; the lead's 
 | 5. Claim | worker | `sb issue claim <ref> --holder <name> --ttl-ms <n>`; renew at every checkpoint |
 | 6. Build | worker | journal one fact per entry; checkpoint at each milestone |
 | 7. Receipt and PR | worker | `sb provenance dispatch` and `allocate`, then `gh pr create` with the issue marker, so the PR links to the issue |
-| 8. Review | lead | SKILL D5: the `pr-reviewer` kept open for the PR family (Claude for substantive code, DeepSeek for the rest), at the exact head; a delta review by the same reviewer |
+| 8. Review | lead | SKILL D5: the `pr-reviewer` kept open for the PR family (Claude reviewer; flash models do not review), at the exact head; a delta review by the same reviewer |
 | 9. Merge | lead (master-only PR) or manager (deploys, promotion, several workstreams) | on arrival, with `--match-head-commit` and the memory gate (SKILL I2, D6) |
 | 10. Result and close | worker or lead | a `result` entry, then `sb issue close --outcome completed`; the close gate checks the PR link rows |
 | 11. Jira Done | board helper | moves the ticket by transition id on the lead's order |

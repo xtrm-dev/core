@@ -293,7 +293,7 @@ FILTERS = {
 }
 FIELDS = ["key", "summary", "status", "duedate", "parent", "labels", "assignee", "issuetype",
           START_DATE, SLOT_START, SLOT_END, "comment", "updated"]
-# A folded row follows its target's slot, so its own slot fields stay empty (verification.md:72). That
+# A folded row follows its target's slot, so its own slot fields stay empty. That
 # exemption is only valid while the target is a live window carrying a slot: a fold into a retired,
 # Done or slotless target orphans the row, and nothing else on the board would say so.
 FOLD_LABEL = re.compile(r"^folded-into:(" + KEY_RE + r")$", re.I)

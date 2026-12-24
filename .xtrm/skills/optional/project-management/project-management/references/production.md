@@ -94,7 +94,7 @@ Finding a gap is not done; landing it or moving the window is.
 Judge each PR by draft status, review head against current head, alembic single head, and the FIRST window that carries it to production
 (stable moves only by promotion). Merge each merge-ready record you own (SKILL D6, v1 rule 49) when you read it in the lead's journal, or on the
 lead's message when a window is due within 2 h, once its `xtrm-reviewer[bot]` review at the head carries "Ledger check: exit 0" (SKILL I2 and
-D5, v1 rule 44: Claude reviewer for substantive code, DeepSeek reviewer for the rest).
+D5, v1 rule 44: Claude reviewer; flash models do not review).
 
 ## 7. Views
 

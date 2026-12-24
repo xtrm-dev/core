@@ -6,15 +6,14 @@ model's job, and there are exactly two of them: is this one deploy in one shared
 does the judge agree with the code verdict (S9). Everything else is code.
 
 A verdict from this harness is a claim, never a decision. `approve` means "no Jira-visible
-defect" — it has never meant "this window will succeed", and the one time it was treated that way
-in the same week (ISSUE-459 scored approve, then failed operationally), the board was right and
-the harness was honest about its own blind spot.
+defect" — it has never meant "this window will succeed", and a window that scored
+approve has still failed operationally: that is the harness's blind spot.
 
 ## One command
 
 ```sh
 cd ~/.xtrm/skills/optional/project-management/board-audit
-./scripts/run-audit.sh 3 2026-10-22      # a day's windows
+./scripts/run-audit.sh 3 <YYYY-MM-DD>    # a day's windows
 ./scripts/run-audit.sh 3                 # the pinned sample rows
 ```
 
@@ -41,10 +40,10 @@ Files: `scripts/facts.py` (snapshot + facts + `--selftest`), `workflows/board-ba
 
 Three classification rules earn their place by the wrong verdicts they fixed:
 
-1. **A Substrate mention has a role.** *subject* ("Substrate MMD-2412" — the work the window
-   ships), *dependency* ("needs MMD-2481 ruling"), or *reference* ("Source:
-   schedule-proposal-v3 (MMD-2534)" — provenance). References are never gates. Treating a
-   reference as a dependency rejected a job-only window (ISSUE-327) on a PR belonging to a
+1. **A Substrate mention has a role.** *subject* ("Substrate <ref>" — the work the window
+   ships), *dependency* ("needs <ref> ruling"), or *reference* ("Source:
+   schedule proposal (<ref>)" — provenance). References are never gates. Treating a
+   reference as a dependency rejected a job-only window on a PR belonging to a
    scheduling proposal.
 2. **A merged PR can be too old to satisfy.** Merged at least 7 days before now is `STALE` and
    cannot satisfy a per-window precondition such as "each MCP window needs its own rotation";
@@ -74,18 +73,18 @@ Three classification rules earn their place by the wrong verdicts they fixed:
 
 | Run | Input | Result |
 |---|---|---|
-| v2, 2 runs, 2026-10-21 | 10 Thursday rows, loose rubric | 5 of 10 verdicts differed **between those two runs on a changed input**; the determined rubric on the same setup then gave 0 of 10 |
+| v2, 2 runs | 10 Thursday rows, loose rubric | 5 of 10 verdicts differed **between those two runs on a changed input**; the determined rubric on the same setup then gave 0 of 10 |
 | v2, 2 × 30 PRs | PR batch | 0 of 30 both times, but degenerate: no window linkage, so R4 rejected all 30 uniformly |
 | v3 first pass | 10 rows | 2/10 labelling disagreements (`not_applicable` vs `approve`), fixed by reserving `not_applicable` for skipped rules |
 | v3 second pass | 11 rows | 1/11 |
-| **v3 final, 3 complete runs** | **11 rows 2026-10-22** | **0/11 disagreement, no majority gaps** |
-| **v3 final, 3 complete runs** | **10 rows 2026-10-23** | **0/10 disagreement, no majority gaps** |
+| **v3 final, 3 complete runs** | **11 rows, one day** | **0/11 disagreement, no majority gaps** |
+| **v3 final, 3 complete runs** | **10 rows, the next day** | **0/10 disagreement, no majority gaps** |
 
 Two lessons that must survive with those numbers:
 
 - **Consensus is not correctness.** The most stable configuration of the earlier rubric was
-  stably **wrong**: it rejected ISSUE-182 and ISSUE-306, which share one deploy, and approved
-  ISSUE-457 whose window sat outside the halt band. Agreement across runs measures the
+  stably **wrong**: it rejected two windows that share one deploy, and approved
+  one whose slot sat outside the halt band. Agreement across runs measures the
   authoring, not the truth. The facts are the thing to review; the selftest is the gate.
 - **A tool verdict is a claim.** Sample-check before acting, and never let the harness's
   `approve` stand in for the manager's Verified OK.
@@ -99,9 +98,7 @@ authoring defects that the reviewer listed before any measurement. It measured 0
 batches; the 5-of-10 figure I first attributed to it came from a different input and a looser
 rubric.
 
-## Adopted from awesome-jev (2026-10-22, MMD-2740)
-
-Studied via the deepwiki CLI (`toc` + full `wiki` + `ask`); 10-item proposal, 8 folded in, 2 rejected below.
+## Adopted from awesome-jev
 
 - **Tri-state gate vocabulary.** Verdicts read as clean/advisory/fix_now/abstain:
   `approve`=clean, `approve_with_change`=advisory, `reject_needs_evidence`=fix_now,
