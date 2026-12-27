@@ -409,7 +409,7 @@ function createAndLink(real, args) {
   const status = run.status === null ? 1 : run.status;
   // One line, only when it tells the author something: a PR exists and is a
   // draft, or gh refused and names the draft flag as the reason.
-  if (drafted && (status === 0 ? /\\/pull\\/\\d+/.test(out) : /draft/i.test(err))) {
+  if (drafted && (status === 0 ? /\\/pull\\/\\d+/.test(out) : /draft pull requests are not supported/i.test(err))) {
     process.stderr.write('gh (xtrm): ' + (status === 0
       ? 'opened as a draft; run gh pr ready after review (--draft=false opens a ready PR)'
       : 'the shim added --draft; pass --draft=false to open a ready PR') + '\\n');

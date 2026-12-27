@@ -35,5 +35,6 @@ land:
 	if ! gh pr view --json number -q .number >/dev/null 2>&1; then \
 		gh pr create --fill --draft=false; \
 	fi; \
+	gh pr ready; \
 	gh pr merge --squash --auto
 	@echo "PR armed (squash auto-merge, linear-history gate)"

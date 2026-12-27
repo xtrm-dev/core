@@ -160,7 +160,7 @@ if (argv[0] === 'pr' && (argv[1] === 'create' || argv[1] === 'new')) {
     process.stdout.write('Warning: a pull request already exists: https://github.com/xtrm-dev/core/pull/111\\n');
   }
   process.stdout.write('https://github.com/xtrm-dev/core/pull/912\\n');
-  process.stderr.write('Warning: 1 uncommitted change\\n');
+  process.stderr.write('Warning: 1 uncommitted change\\n' + (process.env.STUB_GH_ERR || ''));
   process.exit(Number(process.env.STUB_GH_EXIT || '0'));
 }
 `);
@@ -1353,6 +1353,7 @@ describe('an agent create opens a draft (CORE-3017)', () => {
         ['the new alias', ['pr', 'new', '--title', 't', '--body', 'b']],
         ['another base', [...create, '--base', 'main']],
         ['flag-like values', ['pr', 'create', '--title', '--draft', '--body', '-d']],
+        ['a later --base wins over stable', [...create, '--base', 'stable', '--base', 'main']],
     ])('adds --draft after the verb: %s', (_name, args) => {
         expect(sentToGh(args)).toEqual([...args.slice(0, 2), '--draft', ...args.slice(2)]);
     });
@@ -1366,8 +1367,26 @@ describe('an agent create opens a draft (CORE-3017)', () => {
         ['-B stable', [...create, '-B', 'stable']],
         ['-Bstable', [...create, '-Bstable']],
         ['--web', ['pr', 'create', '--web']],
+        ['-w', ['pr', 'create', '-w']],
+        ['-d=false', [...create, '-d=false']],
+        ['-B=stable', [...create, '-B=stable']],
+        ['-fB stable', ['pr', 'create', '-fB', 'stable']],
+        ['a later --base stable', [...create, '--base', 'main', '--base', 'stable']],
     ])('leaves the argv alone: %s', (_name, args) => {
         expect(sentToGh(args)).toEqual(args);
+    });
+
+    it('adds --draft after the verb when -R comes before pr', () => {
+        expect(sentToGh(['-R', 'o/r', ...create])).toEqual(['-R', 'o/r', 'pr', 'create', '--draft', ...create.slice(2)]);
+    });
+
+    it.each([
+        ['names --draft=false when gh refuses drafts', 'Draft pull requests are not supported in this repository.\n', true],
+        ['stays silent on an error that only mentions a draft branch', 'a pull request for branch "xt/draft-x" already exists\n', false],
+    ])('%s', (_name, error, hinted) => {
+        const result = runShim(create, { HOME: root, STUB_GH_EXIT: '1', STUB_GH_ERR: error });
+        expect(result.status).toBe(1);
+        expect(result.stderr.includes('pass --draft=false')).toBe(hinted);
     });
 
     it('leaves an operator create alone', () => {

@@ -583,6 +583,10 @@ export function createEndCommand(): Command {
             }
             const prUrl = prResult.stdout.trim();
             console.log(t.success(`  ✓ PR created: ${prUrl}`));
+            // The gh shim says on stderr that an agent's PR opened as a draft (CORE-3017).
+            for (const line of (prResult.stderr ?? '').split('\n')) {
+                if (line.startsWith('gh (xtrm):')) console.log(kleur.yellow(`  ${line}`));
+            }
 
             // 11. Issue linkage: sb journal note first, bd --notes fallback (CORE-2307).
             for (const issue of issues) {
