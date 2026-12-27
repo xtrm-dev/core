@@ -10,7 +10,11 @@
  *                         the PR body marker (or the title and branch) names.
  *                         Refused before the create runs when the marker's
  *                         run= is a tmux session id ($N), quoted or not, which
- *                         some other worker shares (CORE-2619, CORE-2622)
+ *                         some other worker shares (CORE-2619, CORE-2622).
+ *                         The PR opens as a DRAFT (CORE-3017), except with
+ *                         --base stable or --web. The one opt-out is
+ *                         `gh pr create --draft=false`; `gh pr ready N` marks a
+ *                         draft ready after review
  *   gh pr edit ...     -> the same marker refusal (an edit sets the same body),
  *                         then the real gh; refused for the reviewer role
  *   gh pr review ...   -> `xt identity review-post` (formal review, commit_id
@@ -32,6 +36,7 @@ import { API_GROUP, GROUP_ROUTES, READ_GROUPS, WRITE_GROUPS } from './gh-shim-ro
 import {
     ATTACH_TIMEOUT_MS,
     LINK_TAIL_MS,
+    LONG_VALUE_FLAGS,
     LINK_TIMEOUT_ENV_VAR,
     LINK_TIMEOUT_MAX_MS,
     LINK_TIMEOUT_MIN_MS,
@@ -39,6 +44,7 @@ import {
     SB_REMOTE_CONFIG_ENV_VAR,
     SB_REMOTE_CONFIG_RELATIVE_PATH,
     SB_REMOTE_MODE_SOURCE,
+    SHORT_VALUE_FLAGS,
 } from './gh-pr-link.js';
 import os from 'node:os';
 import path from 'node:path';
@@ -326,6 +332,47 @@ function linkCreatedPr(stdout, args) {
   process.stderr.write('gh (xtrm): ' + (warning || 'the new pull request was not linked to its Substrate Issue') + '\\n');
 }
 
+// CORE-3017: an agent's pull request opens as a draft, so no expensive check
+// starts before review. Ready stays for --base stable (promotions, hotfixes),
+// for --web (gh refuses --draft with it), and for an author who states the draft
+// flag: --draft=false is the one opt-out. The flag tables are the create's own,
+// so a value such as --title "-d" is never read as a flag.
+const LONG_VALUE_FLAGS = ${JSON.stringify(LONG_VALUE_FLAGS)};
+const SHORT_VALUE_FLAGS = ${JSON.stringify(SHORT_VALUE_FLAGS)};
+
+/** The create argv with --draft added after the verb, or the argv unchanged. */
+function draftCreateArgs(args) {
+  let base = '';
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--') break;
+    if (arg.indexOf('--') === 0) {
+      const equals = arg.indexOf('=');
+      const name = equals >= 0 ? arg.slice(0, equals) : arg;
+      if (name === '--draft' || name === '--web') return args;
+      const kind = LONG_VALUE_FLAGS[name];
+      if (!kind) continue;
+      const value = equals >= 0 ? arg.slice(equals + 1) : args[++i];
+      if (kind === 'base') base = value;
+      continue;
+    }
+    if (arg.charAt(0) !== '-') continue;
+    // A shorthand cluster: -fd is --fill --draft, -Bstable is --base stable.
+    for (let at = 1; at < arg.length; at += 1) {
+      if (arg[at] === 'd' || arg[at] === 'w') return args;
+      const kind = SHORT_VALUE_FLAGS[arg[at]];
+      if (!kind) continue;
+      const rest = arg.slice(at + 1);
+      const value = rest ? rest.replace(/^=/, '') : args[++i];
+      if (kind === 'base') base = value;
+      break;
+    }
+  }
+  if (base === 'stable') return args;
+  const after = findVerb(args).index + 1;
+  return [...args.slice(0, after), '--draft', ...args.slice(after)];
+}
+
 /**
  * gh pr create, teed. The real gh owns stdout, stderr and the exit code; the link
  * runs only after exit 0 and its failure is one warning line. The help verb
@@ -350,7 +397,25 @@ function createAndLink(real, args) {
   } else {
     refuseBadRun(args, 'create the pull request');
   }
-  const run = spawnSync(real, args, { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
+  const finalArgs = draftCreateArgs(args);
+  let drafted = finalArgs !== args;
+  const options = { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] };
+  // \`--body-file -\` can be read only once: keep it, so a second call gets the same body.
+  let replayable = true;
+  if (drafted && args.some((arg) => arg === '-' || /^(--body-file=|-[a-zA-Z]*F=?)-$/.test(arg))) {
+    try {
+      options.input = fs.readFileSync(0);
+      options.stdio = ['pipe', 'pipe', 'pipe'];
+    } catch (error) { replayable = false; }
+  }
+  let run = spawnSync(real, finalArgs, options);
+  // Some private repositories refuse drafts. gh created nothing, so send the
+  // author's own command: a ready PR is better than no PR.
+  if (drafted && replayable && run.status !== 0 && /draft pull requests are not supported/i.test(run.stderr || '')) {
+    drafted = false;
+    process.stderr.write('gh (xtrm): this repository refuses draft pull requests; creating a ready one\\n');
+    run = spawnSync(real, args, options);
+  }
   if (run.error) die('cannot run ' + real + ': ' + run.error.message);
   const out = typeof run.stdout === 'string' ? run.stdout : '';
   const err = typeof run.stderr === 'string' ? run.stderr : '';
@@ -358,6 +423,10 @@ function createAndLink(real, args) {
   if (out) process.stdout.write(out);
   if (err) process.stderr.write(err);
   const status = run.status === null ? 1 : run.status;
+  // One line, only when it tells the author something: a PR exists and is a draft.
+  if (drafted && status === 0 && /\\/pull\\/\\d+/.test(out)) {
+    process.stderr.write('gh (xtrm): opened as a draft; run gh pr ready after review (--draft=false opens a ready PR)\\n');
+  }
   if (status === 0) {
     try {
       linkCreatedPr(out, args);

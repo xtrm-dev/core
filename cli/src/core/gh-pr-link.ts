@@ -266,7 +266,7 @@ export interface CreateBody {
  * boolean, and an unknown shorthand inside a cluster is walked past: both can
  * only cost a miss, never a value read as a flag.
  */
-const LONG_VALUE_FLAGS: Record<string, string> = {
+export const LONG_VALUE_FLAGS: Record<string, string> = {
     '--title': 'title',
     '--body': 'body',
     '--body-file': 'body-file',
@@ -282,7 +282,7 @@ const LONG_VALUE_FLAGS: Record<string, string> = {
     '--repo': 'repo',
 };
 
-const SHORT_VALUE_FLAGS: Record<string, string> = {
+export const SHORT_VALUE_FLAGS: Record<string, string> = {
     t: 'title',
     b: 'body',
     F: 'body-file',

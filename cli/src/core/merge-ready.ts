@@ -118,6 +118,28 @@ export function readHostMemory(): MemoryReading {
 export interface CiVerdict { green: boolean; detail: string }
 
 /**
+ * A draft run leaves its rows on the head (CORE-3017): the draft's skipped jobs
+ * and its failed gate stay in the rollup after `gh pr ready`. A skip or failure
+ * is superseded only by a LATER success of the same job of the same workflow. A
+ * pending row is never superseded, so a run that has not reported still blocks.
+ */
+function withoutSuperseded(rollup: RollupItem[]): RollupItem[] {
+    const key = (i: RollupItem): string | null => (i.workflowName && i.name ? `${i.workflowName}\n${i.name}` : null);
+    const passedAt = new Map<string, number>();
+    for (const item of rollup) {
+        const k = key(item);
+        const at = Date.parse(item.startedAt ?? '');
+        if (k && at > (passedAt.get(k) ?? 0) && classifyRollupItem(item).state === 'success') passedAt.set(k, at);
+    }
+    return rollup.filter((item) => {
+        const { state } = classifyRollupItem(item);
+        if (state !== 'skipped' && state !== 'failure') return true;
+        const k = key(item);
+        return !(k && (passedAt.get(k) ?? 0) > Date.parse(item.startedAt ?? ''));
+    });
+}
+
+/**
  * Green means: at least one check succeeded, every required check succeeded, and
  * nothing failed or is pending. A SKIPPED job normally blocks because it did not
  * test the head (a job `if:`, a concurrency skip); it is accepted only when it is
@@ -133,7 +155,7 @@ export function evaluateCi(
 ): CiVerdict {
     if (required === null) return { green: false, detail: 'the required checks of this branch could not be read' };
     if (rollup.length === 0) return { green: false, detail: 'no checks are reported for this head' };
-    const rows = rollup.map((item) => {
+    const rows = withoutSuperseded(rollup).map((item) => {
         const c = classifyRollupItem(item);
         return { name: item.name ?? item.context ?? 'unknown', state: c.state };
     });
