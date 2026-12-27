@@ -59,11 +59,11 @@ function mergeRecords(): string[][] {
     return workCalls().filter((argv) => argv[1] === 'merge-record');
 }
 
-function runShim(args: string[], env: Record<string, string> = {}, cwd?: string): { status: number | null; stdout: string; stderr: string } {
+function runShim(args: string[], env: Record<string, string> = {}, cwd?: string, input?: string): { status: number | null; stdout: string; stderr: string } {
     const inherited = { ...process.env };
     // CORE-2890: a runtime session id lets the shim derive a marker, so a case that
     // wants derivation passes one explicitly and every other create stays unchanged.
-    for (const key of ['XTRM_MERGE_GUARD', 'XTRM_MERGE_GUARD_OVERRIDE', 'XTRM_ROLE', 'SUBSTRATE_HOLDER', 'STUB_ROLE', 'STUB_CHECK', 'STUB_SB', 'STUB_GH_EXIT', 'STUB_GH_TWO_URLS', 'STUB_XT_LINK', 'SUBSTRATE_DB', 'SUBSTRATE_REMOTE_CONFIG', 'XTRM_PR_LINK_TIMEOUT_MS', 'PI_SESSION_ID', 'CLAUDE_SESSION_ID', 'CODEX_SESSION_ID']) {
+    for (const key of ['XTRM_MERGE_GUARD', 'XTRM_MERGE_GUARD_OVERRIDE', 'XTRM_ROLE', 'SUBSTRATE_HOLDER', 'STUB_ROLE', 'STUB_CHECK', 'STUB_SB', 'STUB_GH_EXIT', 'STUB_GH_NO_DRAFT', 'STUB_GH_TWO_URLS', 'STUB_XT_LINK', 'SUBSTRATE_DB', 'SUBSTRATE_REMOTE_CONFIG', 'XTRM_PR_LINK_TIMEOUT_MS', 'PI_SESSION_ID', 'CLAUDE_SESSION_ID', 'CODEX_SESSION_ID']) {
         delete inherited[key];
     }
     const result = spawnSync(process.execPath, [shim, ...args], {
@@ -78,6 +78,7 @@ function runShim(args: string[], env: Record<string, string> = {}, cwd?: string)
             ...env,
         },
         ...(cwd ? { cwd } : {}),
+        ...(input === undefined ? {} : { input }),
         // A hung child must never block a run again (2026-11-09 incident).
         timeout: 15000,
         killSignal: 'SIGKILL',
@@ -156,6 +157,13 @@ if (argv[0] === 'pr' && (argv[1] === 'create' || argv[1] === 'new')) {
   // CORE-2626: gh's built-in new alias does the same, so the stub answers it
   // identically — otherwise the link could not be observed for pr new.
   fs.appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify(argv) + '\\n');
+  // CORE-3017: gh reads a stdin body before the API call that can refuse a draft.
+  const stdinBody = argv.indexOf('-') >= 0 ? fs.readFileSync(0, 'utf8') : '';
+  if (process.env.STUB_GH_NO_DRAFT === '1' && argv.indexOf('--draft') >= 0) {
+    process.stderr.write('GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)\\n');
+    process.exit(1);
+  }
+  if (stdinBody) process.stderr.write('stdin=' + stdinBody);
   if (process.env.STUB_GH_TWO_URLS === '1') {
     process.stdout.write('Warning: a pull request already exists: https://github.com/xtrm-dev/core/pull/111\\n');
   }
@@ -1380,13 +1388,24 @@ describe('an agent create opens a draft (CORE-3017)', () => {
         expect(sentToGh(['-R', 'o/r', ...create])).toEqual(['-R', 'o/r', 'pr', 'create', '--draft', ...create.slice(2)]);
     });
 
+    const creates = (): string[][] => readLog(ghLog).filter((argv) => argv.includes('create'));
+
     it.each([
-        ['names --draft=false when gh refuses drafts', 'Draft pull requests are not supported in this repository.\n', true],
-        ['stays silent on an error that only mentions a draft branch', 'a pull request for branch "xt/draft-x" already exists\n', false],
-    ])('%s', (_name, error, hinted) => {
-        const result = runShim(create, { HOME: root, STUB_GH_EXIT: '1', STUB_GH_ERR: error });
+        ['with an inline body', create, undefined],
+        ['with the body on stdin', ['pr', 'create', '--title', 't', '--body-file', '-'], 'from stdin\n'],
+    ])('still opens the PR, ready, when the repository refuses drafts: %s', (_name, args, input) => {
+        const result = runShim(args, { HOME: root, STUB_GH_NO_DRAFT: '1' }, undefined, input);
+        expect(result.status).toBe(0);
+        expect(result.stderr).toContain('refuses draft pull requests; creating a ready one');
+        expect(result.stderr).not.toContain('opened as a draft');
+        if (input) expect(result.stderr).toContain(`stdin=${input}`);
+        expect(creates().at(-1)).toEqual(args);
+    });
+
+    it('does not send a create again after another failure', () => {
+        const result = runShim(create, { HOME: root, STUB_GH_EXIT: '1', STUB_GH_ERR: 'a pull request for branch "xt/draft-x" already exists\n' });
         expect(result.status).toBe(1);
-        expect(result.stderr.includes('pass --draft=false')).toBe(hinted);
+        expect(creates()).toHaveLength(1);
     });
 
     it('leaves an operator create alone', () => {

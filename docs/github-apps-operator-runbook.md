@@ -305,6 +305,8 @@ request as a **draft**, so a draft-aware workflow starts no expensive check befo
 `gh pr ready <n>` when the review approves the head; a merge refuses a draft. The create stays ready with
 `--base stable` (promotions and hotfixes), with `--web` (gh refuses `--draft` there), and with the one
 opt-out, `gh pr create --draft=false`. An operator process is not changed.
+When a repository refuses drafts (a private repository on a free plan), the shim sends the author's own
+command once more and the pull request opens ready, with one `gh (xtrm):` line that says so.
 
 This is a guardrail for a cooperating agent's mistakes, **not** a security boundary. Any process can bypass it
 by unsetting `SUBSTRATE_HOLDER` and `XTRM_ROLE`, calling `/usr/bin/gh` directly, or reordering `PATH`; every

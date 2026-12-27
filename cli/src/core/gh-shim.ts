@@ -398,8 +398,24 @@ function createAndLink(real, args) {
     refuseBadRun(args, 'create the pull request');
   }
   const finalArgs = draftCreateArgs(args);
-  const drafted = finalArgs !== args;
-  const run = spawnSync(real, finalArgs, { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
+  let drafted = finalArgs !== args;
+  const options = { encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] };
+  // \`--body-file -\` can be read only once: keep it, so a second call gets the same body.
+  let replayable = true;
+  if (drafted && args.some((arg) => arg === '-' || /^(--body-file=|-[a-zA-Z]*F=?)-$/.test(arg))) {
+    try {
+      options.input = fs.readFileSync(0);
+      options.stdio = ['pipe', 'pipe', 'pipe'];
+    } catch (error) { replayable = false; }
+  }
+  let run = spawnSync(real, finalArgs, options);
+  // Some private repositories refuse drafts. gh created nothing, so send the
+  // author's own command: a ready PR is better than no PR.
+  if (drafted && replayable && run.status !== 0 && /draft pull requests are not supported/i.test(run.stderr || '')) {
+    drafted = false;
+    process.stderr.write('gh (xtrm): this repository refuses draft pull requests; creating a ready one\\n');
+    run = spawnSync(real, args, options);
+  }
   if (run.error) die('cannot run ' + real + ': ' + run.error.message);
   const out = typeof run.stdout === 'string' ? run.stdout : '';
   const err = typeof run.stderr === 'string' ? run.stderr : '';
@@ -407,12 +423,9 @@ function createAndLink(real, args) {
   if (out) process.stdout.write(out);
   if (err) process.stderr.write(err);
   const status = run.status === null ? 1 : run.status;
-  // One line, only when it tells the author something: a PR exists and is a
-  // draft, or gh refused and names the draft flag as the reason.
-  if (drafted && (status === 0 ? /\\/pull\\/\\d+/.test(out) : /draft pull requests are not supported/i.test(err))) {
-    process.stderr.write('gh (xtrm): ' + (status === 0
-      ? 'opened as a draft; run gh pr ready after review (--draft=false opens a ready PR)'
-      : 'the shim added --draft; pass --draft=false to open a ready PR') + '\\n');
+  // One line, only when it tells the author something: a PR exists and is a draft.
+  if (drafted && status === 0 && /\\/pull\\/\\d+/.test(out)) {
+    process.stderr.write('gh (xtrm): opened as a draft; run gh pr ready after review (--draft=false opens a ready PR)\\n');
   }
   if (status === 0) {
     try {
