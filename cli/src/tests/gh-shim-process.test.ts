@@ -25,6 +25,8 @@ let sbLog = '';
 
 const CREATE_STDOUT = 'https://github.com/xtrm-dev/core/pull/912\n';
 const CREATE_STDERR = 'Warning: 1 uncommitted change\n';
+// CORE-3017: the one line the shim adds after a create it turned into a draft.
+const DRAFT_NOTICE = 'gh (xtrm): opened as a draft; run gh pr ready after review (--draft=false opens a ready PR)\n';
 
 function stub(name: string, logPath: string, body: string): string {
     const script = `#!/usr/bin/env node
@@ -717,8 +719,9 @@ describe('the Issue-to-PR link after gh pr create (CORE-2607)', () => {
 
     /** The warning lines the shim wrote after the create's own stderr. */
     function warnings(stderr: string): string[] {
-        expect(stderr.startsWith(CREATE_STDERR)).toBe(true);
-        return stderr.slice(CREATE_STDERR.length).split('\n').filter(Boolean);
+        const head = CREATE_STDERR + DRAFT_NOTICE;
+        expect(stderr.startsWith(head)).toBe(true);
+        return stderr.slice(head.length).split('\n').filter(Boolean);
     }
 
     function attachCalls(): string[][] {
@@ -749,9 +752,9 @@ describe('the Issue-to-PR link after gh pr create (CORE-2607)', () => {
             repo.dir,
         );
         expect(result.status).toBe(0);
-        // Byte-identical: the real gh's stdout and stderr, no prefix and no suffix.
+        // Byte-identical: the real gh's streams, then only the draft notice.
         expect(result.stdout).toBe(CREATE_STDOUT);
-        expect(result.stderr).toBe(CREATE_STDERR);
+        expect(result.stderr).toBe(CREATE_STDERR + DRAFT_NOTICE);
         expect(sbCalls()).toEqual([
             ['project', 'list', '--json'],
             t1(),
@@ -1195,7 +1198,7 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         expect(result.status).toBe(0);
         expect(bodyOf(createArgs())).toBe(`body text\n\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
         // The create's own streams stay byte-identical: the derivation is silent.
-        expect(result.stderr).toBe(CREATE_STDERR);
+        expect(result.stderr).toBe(CREATE_STDERR + DRAFT_NOTICE);
         expect(result.stdout).toBe(CREATE_STDOUT);
     });
 
@@ -1216,7 +1219,7 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         expect(bodyOf(sent)).toBe(`file text\n\n<!-- xtrm issue=CORE-2900 holder=${HOLDER} run=${RUN} -->`);
         expect(sent.slice(sent.indexOf('--base'))).toEqual(['--base', 'main']);
         expect(readFileSync(bodyFile, 'utf8')).toBe('file text\n');
-        expect(result.stderr).toBe(CREATE_STDERR);
+        expect(result.stderr).toBe(CREATE_STDERR + DRAFT_NOTICE);
         expect(result.stdout).toBe(CREATE_STDOUT);
     });
 
@@ -1332,6 +1335,42 @@ describe('a create with no marker is born with one the shim derives (CORE-2890)'
         );
         expect(result.status).toBe(0);
         expect(bodyOf(createArgs())).toBe('body text');
-        expect(result.stderr).toBe(CREATE_STDERR);
+        expect(result.stderr).toBe(CREATE_STDERR + DRAFT_NOTICE);
+    });
+});
+
+describe('an agent create opens a draft (CORE-3017)', () => {
+    const create = ['pr', 'create', '--title', 't', '--body', 'b'];
+
+    function sentToGh(args: string[], env: Record<string, string> = {}): string[] {
+        const result = runShim(args, { HOME: root, ...env });
+        expect(result.status).toBe(0);
+        return readLog(ghLog).find((argv) => argv.includes('create') || argv.includes('new')) ?? [];
+    }
+
+    it.each([
+        ['create', create],
+        ['the new alias', ['pr', 'new', '--title', 't', '--body', 'b']],
+        ['another base', [...create, '--base', 'main']],
+        ['flag-like values', ['pr', 'create', '--title', '--draft', '--body', '-d']],
+    ])('adds --draft after the verb: %s', (_name, args) => {
+        expect(sentToGh(args)).toEqual([...args.slice(0, 2), '--draft', ...args.slice(2)]);
+    });
+
+    it.each([
+        ['--draft', [...create, '--draft']],
+        ['the -fd cluster', ['pr', 'create', '-fd']],
+        ['the opt-out', [...create, '--draft=false']],
+        ['--base stable', [...create, '--base', 'stable']],
+        ['--base=stable', [...create, '--base=stable']],
+        ['-B stable', [...create, '-B', 'stable']],
+        ['-Bstable', [...create, '-Bstable']],
+        ['--web', ['pr', 'create', '--web']],
+    ])('leaves the argv alone: %s', (_name, args) => {
+        expect(sentToGh(args)).toEqual(args);
+    });
+
+    it('leaves an operator create alone', () => {
+        expect(sentToGh(create, { SUBSTRATE_HOLDER: '' })).toEqual(create);
     });
 });
