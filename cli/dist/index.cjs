@@ -90122,10 +90122,26 @@ function readHostMemory() {
   };
   return parseMemoryReading(read("/proc/pressure/memory"), read("/proc/meminfo"));
 }
+function withoutSuperseded(rollup) {
+  const key = (i) => i.workflowName && i.name ? `${i.workflowName}
+${i.name}` : null;
+  const passedAt = /* @__PURE__ */ new Map();
+  for (const item of rollup) {
+    const k = key(item);
+    const at = Date.parse(item.startedAt ?? "");
+    if (k && at > (passedAt.get(k) ?? 0) && classifyRollupItem(item).state === "success") passedAt.set(k, at);
+  }
+  return rollup.filter((item) => {
+    const { state } = classifyRollupItem(item);
+    if (state !== "skipped" && state !== "failure") return true;
+    const k = key(item);
+    return !(k && (passedAt.get(k) ?? 0) > Date.parse(item.startedAt ?? ""));
+  });
+}
 function evaluateCi(rollup, required2, expectedSkips = /* @__PURE__ */ new Set()) {
   if (required2 === null) return { green: false, detail: "the required checks of this branch could not be read" };
   if (rollup.length === 0) return { green: false, detail: "no checks are reported for this head" };
-  const rows = rollup.map((item) => {
+  const rows = withoutSuperseded(rollup).map((item) => {
     const c = classifyRollupItem(item);
     return { name: item.name ?? item.context ?? "unknown", state: c.state };
   });

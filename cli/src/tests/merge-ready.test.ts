@@ -684,3 +684,26 @@ describe('merge-ready: pure checks', () => {
         expect([...skips]).toEqual(['nightly job']);
     });
 });
+
+// CORE-3017: the draft run's rows stay on the head after `gh pr ready`.
+describe('evaluateCi after a draft became ready', () => {
+    const row = (name: string, conclusion: string, startedAt: string, status = 'COMPLETED', workflowName = 'CI') =>
+        ({ __typename: 'CheckRun', name, workflowName, status, conclusion, startedAt });
+    const DRAFT = '2026-12-27T16:00:00Z';
+    const READY = '2026-12-27T16:30:00Z';
+    const draftRun = [row('test', 'SKIPPED', DRAFT), row('ci/gate', 'FAILURE', DRAFT)];
+    const green = (rows: ReturnType<typeof row>[]) => evaluateCi(rows, new Set(['ci/gate'])).green;
+
+    it('accepts the head once every draft row has a later success', () => {
+        expect(green([...draftRun, row('test', 'SUCCESS', READY), row('ci/gate', 'SUCCESS', READY)])).toBe(true);
+    });
+
+    it.each([
+        ['the new run has not reported', draftRun],
+        ['a job is still pending', [...draftRun, row('ci/gate', 'SUCCESS', READY), row('test', '', READY, 'QUEUED')]],
+        ['only another workflow passed the name', [...draftRun, row('ci/gate', 'SUCCESS', READY), row('test', 'SUCCESS', READY, 'COMPLETED', 'Other')]],
+        ['the failure is newer than the success', [row('ci/gate', 'SUCCESS', DRAFT), row('ci/gate', 'FAILURE', READY)]],
+    ])('still blocks when %s', (_name, rows) => {
+        expect(green(rows)).toBe(false);
+    });
+});

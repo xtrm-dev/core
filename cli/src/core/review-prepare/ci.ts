@@ -19,6 +19,7 @@ export interface RollupItem {
     state?: string;
     detailsUrl?: string;
     targetUrl?: string;
+    startedAt?: string;
 }
 
 export function classifyRollupItem(item: RollupItem): { state: CheckState; conclusion: string | null; kind: CiCheck['kind'] } {
