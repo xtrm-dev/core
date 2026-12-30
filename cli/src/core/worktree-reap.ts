@@ -241,10 +241,9 @@ export function realPath(path: string): string {
 }
 
 /**
- * Keep list: one regular expression per line, matched against the worktree path.
- * A bad expression throws, because dropping it would expose what it protects.
+ * Keep list: one entry per line; a worktree whose path contains an entry is kept.
  */
-export function readKeepList(file: string, required = false): RegExp[] {
+export function readKeepList(file: string, required = false): string[] {
     let text: string;
     try {
         text = readFileSync(file, 'utf8');
@@ -254,8 +253,7 @@ export function readKeepList(file: string, required = false): RegExp[] {
     }
     return text.split('\n')
         .map(line => line.trim())
-        .filter(line => line && !line.startsWith('#'))
-        .map(line => new RegExp(line));
+        .filter(line => line && !line.startsWith('#'));
 }
 
 /** Head commit → PR number of the merged pull requests. Empty when GitHub cannot answer. */
@@ -567,7 +565,7 @@ export interface EvaluateOptions {
     worktreeThresholdDays: number;
     artifactThresholdDays: number;
     now?: number;
-    keep?: RegExp[];
+    keep?: string[];
     /** Head commit → PR number of this repo's merged pull requests. */
     mergedHeads?: Map<string, number>;
     /** Real paths of every registered worktree. */
@@ -589,7 +587,7 @@ export function evaluateWorktree(opts: EvaluateOptions): ReapCandidate {
     const dirty = localContent(path);
     const merged = headMerged(path, opts.mergedHeads ?? new Map());
     const real = realPath(path);
-    const keptBy = opts.keep?.find(pattern => pattern.test(path) || pattern.test(real));
+    const keptBy = opts.keep?.find(entry => path.includes(entry) || real.includes(entry));
     const locked = admin !== null && existsSync(join(admin, 'locked'));
     const nested = (opts.registered ?? []).find(other => other !== real && isInside(other, real));
 
@@ -597,7 +595,7 @@ export function evaluateWorktree(opts: EvaluateOptions): ReapCandidate {
     const idlePastArtifactThreshold = idleDays === null || idleDays >= opts.artifactThresholdDays;
 
     const conditions: ReapCondition[] = [
-        { name: 'not-kept', pass: !keptBy, detail: keptBy ? `keep list: ${keptBy.source}` : 'not on the keep list' },
+        { name: 'not-kept', pass: !keptBy, detail: keptBy ? `keep list: ${keptBy}` : 'not on the keep list' },
         { name: 'not-locked', pass: !locked, detail: locked ? 'locked by git worktree lock' : 'not locked' },
         { name: 'no-nested-worktree', pass: !nested, detail: nested ? `holds worktree ${nested}` : 'holds no worktree' },
         {

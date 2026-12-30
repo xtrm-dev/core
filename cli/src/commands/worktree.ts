@@ -1380,7 +1380,7 @@ export interface ReapOptions {
     ownPids?: Set<number>;
     /** Report a live candidate as reapable anyway; the override is logged at apply time. */
     forceLive?: boolean;
-    keep?: RegExp[];
+    keep?: string[];
     mergedHeads?: (repoRoot: string) => Map<string, number>;
 }
 
@@ -2176,7 +2176,7 @@ export function createWorktreeCommand(): Command {
         .option('--dry-run', 'Explicit dry run (default)', false)
         .option('--json', 'Print machine-readable reap plan', false)
         .option('--force-live', 'Reap candidates a live process or tmux pane is using (logged)', false)
-        .option('--keep-file <path>', `Regular expressions, one per line, of worktree paths to keep (default ${DEFAULT_KEEP_FILE})`)
+        .option('--keep-file <path>', `File of path fragments to keep, one per line (default ${DEFAULT_KEEP_FILE})`)
         .action(async (opts: {
             artifactsOlderThan: string;
             worktreesOlderThan: string;
@@ -2190,7 +2190,7 @@ export function createWorktreeCommand(): Command {
             keepFile?: string;
         }) => {
             const currentPath = process.cwd();
-            let keep: RegExp[];
+            let keep: string[];
             try {
                 keep = readKeepList(opts.keepFile ?? DEFAULT_KEEP_FILE, opts.keepFile !== undefined);
             } catch (error) {

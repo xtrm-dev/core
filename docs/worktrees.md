@@ -154,7 +154,7 @@ The guards read the command, they do not run it, so these limits are documented 
 
 The default is a dry run; `--apply` removes. A worktree is removed only when all of these hold. Its `HEAD` is the head of a merged pull request (read with `gh`, so a squash merge counts) or an ancestor of a main branch, and a branch or tag contains it. It has no tracked change, and every untracked or ignored file is one known to hold no work (caches, `node_modules`, `dist/`, `.venv`). No process or tmux pane uses it (cwd, executable, open file or argument). It holds no other registered worktree, is not locked, is not on the keep list, and had no activity for `--worktrees-older-than` (default 14d). `node_modules`, `.venv` and `.gitnexus` are also reclaimed from other idle worktrees after `--artifacts-older-than` (default 7d), except kept or locked ones.
 
-The keep list is `~/.config/xtrm/worktree-keep` (`--keep-file` to change it): one regular expression per line, matched against the worktree path, `#` starts a comment. An unreadable file or a bad expression stops the command.
+The keep list is `~/.config/xtrm/worktree-keep` (`--keep-file` to change it): one entry per line, a worktree whose path contains an entry is kept, `#` starts a comment. An unreadable file stops the command.
 
 `--all-repos` finds repositories directly under each of `--roots` and one folder deeper (`~/dev/<group>/<repo>`). `xt worktree install-timer` installs the daily systemd user timer.
 

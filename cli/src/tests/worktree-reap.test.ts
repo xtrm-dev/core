@@ -171,7 +171,7 @@ describe('merged pull requests, nesting and the keep list', () => {
         expect(evaluate(wt, { ...at, registered: [inner] }).failed).toEqual(['no-nested-worktree']);
 
         fs.mkdirSync(path.join(wt, 'node_modules'));
-        const kept = evaluate(wt, { ...at, keep: [/xt-reap-wt-.*\/wt$/] });
+        const kept = evaluate(wt, { ...at, keep: ['/wt'] });
         expect(kept.failed).toEqual(['not-kept']);
         expect(kept.artifactsReclaimable).toBe(false);
 
@@ -179,7 +179,7 @@ describe('merged pull requests, nesting and the keep list', () => {
         expect(evaluate(wt, at).failed).toEqual(['not-locked']);
     });
 
-    it('reads a keep list and refuses a missing required one or a bad expression', () => {
+    it('reads a keep list and refuses a missing required one', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-reap-keep-'));
         created.push(dir);
         const file = path.join(dir, 'keep');
@@ -187,9 +187,7 @@ describe('merged pull requests, nesting and the keep list', () => {
         expect(readKeepList(file)).toEqual([]);
         expect(() => readKeepList(file, true)).toThrow('cannot read keep list');
         fs.writeFileSync(file, '# comment\n\n  board-helper \n');
-        expect(readKeepList(file).map(r => r.source)).toEqual(['board-helper']);
-        fs.writeFileSync(file, '(\n');
-        expect(() => readKeepList(file)).toThrow();
+        expect(readKeepList(file)).toEqual(['board-helper']);
     });
 
     it('removes a worktree that was moved away and reached through a link', async () => {

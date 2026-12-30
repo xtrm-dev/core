@@ -68073,7 +68073,7 @@ function readKeepList(file2, required2 = false) {
     if (!required2 && error62.code === "ENOENT") return [];
     throw new Error(`cannot read keep list ${file2}: ${error62.message}`);
   }
-  return text2.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => new RegExp(line));
+  return text2.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
 }
 function mergedPrHeads(repoRoot) {
   const r = (0, import_node_child_process10.spawnSync)("gh", ["pr", "list", "--state", "merged", "--limit", "1000", "--json", "number,headRefOid"], {
@@ -68294,13 +68294,13 @@ function evaluateWorktree(opts) {
   const dirty = localContent(path108);
   const merged = headMerged(path108, opts.mergedHeads ?? /* @__PURE__ */ new Map());
   const real = realPath(path108);
-  const keptBy = opts.keep?.find((pattern) => pattern.test(path108) || pattern.test(real));
+  const keptBy = opts.keep?.find((entry) => path108.includes(entry) || real.includes(entry));
   const locked = admin !== null && (0, import_node_fs8.existsSync)((0, import_node_path22.join)(admin, "locked"));
   const nested = (opts.registered ?? []).find((other) => other !== real && isInside3(other, real));
   const idlePastWorktreeThreshold = idleDays === null || idleDays >= opts.worktreeThresholdDays;
   const idlePastArtifactThreshold = idleDays === null || idleDays >= opts.artifactThresholdDays;
   const conditions = [
-    { name: "not-kept", pass: !keptBy, detail: keptBy ? `keep list: ${keptBy.source}` : "not on the keep list" },
+    { name: "not-kept", pass: !keptBy, detail: keptBy ? `keep list: ${keptBy}` : "not on the keep list" },
     { name: "not-locked", pass: !locked, detail: locked ? "locked by git worktree lock" : "not locked" },
     { name: "no-nested-worktree", pass: !nested, detail: nested ? `holds worktree ${nested}` : "holds no worktree" },
     {
@@ -84611,7 +84611,7 @@ function createWorktreeCommand() {
   \u2713 Cleanup complete (${removedCount} item(s) removed)
 `));
   });
-  cmd.command("reap").description("Reclaim abandoned worktrees and regenerable artifacts under a validated safety predicate").option("--artifacts-older-than <age>", "Reclaim node_modules/.venv/.gitnexus past this idle age", "7d").option("--worktrees-older-than <age>", "Remove whole worktrees past this idle age", "14d").option("--all-repos", "Sweep every git repo under --roots, not just the current one", false).option("--roots <dirs>", "Comma-separated parents to discover repos in with --all-repos", (0, import_node_path51.join)((0, import_node_os28.homedir)(), "dev")).option("--apply", "Reclaim (default is dry-run)", false).option("-y, --yes", "Skip confirmation with --apply", false).option("--dry-run", "Explicit dry run (default)", false).option("--json", "Print machine-readable reap plan", false).option("--force-live", "Reap candidates a live process or tmux pane is using (logged)", false).option("--keep-file <path>", `Regular expressions, one per line, of worktree paths to keep (default ${DEFAULT_KEEP_FILE})`).action(async (opts) => {
+  cmd.command("reap").description("Reclaim abandoned worktrees and regenerable artifacts under a validated safety predicate").option("--artifacts-older-than <age>", "Reclaim node_modules/.venv/.gitnexus past this idle age", "7d").option("--worktrees-older-than <age>", "Remove whole worktrees past this idle age", "14d").option("--all-repos", "Sweep every git repo under --roots, not just the current one", false).option("--roots <dirs>", "Comma-separated parents to discover repos in with --all-repos", (0, import_node_path51.join)((0, import_node_os28.homedir)(), "dev")).option("--apply", "Reclaim (default is dry-run)", false).option("-y, --yes", "Skip confirmation with --apply", false).option("--dry-run", "Explicit dry run (default)", false).option("--json", "Print machine-readable reap plan", false).option("--force-live", "Reap candidates a live process or tmux pane is using (logged)", false).option("--keep-file <path>", `File of path fragments to keep, one per line (default ${DEFAULT_KEEP_FILE})`).action(async (opts) => {
     const currentPath = process.cwd();
     let keep;
     try {
