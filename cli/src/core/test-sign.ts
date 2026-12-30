@@ -26,12 +26,18 @@
  *   accepted only when it equals the entry's `file` field), `file` is a
  *   repo-relative path, `fingerprint` the 64-hex value below, `fault` a
  *   non-empty fault reference, `proof` exactly `pass`, and `reason`
- *   optional. Signing more than 5 tests requires a non-empty `reason`
- *   on every test from the 6th onwards.
+ *   optional. Across all signings on one head, at most 5 unique signed
+ *   tests may lack a `reason`; every further unique test needs one.
  * - Fingerprints are verified against the blobs at `--head`
  *   (`git show <head>:<file>` in the `--cwd` checkout, which must be a
  *   checkout of the target repository containing that commit), never
  *   against working-tree text: a signature attests the claimed head.
+ * - The cumulative count dedupes by name+file+fingerprint over prior
+ *   signings UNION this batch (a reason on any occurrence counts the
+ *   tuple as reasoned), reading prior runs with `filter=all&app_id=`
+ *   after the mint. Signing is not atomic: signings for one head must
+ *   run sequentially (single operator job model) — concurrent signers
+ *   can race the cumulative read.
  *
  * Fingerprint definition (v1): sha256 hex over the UTF-8 bytes of the
  * LF-normalized source span of the test function. The span is whole lines:
@@ -623,19 +629,22 @@ function readBlobAtHead(cwd: string, headSha: string, file: string, testName: st
 }
 
 /**
- * Count previously signed tests without a reason on this head, across
- * every completed `xtrm-test signatures` check-run by this App (the
+ * Read the deduped signed-entry tuples from previously completed
+ * `xtrm-test signatures` check-runs on this head by this App id (the
  * cumulative >5 rule: splitting one job into several invocations must
- * not multiply the no-reason allowance). Entries are deduped by
- * name+file+fingerprint across runs; a tuple signed with a reason
- * anywhere counts as reasoned. Runs from other Apps or names and
- * non-completed/non-success runs are ignored. Any read failure, or a
- * malformed payload on a matching run, refuses fail-closed.
+ * not multiply the no-reason allowance). Entries are keyed by
+ * name+file+fingerprint; a tuple signed with a reason anywhere counts
+ * as reasoned. The list query uses `filter=all` (the default `latest`
+ * filter would hide all but the newest run per name) plus `app_id`.
+ * Runs whose app.id does not match the configured App id, runs with a
+ * different name, and non-completed/non-success runs are ignored. Any
+ * read failure, or a malformed payload on a matching run, refuses
+ * fail-closed.
  */
-async function countPriorSignedWithoutReason(
-    input: { repo: string; headSha: string; token: string },
+async function readPriorSignedTuples(
+    input: { repo: string; headSha: string; token: string; appId: string },
     deps: TestSignDeps,
-): Promise<number> {
+): Promise<Map<string, boolean>> {
     const [repoOwnerName, repoName] = input.repo.split('/');
     const deduped = new Map<string, boolean>();
     const malformed = (): TestSignRefused => new TestSignRefused(
@@ -674,7 +683,7 @@ async function countPriorSignedWithoutReason(
                 `too many existing '${TEST_SIGN_CHECK_NAME}' check-runs on ${input.repo} at ${input.headSha} to enumerate; refusing to sign fail-closed`,
             );
         }
-        const query = `check_name=${encodeURIComponent(TEST_SIGN_CHECK_NAME)}&per_page=100&page=${page}`;
+        const query = `check_name=${encodeURIComponent(TEST_SIGN_CHECK_NAME)}&filter=all&app_id=${encodeURIComponent(input.appId)}&per_page=100&page=${page}`;
         let response: { status: number; data: { total_count?: unknown; check_runs?: unknown } };
         try {
             response = await githubRequest<{ total_count?: unknown; check_runs?: unknown }>(
@@ -707,8 +716,8 @@ async function countPriorSignedWithoutReason(
         const runs = response.data.check_runs as Array<Record<string, unknown>>;
         for (const run of runs) {
             if (!run || typeof run !== 'object') continue;
-            const app = run.app as { slug?: unknown } | undefined;
-            if (app?.slug !== TEST_SIGN_SLUG || run.name !== TEST_SIGN_CHECK_NAME || run.status !== 'completed' || run.conclusion !== 'success') continue;
+            const app = run.app as { id?: unknown } | undefined;
+            if (String(app?.id ?? '') !== String(input.appId) || run.name !== TEST_SIGN_CHECK_NAME || run.status !== 'completed' || run.conclusion !== 'success') continue;
             recordEntries(run);
         }
         collected += runs.length;
@@ -716,7 +725,7 @@ async function countPriorSignedWithoutReason(
         if (total !== null && collected >= total) break;
         if (total === null && runs.length < 100) break;
     }
-    return [...deduped.values()].filter((hasReason) => !hasReason).length;
+    return deduped;
 }
 
 /**
@@ -776,12 +785,16 @@ export async function signNewTests(
     } catch (error) {
         throw new TestSignRefused(`cannot mint the ${TEST_SIGN_SLUG} token: ${(error as Error).message}`);
     }
-    const batchWithoutReason = signed.filter((entry) => !entry.reason).length;
-    const priorWithoutReason = await countPriorSignedWithoutReason({ repo, headSha, token }, deps);
-    if (priorWithoutReason + batchWithoutReason > MAX_SIGNED_WITHOUT_REASON) {
+    const tuples = await readPriorSignedTuples({ repo, headSha, token, appId: config.appId }, deps);
+    for (const entry of signed) {
+        const key = `${entry.name}\n${entry.file}\n${entry.fingerprint}`;
+        tuples.set(key, (tuples.get(key) ?? false) || Boolean(entry.reason));
+    }
+    const withoutReason = [...tuples.values()].filter((hasReason) => !hasReason).length;
+    if (withoutReason > MAX_SIGNED_WITHOUT_REASON) {
         throw new TestSignRefused(
-            `cumulative signing limit: ${priorWithoutReason} previously signed test(s) without a reason on ${repo} at ${headSha} `
-            + `plus ${batchWithoutReason} without a reason in this report exceeds ${MAX_SIGNED_WITHOUT_REASON}; refusing to create the check-run`,
+            `cumulative signing limit: ${withoutReason} unique signed test(s) without a reason on ${repo} at ${headSha} `
+            + `(prior signings plus this report) exceeds ${MAX_SIGNED_WITHOUT_REASON}; refusing to create the check-run`,
         );
     }
     const [repoOwnerName, repoName] = repo.split('/');

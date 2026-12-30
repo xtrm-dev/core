@@ -97,7 +97,14 @@ function fakeFetch(calls: Call[], opts: { mintStatus?: number; checkStatus?: num
         }
         if ((init?.method ?? 'GET') === 'GET' && url.includes('/commits/')) {
             const status = opts.priorStatus ?? 200;
-            const runs = opts.priorRuns ?? [];
+            let runs = opts.priorRuns ?? [];
+            // Honour GitHub's filter semantics: without filter=all only the
+            // latest run per check name is returned.
+            if (new URL(url).searchParams.get('filter') !== 'all') {
+                const latestByName = new Map<string, unknown>();
+                for (const run of runs) latestByName.set(String((run as { name?: unknown })?.name ?? ''), run);
+                runs = [...latestByName.values()];
+            }
             return { status, json: async () => (status < 300 ? { total_count: runs.length, check_runs: runs } : { message: 'boom' }) };
         }
         const status = opts.checkStatus ?? 201;
@@ -138,7 +145,7 @@ function priorRun(entries: Record<string, unknown>[], over: Record<string, unkno
         name: 'xtrm-test signatures',
         status: 'completed',
         conclusion: 'success',
-        app: { slug: 'xtrm-test' },
+        app: { slug: 'xtrm-test', id: 4711 },
         output: { text: '```json\n' + JSON.stringify({ version: 1, repo: REPO, head_sha: HEAD, signed: entries }) + '\n```' },
         ...over,
     };
@@ -375,6 +382,8 @@ describe('signNewTests', () => {
         expect(calls[0].url).toBe('https://api.github.com/app/installations/77/access_tokens');
         expect(calls[1].method).toBe('GET');
         expect(calls[1].url).toContain(`/commits/${HEAD}/check-runs?check_name=xtrm-test%20signatures`);
+        expect(calls[1].url).toContain('filter=all');
+        expect(calls[1].url).toContain('app_id=4711');
         expect(calls[2].method).toBe('POST');
         expect(calls[2].url).toBe('https://api.github.com/repos/outeredge-sh/market-data/check-runs');
         expect(calls[2].headers.Authorization).toBe(`Bearer ${TOKEN}`);
@@ -535,7 +544,7 @@ describe('signNewTests', () => {
         const calls: Call[] = [];
         await expectRefusal(
             signNewTests(input(reportOf([entry()])), deps(calls, { priorRuns: [priorRun(fivePrior())] })),
-            /cumulative signing limit: 5 previously signed test\(s\) without a reason.*plus 1 without a reason in this report exceeds 5/,
+            /cumulative signing limit: 6 unique signed test\(s\) without a reason.*\(prior signings plus this report\) exceeds 5/,
         );
         expect(createdCheckRunPost(calls)).toBe(false);
         expect(calls).toHaveLength(2);
@@ -556,7 +565,8 @@ describe('signNewTests', () => {
     it('ignores prior runs from other apps, other names and non-success runs', async () => {
         writeApp();
         const runs = [
-            priorRun(fivePrior(), { app: { slug: 'other-app' } }),
+            priorRun(fivePrior(), { app: { slug: 'other-app', id: 9999 } }),
+            priorRun(fivePrior(), { app: { slug: 'xtrm-test', id: 9999 } }),
             priorRun(fivePrior(), { name: 'other check' }),
             priorRun(fivePrior(), { conclusion: 'failure' }),
             priorRun(fivePrior(), { status: 'in_progress', conclusion: null }),
@@ -567,16 +577,74 @@ describe('signNewTests', () => {
         expect(calls).toHaveLength(3);
     });
 
-    it('dedupes prior signings of the same test across runs', async () => {
+    it('counts signings from every prior run, not only the latest (filter=all union)', async () => {
         writeApp();
-        const three = Array.from({ length: 3 }, (_, i) => priorEntry({ name: `test_dup${i}`, fingerprint: String(i + 2).repeat(64) }));
+        const p = (i: number) => priorEntry({ name: `test_u${i}`, fingerprint: String(i + 3).repeat(64) });
+        const runs = [priorRun([p(0), p(1), p(2)]), priorRun([p(3), p(4), p(0)])];
         const calls: Call[] = [];
-        const result = await signNewTests(
-            input(reportOf([entry(), entry({ name: 'TestBeta.test_beta', fingerprint: HASHES.beta })])),
-            deps(calls, { priorRuns: [priorRun(three), priorRun(three)] }),
+        await expectRefusal(
+            signNewTests(input(reportOf([entry()])), deps(calls, { priorRuns: runs })),
+            /cumulative signing limit: 6 unique signed test\(s\) without a reason/,
         );
-        expect(result.signedCount).toBe(2);
+        expect(createdCheckRunPost(calls)).toBe(false);
+    });
+
+    it('re-signing the same tests passes (idempotent repeats dedupe over the union)', async () => {
+        writeApp();
+        const batch = [
+            entry(),
+            entry({ name: 'TestBeta.test_beta', fingerprint: HASHES.beta }),
+            entry({ name: 'TestBeta.test_gamma', fingerprint: HASHES.gamma }),
+            entry({ name: 'test_delta', fingerprint: HASHES.test_delta }),
+        ];
+        const priorEntries = [
+            ...batch.map((e) => priorEntry({ name: e.name, file: e.file, fingerprint: e.fingerprint })),
+            priorEntry({ name: 'test_prior_only', fingerprint: 'e'.repeat(64) }),
+        ];
+        const calls: Call[] = [];
+        const result = await signNewTests(input(reportOf(batch)), deps(calls, { priorRuns: [priorRun(priorEntries)] }));
+        expect(result.signedCount).toBe(4);
         expect(calls).toHaveLength(3);
+        expect(createdCheckRunPost(calls)).toBe(true);
+    });
+
+    it('refuses the third split call in an A/B/C sequence (5 no-reason, 1 reasoned, 5 no-reason distinct)', async () => {
+        writeApp();
+        const extraSource = Array.from({ length: 7 }, (_, i) => `def test_x${i}():\n    assert ${i} >= 0\n`).join('\n');
+        fs.writeFileSync(path.join(repoDir, 'tests', 'test_extra.py'), extraSource);
+        commitAll('extra tests');
+        const extra = (i: number, over: Partial<SignedTestEntry> = {}) => entry({
+            name: `test_x${i}`,
+            file: 'tests/test_extra.py',
+            fingerprint: computeTestFingerprint(extraSource, `test_x${i}`) ?? '',
+            ...over,
+        });
+        const asPrior = (entries: SignedTestEntry[]) => priorRun(entries.map((e) => priorEntry({
+            name: e.name, file: e.file, fingerprint: e.fingerprint, ...(e.reason ? { reason: e.reason } : {}),
+        })));
+        const batchA = [0, 1, 2, 3, 4].map((i) => extra(i));
+        const callsA: Call[] = [];
+        const a = await signNewTests(input(reportOf(batchA)), deps(callsA));
+        expect(a.signedCount).toBe(5);
+        const batchB = [extra(5, { reason: 'sixth behaviour justified' })];
+        const callsB: Call[] = [];
+        const b = await signNewTests(input(reportOf(batchB)), deps(callsB, { priorRuns: [asPrior(batchA)] }));
+        expect(b.signedCount).toBe(1);
+        const batchC = [
+            extra(6),
+            entry(),
+            entry({ name: 'TestBeta.test_beta', fingerprint: HASHES.beta }),
+            entry({ name: 'TestBeta.test_gamma', fingerprint: HASHES.gamma }),
+            entry({ name: 'test_delta', fingerprint: HASHES.test_delta }),
+        ];
+        const callsC: Call[] = [];
+        await expectRefusal(
+            signNewTests(input(reportOf(batchC)), deps(callsC, { priorRuns: [asPrior(batchA), asPrior(batchB)] })),
+            /cumulative signing limit: 10 unique signed test\(s\) without a reason/,
+        );
+        expect(createdCheckRunPost(callsC)).toBe(false);
+        // One call only: the mint token is cached from call A, so call C is just the prior-runs GET.
+        expect(callsC).toHaveLength(1);
     });
 
     it('refuses fail-closed when reading prior check-runs fails, with zero POSTs', async () => {

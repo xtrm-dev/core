@@ -86918,7 +86918,7 @@ function readBlobAtHead(cwd, headSha, file2, testName) {
   }
   return result.stdout;
 }
-async function countPriorSignedWithoutReason(input2, deps) {
+async function readPriorSignedTuples(input2, deps) {
   const [repoOwnerName, repoName] = input2.repo.split("/");
   const deduped = /* @__PURE__ */ new Map();
   const malformed = () => new TestSignRefused(
@@ -86959,7 +86959,7 @@ ${e.fingerprint}`;
         `too many existing '${TEST_SIGN_CHECK_NAME}' check-runs on ${input2.repo} at ${input2.headSha} to enumerate; refusing to sign fail-closed`
       );
     }
-    const query = `check_name=${encodeURIComponent(TEST_SIGN_CHECK_NAME)}&per_page=100&page=${page}`;
+    const query = `check_name=${encodeURIComponent(TEST_SIGN_CHECK_NAME)}&filter=all&app_id=${encodeURIComponent(input2.appId)}&per_page=100&page=${page}`;
     let response;
     try {
       response = await githubRequest(
@@ -86993,7 +86993,7 @@ ${e.fingerprint}`;
     for (const run5 of runs) {
       if (!run5 || typeof run5 !== "object") continue;
       const app = run5.app;
-      if (app?.slug !== TEST_SIGN_SLUG || run5.name !== TEST_SIGN_CHECK_NAME || run5.status !== "completed" || run5.conclusion !== "success") continue;
+      if (String(app?.id ?? "") !== String(input2.appId) || run5.name !== TEST_SIGN_CHECK_NAME || run5.status !== "completed" || run5.conclusion !== "success") continue;
       recordEntries(run5);
     }
     collected += runs.length;
@@ -87001,7 +87001,7 @@ ${e.fingerprint}`;
     if (total !== null && collected >= total) break;
     if (total === null && runs.length < 100) break;
   }
-  return [...deduped.values()].filter((hasReason) => !hasReason).length;
+  return deduped;
 }
 async function signNewTests(input2, deps = {}) {
   const repo = input2.repo.trim();
@@ -87044,11 +87044,17 @@ async function signNewTests(input2, deps = {}) {
   } catch (error62) {
     throw new TestSignRefused(`cannot mint the ${TEST_SIGN_SLUG} token: ${error62.message}`);
   }
-  const batchWithoutReason = signed.filter((entry) => !entry.reason).length;
-  const priorWithoutReason = await countPriorSignedWithoutReason({ repo, headSha, token }, deps);
-  if (priorWithoutReason + batchWithoutReason > MAX_SIGNED_WITHOUT_REASON) {
+  const tuples = await readPriorSignedTuples({ repo, headSha, token, appId: config3.appId }, deps);
+  for (const entry of signed) {
+    const key = `${entry.name}
+${entry.file}
+${entry.fingerprint}`;
+    tuples.set(key, (tuples.get(key) ?? false) || Boolean(entry.reason));
+  }
+  const withoutReason = [...tuples.values()].filter((hasReason) => !hasReason).length;
+  if (withoutReason > MAX_SIGNED_WITHOUT_REASON) {
     throw new TestSignRefused(
-      `cumulative signing limit: ${priorWithoutReason} previously signed test(s) without a reason on ${repo} at ${headSha} plus ${batchWithoutReason} without a reason in this report exceeds ${MAX_SIGNED_WITHOUT_REASON}; refusing to create the check-run`
+      `cumulative signing limit: ${withoutReason} unique signed test(s) without a reason on ${repo} at ${headSha} (prior signings plus this report) exceeds ${MAX_SIGNED_WITHOUT_REASON}; refusing to create the check-run`
     );
   }
   const [repoOwnerName, repoName] = repo.split("/");
