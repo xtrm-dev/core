@@ -150,6 +150,14 @@ The guards read the command, they do not run it, so these limits are documented 
 
 `xt worktree list` shows each worktree's runtime badge `[claude]`/`[pi]`, last activity timestamp, last commit message, and a `xt attach <slug>` hint.
 
+### Removing merged worktrees (`xt worktree reap`)
+
+The default is a dry run; `--apply` removes. A worktree is removed only when all of these hold. Its `HEAD` is the head of a merged pull request (read with `gh`, so a squash merge counts) or an ancestor of a main branch, and a branch or tag contains it. It has no tracked change, and every untracked or ignored file is one known to hold no work (caches, `node_modules`, `dist/`, `.venv`). No process or tmux pane uses it (cwd, executable, open file or argument). It holds no other registered worktree, is not locked, is not on the keep list, and had no activity for `--worktrees-older-than` (default 14d). `node_modules`, `.venv` and `.gitnexus` are also reclaimed from other idle worktrees after `--artifacts-older-than` (default 7d), except kept or locked ones.
+
+The keep list is `~/.config/xtrm/worktree-keep` (`--keep-file` to change it): one regular expression per line, matched against the worktree path, `#` starts a comment. An unreadable file or a bad expression stops the command.
+
+`--all-repos` finds repositories directly under each of `--roots` and one folder deeper (`~/dev/<group>/<repo>`). `xt worktree install-timer` installs the daily systemd user timer.
+
 ### Branch cleanup and released branches (`branch-gc`)
 
 `xt worktree branch-gc` deletes managed branches (the `xt/` prefix by default) whose PR is merged or closed. A branch kept by `xt worktree release` is the exception: when its CLOSED PR never merged and the branch still carries commits the default branch cannot reach, branch-gc skips it instead of deleting the only pointer to that work. The skip names the head recorded in `$XDG_STATE_HOME/xt/worktree-release.log` and prints the command that recreates the branch:
