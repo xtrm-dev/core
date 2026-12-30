@@ -86711,6 +86711,7 @@ function scanLines(sourceLf) {
     let code = "";
     let bracketDelta = 0;
     let lastCodeChar = "";
+    let hasString = false;
     let i = 0;
     while (i < raw.length) {
       const ch = raw[i];
@@ -86734,6 +86735,7 @@ function scanLines(sourceLf) {
         }
         if (ch === single) {
           single = null;
+          hasString = true;
           i += 1;
           code += " ";
           lastCodeChar = '"';
@@ -86744,6 +86746,7 @@ function scanLines(sourceLf) {
       }
       if (ch === "#") break;
       if (ch === '"' || ch === "'") {
+        hasString = true;
         if (raw.startsWith(ch.repeat(3), i)) {
           triple = ch.repeat(3);
           i += 3;
@@ -86780,7 +86783,8 @@ function scanLines(sourceLf) {
       startsInString,
       bracketDelta,
       continuesBackslash: lastCodeChar === "\\",
-      blankCode: code.trim() === ""
+      blankCode: code.trim() === "",
+      hasContent: code.trim() !== "" || hasString
     });
   }
   return lines;
@@ -86871,7 +86875,7 @@ function testFunctionSpan(source, qualifiedName2) {
       prevBackslash = line.continuesBackslash;
       continue;
     }
-    if (line.blankCode) continue;
+    if (!line.hasContent) continue;
     if (line.indent > defIndent || depth > 0 || prevBackslash) {
       endLine = j;
       depth += line.bracketDelta;
@@ -86892,8 +86896,13 @@ function computeTestFingerprint(source, qualifiedName2) {
   return (0, import_node_crypto20.createHash)("sha256").update(span.text, "utf8").digest("hex");
 }
 function readBlobAtHead(cwd, headSha, file2, testName) {
-  const result = (0, import_node_child_process33.spawnSync)("git", ["-C", cwd, "show", `${headSha}:${file2}`], {
+  const env3 = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"]) {
+    delete env3[key];
+  }
+  const result = (0, import_node_child_process33.spawnSync)("git", ["--no-replace-objects", "-C", cwd, "show", `${headSha}:${file2}`], {
     encoding: "utf8",
+    env: env3,
     maxBuffer: 64 * 1024 * 1024
   });
   if (result.error) {
@@ -86908,6 +86917,91 @@ function readBlobAtHead(cwd, headSha, file2, testName) {
     );
   }
   return result.stdout;
+}
+async function countPriorSignedWithoutReason(input2, deps) {
+  const [repoOwnerName, repoName] = input2.repo.split("/");
+  const deduped = /* @__PURE__ */ new Map();
+  const malformed = () => new TestSignRefused(
+    `existing '${TEST_SIGN_CHECK_NAME}' check-runs on ${input2.repo} at ${input2.headSha} have a malformed signed payload; refusing to sign fail-closed`
+  );
+  const recordEntries = (run5) => {
+    const output2 = run5.output;
+    const text2 = typeof output2?.text === "string" ? output2.text : null;
+    const blocks = text2 === null ? [] : [...text2.matchAll(/```json\n([\s\S]*?)\n```/g)];
+    if (blocks.length === 0) throw malformed();
+    for (const block of blocks) {
+      let payload;
+      try {
+        payload = JSON.parse(block[1]);
+      } catch {
+        throw malformed();
+      }
+      const entries = payload?.signed;
+      if (!Array.isArray(entries)) throw malformed();
+      for (const entry of entries) {
+        const e = entry;
+        if (!e || typeof e !== "object" || typeof e.name !== "string" || typeof e.file !== "string" || typeof e.fingerprint !== "string") {
+          throw malformed();
+        }
+        const key = `${e.name}
+${e.file}
+${e.fingerprint}`;
+        const hasReason = typeof e.reason === "string" && e.reason.trim() !== "";
+        deduped.set(key, (deduped.get(key) ?? false) || hasReason);
+      }
+    }
+  };
+  let collected = 0;
+  let total = null;
+  for (let page = 1; ; page += 1) {
+    if (page > 20) {
+      throw new TestSignRefused(
+        `too many existing '${TEST_SIGN_CHECK_NAME}' check-runs on ${input2.repo} at ${input2.headSha} to enumerate; refusing to sign fail-closed`
+      );
+    }
+    const query = `check_name=${encodeURIComponent(TEST_SIGN_CHECK_NAME)}&per_page=100&page=${page}`;
+    let response;
+    try {
+      response = await githubRequest(
+        {
+          method: "GET",
+          path: `/repos/${encodeURIComponent(repoOwnerName)}/${encodeURIComponent(repoName)}/commits/${input2.headSha}/check-runs?${query}`
+        },
+        {
+          home: deps.home,
+          runtimeDir: deps.runtimeDir,
+          env: deps.env,
+          now: deps.now,
+          fetch: deps.fetch,
+          apiBase: deps.apiBase,
+          readFile: deps.readFile,
+          token: input2.token
+        }
+      );
+    } catch (error62) {
+      throw new TestSignRefused(
+        `cannot read existing '${TEST_SIGN_CHECK_NAME}' check-runs for ${input2.repo} at ${input2.headSha}: ${error62.message}; refusing to sign fail-closed`
+      );
+    }
+    if (response.status < 200 || response.status >= 300 || !Array.isArray(response.data.check_runs)) {
+      throw new TestSignRefused(
+        `cannot read existing '${TEST_SIGN_CHECK_NAME}' check-runs for ${input2.repo} at ${input2.headSha} (HTTP ${response.status}); refusing to sign fail-closed`
+      );
+    }
+    if (typeof response.data.total_count === "number") total = response.data.total_count;
+    const runs = response.data.check_runs;
+    for (const run5 of runs) {
+      if (!run5 || typeof run5 !== "object") continue;
+      const app = run5.app;
+      if (app?.slug !== TEST_SIGN_SLUG || run5.name !== TEST_SIGN_CHECK_NAME || run5.status !== "completed" || run5.conclusion !== "success") continue;
+      recordEntries(run5);
+    }
+    collected += runs.length;
+    if (runs.length === 0) break;
+    if (total !== null && collected >= total) break;
+    if (total === null && runs.length < 100) break;
+  }
+  return [...deduped.values()].filter((hasReason) => !hasReason).length;
 }
 async function signNewTests(input2, deps = {}) {
   const repo = input2.repo.trim();
@@ -86949,6 +87043,13 @@ async function signNewTests(input2, deps = {}) {
     token = (await mintInstallationToken({ slug: TEST_SIGN_SLUG, account: installation.account }, deps)).token;
   } catch (error62) {
     throw new TestSignRefused(`cannot mint the ${TEST_SIGN_SLUG} token: ${error62.message}`);
+  }
+  const batchWithoutReason = signed.filter((entry) => !entry.reason).length;
+  const priorWithoutReason = await countPriorSignedWithoutReason({ repo, headSha, token }, deps);
+  if (priorWithoutReason + batchWithoutReason > MAX_SIGNED_WITHOUT_REASON) {
+    throw new TestSignRefused(
+      `cumulative signing limit: ${priorWithoutReason} previously signed test(s) without a reason on ${repo} at ${headSha} plus ${batchWithoutReason} without a reason in this report exceeds ${MAX_SIGNED_WITHOUT_REASON}; refusing to create the check-run`
+    );
   }
   const [repoOwnerName, repoName] = repo.split("/");
   const created = await githubRequest(
@@ -87548,7 +87649,7 @@ function createIdentityCommand() {
       fail(error62.message);
     }
   });
-  identity.command("test-sign").description("Sign a test-engineer report as xtrm-test: verify every fingerprint against the files under --cwd and create exactly one completed success check-run carrying the signed list (Checks: write only; the token is never printed)").requiredOption("--repo <owner/name>", "Repository to stamp (its owner must have a recorded xtrm-test installation)").requiredOption("--head <sha>", "Full 40-hex commit SHA to stamp the check-run on").requiredOption("--report <file>", "Report JSON file: {version, tests: [{name, file, fingerprint, fault, proof, reason?}]}").option("--cwd <dir>", "Directory the report file paths resolve under", process.cwd()).option("--json", "Emit {id, url, name, repo, headSha, signedCount} as JSON", false).action(async (opts) => {
+  identity.command("test-sign").description("Sign a test-engineer report as xtrm-test: verify every fingerprint against the git show <head>:<file> blobs in the --cwd checkout and create exactly one completed success check-run carrying the signed list (Checks: write only; the token is never printed)").requiredOption("--repo <owner/name>", "Repository to stamp (its owner must have a recorded xtrm-test installation)").requiredOption("--head <sha>", "Full 40-hex commit SHA to stamp the check-run on").requiredOption("--report <file>", "Report JSON file: {version, tests: [{name, file, fingerprint, fault, proof, reason?}]}").option("--cwd <dir>", "Git checkout of the target repository (containing --head) that report paths and git show resolve under", process.cwd()).option("--json", "Emit {id, url, name, repo, headSha, signedCount} as JSON", false).action(async (opts) => {
     const cwd = import_node_path58.default.resolve(opts.cwd);
     let reportText;
     try {

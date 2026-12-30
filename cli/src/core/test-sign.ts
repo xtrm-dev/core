@@ -70,10 +70,11 @@
  *   case, refuse a valid test.
  *
  * Fail closed: every refusal below throws `TestSignRefused` before any
- * check-run is created, and every check that can be made locally is made
- * before the token is minted, so a local refusal makes zero network calls.
- * The private key and the minted token are never printed, returned or put
- * in an error message.
+ * check-run is created. Checks that can be made locally are made before
+ * the token is minted, so those refusals make zero network calls; the
+ * cumulative >5 check runs after the mint and only reads (a refusal
+ * there still creates no check-run). The private key and the minted
+ * token are never printed, returned or put in an error message.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -92,7 +93,11 @@ import {
 export const TEST_SIGN_SLUG = 'xtrm-test';
 export const TEST_SIGN_CHECK_NAME = 'xtrm-test signatures';
 export const TEST_SIGN_PAYLOAD_VERSION = 1;
-/** Tests beyond this count need a per-test `reason` (CORE-3016 seq 3 A4). */
+/**
+ * Cumulative ceiling on signed tests without a per-test `reason`,
+ * across this invocation and every prior signing on the same head
+ * (CORE-3016 seq 3 A4).
+ */
 export const MAX_SIGNED_WITHOUT_REASON = 5;
 /** GitHub's documented ceiling for a check-run output text. */
 export const GITHUB_CHECK_OUTPUT_TEXT_LIMIT = 65535;
@@ -351,6 +356,8 @@ interface ScannedLine {
     bracketDelta: number;
     continuesBackslash: boolean;
     blankCode: boolean;
+    /** True when the line carries code or a string literal (a bare string statement counts). */
+    hasContent: boolean;
 }
 
 function indentWidth(raw: string): number {
@@ -376,6 +383,7 @@ function scanLines(sourceLf: string): ScannedLine[] {
         let code = '';
         let bracketDelta = 0;
         let lastCodeChar = '';
+        let hasString = false;
         let i = 0;
         while (i < raw.length) {
             const ch = raw[i];
@@ -387,12 +395,13 @@ function scanLines(sourceLf: string): ScannedLine[] {
             }
             if (single !== null) {
                 if (ch === '\\') { i += 2; continue; }
-                if (ch === single) { single = null; i += 1; code += ' '; lastCodeChar = '"'; continue; }
+                if (ch === single) { single = null; hasString = true; i += 1; code += ' '; lastCodeChar = '"'; continue; }
                 i += 1;
                 continue;
             }
             if (ch === '#') break;
             if (ch === '"' || ch === "'") {
+                hasString = true;
                 if (raw.startsWith(ch.repeat(3), i)) {
                     triple = ch.repeat(3);
                     i += 3;
@@ -430,6 +439,7 @@ function scanLines(sourceLf: string): ScannedLine[] {
             bracketDelta,
             continuesBackslash: lastCodeChar === '\\',
             blankCode: code.trim() === '',
+            hasContent: code.trim() !== '' || hasString,
         });
     }
     return lines;
@@ -554,7 +564,7 @@ export function testFunctionSpan(source: string, qualifiedName: string): TestFun
             prevBackslash = line.continuesBackslash;
             continue;
         }
-        if (line.blankCode) continue;
+        if (!line.hasContent) continue;
         if (line.indent > defIndent || depth > 0 || prevBackslash) {
             endLine = j;
             depth += line.bracketDelta;
@@ -581,11 +591,20 @@ export function computeTestFingerprint(source: string, qualifiedName: string): s
  * Read one reported file's blob at the claimed head via
  * `git show <head>:<file>` in the --cwd checkout. The working tree is
  * never read: a signature attests the text at --head, so a missing git,
- * a non-repository cwd or a missing object all refuse fail-closed.
+ * a non-repository cwd or a missing object all refuse fail-closed. The
+ * child git runs with `--no-replace-objects` and a stripped environment
+ * (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and
+ * GIT_ALTERNATE_OBJECT_DIRECTORIES removed; PATH/HOME kept) so ambient
+ * git state cannot redirect the read.
  */
 function readBlobAtHead(cwd: string, headSha: string, file: string, testName: string): string {
-    const result = spawnSync('git', ['-C', cwd, 'show', `${headSha}:${file}`], {
+    const env = { ...process.env };
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
+        delete env[key];
+    }
+    const result = spawnSync('git', ['--no-replace-objects', '-C', cwd, 'show', `${headSha}:${file}`], {
         encoding: 'utf8',
+        env,
         maxBuffer: 64 * 1024 * 1024,
     });
     if (result.error) {
@@ -604,11 +623,109 @@ function readBlobAtHead(cwd: string, headSha: string, file: string, testName: st
 }
 
 /**
+ * Count previously signed tests without a reason on this head, across
+ * every completed `xtrm-test signatures` check-run by this App (the
+ * cumulative >5 rule: splitting one job into several invocations must
+ * not multiply the no-reason allowance). Entries are deduped by
+ * name+file+fingerprint across runs; a tuple signed with a reason
+ * anywhere counts as reasoned. Runs from other Apps or names and
+ * non-completed/non-success runs are ignored. Any read failure, or a
+ * malformed payload on a matching run, refuses fail-closed.
+ */
+async function countPriorSignedWithoutReason(
+    input: { repo: string; headSha: string; token: string },
+    deps: TestSignDeps,
+): Promise<number> {
+    const [repoOwnerName, repoName] = input.repo.split('/');
+    const deduped = new Map<string, boolean>();
+    const malformed = (): TestSignRefused => new TestSignRefused(
+        `existing '${TEST_SIGN_CHECK_NAME}' check-runs on ${input.repo} at ${input.headSha} have a malformed signed payload; refusing to sign fail-closed`,
+    );
+    const recordEntries = (run: Record<string, unknown>): void => {
+        const output = run.output as { text?: unknown } | undefined;
+        const text = typeof output?.text === 'string' ? output.text : null;
+        const blocks = text === null ? [] : [...text.matchAll(/```json\n([\s\S]*?)\n```/g)];
+        if (blocks.length === 0) throw malformed();
+        for (const block of blocks) {
+            let payload: unknown;
+            try {
+                payload = JSON.parse(block[1]);
+            } catch {
+                throw malformed();
+            }
+            const entries = (payload as { signed?: unknown } | null)?.signed;
+            if (!Array.isArray(entries)) throw malformed();
+            for (const entry of entries) {
+                const e = entry as { name?: unknown; file?: unknown; fingerprint?: unknown; reason?: unknown } | null;
+                if (!e || typeof e !== 'object' || typeof e.name !== 'string' || typeof e.file !== 'string' || typeof e.fingerprint !== 'string') {
+                    throw malformed();
+                }
+                const key = `${e.name}\n${e.file}\n${e.fingerprint}`;
+                const hasReason = typeof e.reason === 'string' && e.reason.trim() !== '';
+                deduped.set(key, (deduped.get(key) ?? false) || hasReason);
+            }
+        }
+    };
+    let collected = 0;
+    let total: number | null = null;
+    for (let page = 1; ; page += 1) {
+        if (page > 20) {
+            throw new TestSignRefused(
+                `too many existing '${TEST_SIGN_CHECK_NAME}' check-runs on ${input.repo} at ${input.headSha} to enumerate; refusing to sign fail-closed`,
+            );
+        }
+        const query = `check_name=${encodeURIComponent(TEST_SIGN_CHECK_NAME)}&per_page=100&page=${page}`;
+        let response: { status: number; data: { total_count?: unknown; check_runs?: unknown } };
+        try {
+            response = await githubRequest<{ total_count?: unknown; check_runs?: unknown }>(
+                {
+                    method: 'GET',
+                    path: `/repos/${encodeURIComponent(repoOwnerName)}/${encodeURIComponent(repoName)}/commits/${input.headSha}/check-runs?${query}`,
+                },
+                {
+                    home: deps.home,
+                    runtimeDir: deps.runtimeDir,
+                    env: deps.env,
+                    now: deps.now,
+                    fetch: deps.fetch,
+                    apiBase: deps.apiBase,
+                    readFile: deps.readFile,
+                    token: input.token,
+                },
+            );
+        } catch (error) {
+            throw new TestSignRefused(
+                `cannot read existing '${TEST_SIGN_CHECK_NAME}' check-runs for ${input.repo} at ${input.headSha}: ${(error as Error).message}; refusing to sign fail-closed`,
+            );
+        }
+        if (response.status < 200 || response.status >= 300 || !Array.isArray(response.data.check_runs)) {
+            throw new TestSignRefused(
+                `cannot read existing '${TEST_SIGN_CHECK_NAME}' check-runs for ${input.repo} at ${input.headSha} (HTTP ${response.status}); refusing to sign fail-closed`,
+            );
+        }
+        if (typeof response.data.total_count === 'number') total = response.data.total_count;
+        const runs = response.data.check_runs as Array<Record<string, unknown>>;
+        for (const run of runs) {
+            if (!run || typeof run !== 'object') continue;
+            const app = run.app as { slug?: unknown } | undefined;
+            if (app?.slug !== TEST_SIGN_SLUG || run.name !== TEST_SIGN_CHECK_NAME || run.status !== 'completed' || run.conclusion !== 'success') continue;
+            recordEntries(run);
+        }
+        collected += runs.length;
+        if (runs.length === 0) break;
+        if (total !== null && collected >= total) break;
+        if (total === null && runs.length < 100) break;
+    }
+    return [...deduped.values()].filter((hasReason) => !hasReason).length;
+}
+
+/**
  * Verify a report and create the one check-run. Input and local refusals
  * (app.json, recorded installation, report shape, payload size,
  * fingerprints against the --head blobs) are all settled before the
- * token is minted; the mint failure refusal makes no check-run call.
- * Returns ids and URLs only.
+ * token is minted, so they make zero network calls. After the mint the
+ * cumulative >5 rule reads prior signed check-runs on --head (read-only);
+ * a refusal there still creates no check-run. Returns ids and URLs only.
  */
 export async function signNewTests(
     input: { repo: string; headSha: string; reportText: string; cwd?: string },
@@ -658,6 +775,14 @@ export async function signNewTests(
         token = (await mintInstallationToken({ slug: TEST_SIGN_SLUG, account: installation.account }, deps)).token;
     } catch (error) {
         throw new TestSignRefused(`cannot mint the ${TEST_SIGN_SLUG} token: ${(error as Error).message}`);
+    }
+    const batchWithoutReason = signed.filter((entry) => !entry.reason).length;
+    const priorWithoutReason = await countPriorSignedWithoutReason({ repo, headSha, token }, deps);
+    if (priorWithoutReason + batchWithoutReason > MAX_SIGNED_WITHOUT_REASON) {
+        throw new TestSignRefused(
+            `cumulative signing limit: ${priorWithoutReason} previously signed test(s) without a reason on ${repo} at ${headSha} `
+            + `plus ${batchWithoutReason} without a reason in this report exceeds ${MAX_SIGNED_WITHOUT_REASON}; refusing to create the check-run`,
+        );
     }
     const [repoOwnerName, repoName] = repo.split('/');
     const created = await githubRequest<{ id?: unknown; html_url?: unknown }>(

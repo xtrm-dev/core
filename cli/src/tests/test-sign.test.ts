@@ -87,13 +87,18 @@ function writeApp(installations: Record<string, string> = { 'outeredge-sh': '77'
 
 type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
 
-function fakeFetch(calls: Call[], opts: { mintStatus?: number; checkStatus?: number } = {}) {
+function fakeFetch(calls: Call[], opts: { mintStatus?: number; checkStatus?: number; priorRuns?: unknown[]; priorStatus?: number } = {}) {
     return async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
         const call: Call = { url, method: init?.method ?? 'GET', headers: init?.headers ?? {}, body: init?.body };
         calls.push(call);
         if (url.endsWith('/access_tokens')) {
             const status = opts.mintStatus ?? 201;
             return { status, json: async () => (status < 300 ? { token: TOKEN, expires_at: '2026-11-08T16:00:00Z' } : { message: 'Resource not accessible' }) };
+        }
+        if ((init?.method ?? 'GET') === 'GET' && url.includes('/commits/')) {
+            const status = opts.priorStatus ?? 200;
+            const runs = opts.priorRuns ?? [];
+            return { status, json: async () => (status < 300 ? { total_count: runs.length, check_runs: runs } : { message: 'boom' }) };
         }
         const status = opts.checkStatus ?? 201;
         return {
@@ -105,7 +110,7 @@ function fakeFetch(calls: Call[], opts: { mintStatus?: number; checkStatus?: num
     };
 }
 
-function deps(calls: Call[], opts: { mintStatus?: number; checkStatus?: number } = {}) {
+function deps(calls: Call[], opts: { mintStatus?: number; checkStatus?: number; priorRuns?: unknown[]; priorStatus?: number } = {}) {
     return { home, runtimeDir, now: () => 1_700_000_000_000, fetch: fakeFetch(calls, opts) };
 }
 
@@ -122,6 +127,29 @@ function entry(over: Partial<SignedTestEntry> = {}): SignedTestEntry {
 
 function reportOf(entries: unknown[]): string {
     return JSON.stringify({ version: 1, tests: entries });
+}
+
+function priorEntry(over: Record<string, unknown> = {}): Record<string, unknown> {
+    return { name: 'test_prior', file: 'tests/test_sample.py', fingerprint: 'a'.repeat(64), fault: 'CORE-1', proof: 'pass', ...over };
+}
+
+function priorRun(entries: Record<string, unknown>[], over: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+        name: 'xtrm-test signatures',
+        status: 'completed',
+        conclusion: 'success',
+        app: { slug: 'xtrm-test' },
+        output: { text: '```json\n' + JSON.stringify({ version: 1, repo: REPO, head_sha: HEAD, signed: entries }) + '\n```' },
+        ...over,
+    };
+}
+
+function fivePrior(): Record<string, unknown>[] {
+    return Array.from({ length: 5 }, (_, i) => priorEntry({ name: `test_prior${i}`, fingerprint: String(i).repeat(64) }));
+}
+
+function createdCheckRunPost(calls: Call[]): boolean {
+    return calls.some((c) => c.method === 'POST' && c.url.includes('/check-runs') && !c.url.includes('/commits/'));
 }
 
 async function expectRefusal(promise: Promise<unknown>, pattern: RegExp): Promise<Error> {
@@ -214,6 +242,30 @@ describe('computeTestFingerprint (fixture, Python-derived hashes)', () => {
         const text = 'def test_outer(\n    value=1):\n    def test_inner():\n        return value\n\n    assert test_inner() == 1\n\n\ndef test_inner():\n    assert True\n';
         expect(computeTestFingerprint(text, 'test_inner')).toBe(
             createHash('sha256').update('def test_inner():\n    assert True', 'utf8').digest('hex'),
+        );
+    });
+
+    it('spans a docstring-only def through the docstring line (Python ast 1-2)', () => {
+        const text = 'def test_a():\n    """doc"""\n';
+        expect(testFunctionSpan(text, 'test_a')).toMatchObject({ startLine: 1, endLine: 2 });
+        expect(computeTestFingerprint(text, 'test_a')).toBe(
+            createHash('sha256').update('def test_a():\n    """doc"""', 'utf8').digest('hex'),
+        );
+    });
+
+    it('spans through a trailing bare string statement (Python ast 1-3)', () => {
+        const text = 'def test_a():\n    x = 1\n    "tail"\n';
+        expect(testFunctionSpan(text, 'test_a')).toMatchObject({ startLine: 1, endLine: 3 });
+        expect(computeTestFingerprint(text, 'test_a')).toBe(
+            createHash('sha256').update('def test_a():\n    x = 1\n    "tail"', 'utf8').digest('hex'),
+        );
+    });
+
+    it('spans a class method whose last statement is a bare string (Python ast 2-3)', () => {
+        const text = 'class TestA:\n    def test_m(self):\n        """doc"""\n';
+        expect(testFunctionSpan(text, 'TestA.test_m')).toMatchObject({ startLine: 2, endLine: 3 });
+        expect(computeTestFingerprint(text, 'TestA.test_m')).toBe(
+            createHash('sha256').update('    def test_m(self):\n        """doc"""', 'utf8').digest('hex'),
         );
     });
 });
@@ -318,17 +370,19 @@ describe('signNewTests', () => {
             headSha: HEAD,
             signedCount: 2,
         });
-        expect(calls).toHaveLength(2);
+        expect(calls).toHaveLength(3);
         expect(calls[0].method).toBe('POST');
         expect(calls[0].url).toBe('https://api.github.com/app/installations/77/access_tokens');
-        expect(calls[1].method).toBe('POST');
-        expect(calls[1].url).toBe('https://api.github.com/repos/outeredge-sh/market-data/check-runs');
-        expect(calls[1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+        expect(calls[1].method).toBe('GET');
+        expect(calls[1].url).toContain(`/commits/${HEAD}/check-runs?check_name=xtrm-test%20signatures`);
+        expect(calls[2].method).toBe('POST');
+        expect(calls[2].url).toBe('https://api.github.com/repos/outeredge-sh/market-data/check-runs');
+        expect(calls[2].headers.Authorization).toBe(`Bearer ${TOKEN}`);
         expect(JSON.stringify(calls.map((c) => c.body ?? ''))).not.toContain('PRIVATE KEY');
         expect(JSON.stringify(calls.map((c) => c.body ?? ''))).not.toContain(TOKEN);
         expect(JSON.stringify(result)).not.toContain(TOKEN);
         expect(JSON.stringify(result)).not.toContain('PRIVATE KEY');
-        const posted = JSON.parse(calls[1].body ?? '{}');
+        const posted = JSON.parse(calls[2].body ?? '{}');
         expect(posted.name).toBe('xtrm-test signatures');
         expect(posted.conclusion).toBe('success');
     });
@@ -411,16 +465,19 @@ describe('signNewTests', () => {
             /check-run creation refused \(HTTP 422\)/,
         );
         expect(error.message).not.toContain('Validation failed');
-        expect(calls).toHaveLength(2);
+        expect(calls).toHaveLength(3);
     });
 
     it('verifies fingerprints against the --head blobs, ignoring a dirty working tree', async () => {
         writeApp();
-        fs.appendFileSync(path.join(repoDir, 'tests', 'test_sample.py'), '\n# uncommitted working-tree change\n');
+        // The signed function's own body line differs in the working tree;
+        // a working-tree reader would fingerprint the changed text and refuse.
+        const file = path.join(repoDir, 'tests', 'test_sample.py');
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('assert 1 + 1 == 2', 'assert 1 + 1 == 3'));
         const calls: Call[] = [];
         const result = await signNewTests(input(reportOf([entry()])), deps(calls));
         expect(result.signedCount).toBe(1);
-        expect(calls).toHaveLength(2);
+        expect(calls).toHaveLength(3);
     });
 
     it('refuses a fingerprint that matches only the working tree, not --head', async () => {
@@ -445,7 +502,7 @@ describe('signNewTests', () => {
             deps(calls),
         );
         expect(ok.headSha).toBe(head2);
-        expect(calls).toHaveLength(2);
+        expect(calls).toHaveLength(3);
     });
 
     it('refuses fail-closed when git cannot show the head blob', async () => {
@@ -473,6 +530,83 @@ describe('signNewTests', () => {
         expect(calls).toHaveLength(0);
     });
 
+    it('refuses when prior signings plus this batch exceed 5 without a reason (cumulative)', async () => {
+        writeApp();
+        const calls: Call[] = [];
+        await expectRefusal(
+            signNewTests(input(reportOf([entry()])), deps(calls, { priorRuns: [priorRun(fivePrior())] })),
+            /cumulative signing limit: 5 previously signed test\(s\) without a reason.*plus 1 without a reason in this report exceeds 5/,
+        );
+        expect(createdCheckRunPost(calls)).toBe(false);
+        expect(calls).toHaveLength(2);
+    });
+
+    it('signs a reasoned test on top of 5 prior no-reason signings', async () => {
+        writeApp();
+        const calls: Call[] = [];
+        const result = await signNewTests(
+            input(reportOf([entry({ reason: 'justified sixth behaviour' })])),
+            deps(calls, { priorRuns: [priorRun(fivePrior())] }),
+        );
+        expect(result.signedCount).toBe(1);
+        expect(calls).toHaveLength(3);
+        expect(createdCheckRunPost(calls)).toBe(true);
+    });
+
+    it('ignores prior runs from other apps, other names and non-success runs', async () => {
+        writeApp();
+        const runs = [
+            priorRun(fivePrior(), { app: { slug: 'other-app' } }),
+            priorRun(fivePrior(), { name: 'other check' }),
+            priorRun(fivePrior(), { conclusion: 'failure' }),
+            priorRun(fivePrior(), { status: 'in_progress', conclusion: null }),
+        ];
+        const calls: Call[] = [];
+        const result = await signNewTests(input(reportOf([entry()])), deps(calls, { priorRuns: runs }));
+        expect(result.signedCount).toBe(1);
+        expect(calls).toHaveLength(3);
+    });
+
+    it('dedupes prior signings of the same test across runs', async () => {
+        writeApp();
+        const three = Array.from({ length: 3 }, (_, i) => priorEntry({ name: `test_dup${i}`, fingerprint: String(i + 2).repeat(64) }));
+        const calls: Call[] = [];
+        const result = await signNewTests(
+            input(reportOf([entry(), entry({ name: 'TestBeta.test_beta', fingerprint: HASHES.beta })])),
+            deps(calls, { priorRuns: [priorRun(three), priorRun(three)] }),
+        );
+        expect(result.signedCount).toBe(2);
+        expect(calls).toHaveLength(3);
+    });
+
+    it('refuses fail-closed when reading prior check-runs fails, with zero POSTs', async () => {
+        writeApp();
+        const calls: Call[] = [];
+        await expectRefusal(
+            signNewTests(input(reportOf([entry()])), deps(calls, { priorStatus: 500 })),
+            /cannot read existing 'xtrm-test signatures' check-runs.*\(HTTP 500\).*refusing to sign fail-closed/,
+        );
+        expect(createdCheckRunPost(calls)).toBe(false);
+        expect(calls).toHaveLength(2);
+    });
+
+    it('ignores bogus GIT_DIR/GIT_WORK_TREE env when reading head blobs', async () => {
+        writeApp();
+        const prevDir = process.env.GIT_DIR;
+        const prevWt = process.env.GIT_WORK_TREE;
+        process.env.GIT_DIR = path.join(home, 'bogus-git-dir');
+        process.env.GIT_WORK_TREE = path.join(home, 'bogus-wt');
+        try {
+            const calls: Call[] = [];
+            const result = await signNewTests(input(reportOf([entry()])), deps(calls));
+            expect(result.signedCount).toBe(1);
+            expect(calls).toHaveLength(3);
+        } finally {
+            if (prevDir === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = prevDir;
+            if (prevWt === undefined) delete process.env.GIT_WORK_TREE; else process.env.GIT_WORK_TREE = prevWt;
+        }
+    });
+
     it('signs six tests when the sixth carries a reason', async () => {
         writeApp();
         const source = Array.from({ length: 6 }, (_, i) => `def test_${i}():\n    assert ${i} >= 0\n`).join('\n');
@@ -487,7 +621,7 @@ describe('signNewTests', () => {
         const calls: Call[] = [];
         const result = await signNewTests(input(reportOf(entries)), deps(calls));
         expect(result.signedCount).toBe(6);
-        expect(calls).toHaveLength(2);
+        expect(calls).toHaveLength(3);
     });
 });
 

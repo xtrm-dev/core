@@ -578,11 +578,11 @@ export function createIdentityCommand(): Command {
 
     identity
         .command('test-sign')
-        .description('Sign a test-engineer report as xtrm-test: verify every fingerprint against the files under --cwd and create exactly one completed success check-run carrying the signed list (Checks: write only; the token is never printed)')
+        .description('Sign a test-engineer report as xtrm-test: verify every fingerprint against the git show <head>:<file> blobs in the --cwd checkout and create exactly one completed success check-run carrying the signed list (Checks: write only; the token is never printed)')
         .requiredOption('--repo <owner/name>', 'Repository to stamp (its owner must have a recorded xtrm-test installation)')
         .requiredOption('--head <sha>', 'Full 40-hex commit SHA to stamp the check-run on')
         .requiredOption('--report <file>', 'Report JSON file: {version, tests: [{name, file, fingerprint, fault, proof, reason?}]}')
-        .option('--cwd <dir>', 'Directory the report file paths resolve under', process.cwd())
+        .option('--cwd <dir>', 'Git checkout of the target repository (containing --head) that report paths and git show resolve under', process.cwd())
         .option('--json', 'Emit {id, url, name, repo, headSha, signedCount} as JSON', false)
         .action(async (opts: { repo: string; head: string; report: string; cwd: string; json: boolean }) => {
             const cwd = path.resolve(opts.cwd);
