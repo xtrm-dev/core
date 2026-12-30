@@ -260,12 +260,9 @@ export async function mintInstallationToken(
     }
     const now = (deps.now ?? Date.now)();
     const cacheFile = path.join(paths.tokenCacheDir, `${config.slug}-${input.account}.json`);
-    const cached = readCached(cacheFile, deps);
-    if (cached && cached.expiresAt - now > TOKEN_REUSE_SKEW_MS) {
-        return { token: cached.token, expiresAt: cached.expiresAt, cached: true, slug: config.slug, account: input.account, installationId };
-    }
 
-    // The key must be private at MINT time, not only when `doctor` runs.
+    // The key must be private whenever a token is minted or reused, not
+    // only when `doctor` runs — a cached token must not bypass this.
     try {
         const mode = statSync(config.keyPath).mode & 0o777;
         if ((mode & 0o077) !== 0) {
@@ -274,6 +271,10 @@ export async function mintInstallationToken(
     } catch (error) {
         if (error instanceof GitHubAppError) throw error;
         // ENOENT: an injected reader (tests) or a path the doctor reports; the read below decides.
+    }
+    const cached = readCached(cacheFile, deps);
+    if (cached && cached.expiresAt - now > TOKEN_REUSE_SKEW_MS) {
+        return { token: cached.token, expiresAt: cached.expiresAt, cached: true, slug: config.slug, account: input.account, installationId };
     }
     const read = deps.readFile ?? ((f: string) => readFileSync(f, 'utf8'));
     let privateKey: string;

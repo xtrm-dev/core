@@ -65454,10 +65454,6 @@ async function mintInstallationToken(input2, deps = {}) {
   }
   const now = (deps.now ?? Date.now)();
   const cacheFile = import_node_path15.default.join(paths.tokenCacheDir, `${config3.slug}-${input2.account}.json`);
-  const cached2 = readCached(cacheFile, deps);
-  if (cached2 && cached2.expiresAt - now > TOKEN_REUSE_SKEW_MS) {
-    return { token: cached2.token, expiresAt: cached2.expiresAt, cached: true, slug: config3.slug, account: input2.account, installationId };
-  }
   try {
     const mode = (0, import_node_fs3.statSync)(config3.keyPath).mode & 511;
     if ((mode & 63) !== 0) {
@@ -65465,6 +65461,10 @@ async function mintInstallationToken(input2, deps = {}) {
     }
   } catch (error62) {
     if (error62 instanceof GitHubAppError) throw error62;
+  }
+  const cached2 = readCached(cacheFile, deps);
+  if (cached2 && cached2.expiresAt - now > TOKEN_REUSE_SKEW_MS) {
+    return { token: cached2.token, expiresAt: cached2.expiresAt, cached: true, slug: config3.slug, account: input2.account, installationId };
   }
   const read = deps.readFile ?? ((f) => (0, import_node_fs3.readFileSync)(f, "utf8"));
   let privateKey;
