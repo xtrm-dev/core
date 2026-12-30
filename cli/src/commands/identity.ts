@@ -62,6 +62,7 @@ import {
     type ReviewVerdict,
 } from '../core/review-posting.js';
 import { applyOverride, mergeCheck, mergeGuardEnabled, recordMerge, MERGE_GUARD_ENV_VAR, OVERRIDE_ENV_VAR, type MergeDecision } from '../core/merge-guard.js';
+import { signNewTests, TestSignRefused } from '../core/test-sign.js';
 import { isSafeIssueRef } from '../core/review-posting.js';
 import { installRoutingReminder } from '../core/reviewer-routing.js';
 import { parseInvocation } from '../core/gh-argv.js';
@@ -571,6 +572,39 @@ export function createIdentityCommand(): Command {
                 }
             } catch (error) {
                 if (error instanceof ReviewRefused) fail(error.message);
+                fail((error as Error).message);
+            }
+        });
+
+    identity
+        .command('test-sign')
+        .description('Sign a test-engineer report as xtrm-test: verify every fingerprint against the files under --cwd and create exactly one completed success check-run carrying the signed list (Checks: write only; the token is never printed)')
+        .requiredOption('--repo <owner/name>', 'Repository to stamp (its owner must have a recorded xtrm-test installation)')
+        .requiredOption('--head <sha>', 'Full 40-hex commit SHA to stamp the check-run on')
+        .requiredOption('--report <file>', 'Report JSON file: {version, tests: [{name, file, fingerprint, fault, proof, reason?}]}')
+        .option('--cwd <dir>', 'Directory the report file paths resolve under', process.cwd())
+        .option('--json', 'Emit {id, url, name, repo, headSha, signedCount} as JSON', false)
+        .action(async (opts: { repo: string; head: string; report: string; cwd: string; json: boolean }) => {
+            const cwd = path.resolve(opts.cwd);
+            let reportText: string;
+            try {
+                reportText = readFileSync(path.resolve(cwd, opts.report), 'utf8');
+            } catch (error) {
+                fail(`cannot read --report ${opts.report}: ${(error as Error).message}`);
+            }
+            try {
+                const result = await signNewTests(
+                    { repo: opts.repo, headSha: opts.head, reportText, cwd },
+                    appDeps(),
+                );
+                if (opts.json) {
+                    console.log(JSON.stringify(result, null, 2));
+                } else {
+                    console.log(`xtrm-test signed ${result.signedCount} test(s) on ${result.repo} at ${result.headSha.slice(0, 12)}`);
+                    console.log(`check-run ${result.name}${result.id !== null ? ` #${result.id}` : ''}: ${result.url ?? '(no URL returned)'}`);
+                }
+            } catch (error) {
+                if (error instanceof TestSignRefused || error instanceof GitHubAppError) fail(error.message);
                 fail((error as Error).message);
             }
         });
