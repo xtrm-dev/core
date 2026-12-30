@@ -159,6 +159,22 @@ describe('mintInstallationToken', () => {
             .rejects.toThrow(/must be 600/);
     });
 
+    it('refuses a cached token when the private key is readable by others, with zero network calls', async () => {
+        const keyFile = writeApp('xtrm-reviewer');
+        const calls: Call[] = [];
+        const deps = {
+            home, runtimeDir,
+            now: () => 1_700_000_000_000,
+            fetch: fetchReturning(() => ({ status: 201, data: { token: 'ghs_test', expires_at: '2026-11-08T16:00:00Z' } }), calls),
+        };
+        await mintInstallationToken({ slug: 'xtrm-reviewer', account: 'xtrm-dev' }, deps);
+        expect(calls).toHaveLength(1);
+        fs.chmodSync(keyFile, 0o644);
+        await expect(mintInstallationToken({ slug: 'xtrm-reviewer', account: 'xtrm-dev' }, deps))
+            .rejects.toThrow(/must be 600/);
+        expect(calls).toHaveLength(1);
+    });
+
     it('re-mints when the cached token is inside the reuse skew', async () => {
         writeApp('xtrm-reviewer');
         const calls: Call[] = [];
