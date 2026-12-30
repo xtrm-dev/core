@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import kleur from 'kleur';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type { SessionMeta } from '../utils/worktree-session.js';
@@ -18,6 +18,10 @@ import {
     parseDurationDays,
     readProcessCwds,
     summarize,
+    mergedPrHeads,
+    readKeepList,
+    readProcessPathUses,
+    realPath,
 } from '../core/worktree-reap.js';
 import { gatherKeybindingProbes, installKeybinding, releasePane, releaseWorktree } from '../core/worktree-release-pane.js';
 import { releaseExitCode, releaseLogPath } from '../core/worktree-release.js';
@@ -1253,29 +1257,36 @@ function listAllWorktrees(repoRoot: string): { path: string; branch: string | nu
 }
 
 /** Git repositories one level under each root. Worktrees span repos, so a per-repo sweep leaks. */
-function discoverRepos(roots: string[]): string[] {
+export function discoverRepos(roots: string[]): string[] {
     const repos: string[] = [];
 
-    for (const root of roots) {
-        if (!existsSync(root)) continue;
-
+    // A folder that is no repository may group repositories (~/dev/<group>/<repo>).
+    const visit = (dir: string, depth: number) => {
         let entries: string[];
         try {
-            entries = readdirSync(root);
+            entries = readdirSync(dir);
         } catch {
-            continue;
+            return;
         }
-
         for (const entry of entries) {
-            const candidate = join(root, entry);
+            if (entry.startsWith('.') || entry === 'node_modules') continue;
+            const candidate = join(dir, entry);
             try {
                 if (!statSync(candidate).isDirectory()) continue;
+                const dotGit = join(candidate, '.git');
+                if (existsSync(dotGit)) {
+                    // A `.git` file marks a linked worktree; its main repository lists it.
+                    if (statSync(dotGit).isDirectory()) repos.push(realPath(candidate));
+                } else if (depth > 1) {
+                    visit(candidate, depth - 1);
+                }
             } catch {
                 continue;
             }
-            if (existsSync(join(candidate, '.git'))) repos.push(candidate);
         }
-    }
+    };
+
+    for (const root of roots) visit(root, 2);
 
     return [...new Set(repos)].sort();
 }
@@ -1345,14 +1356,16 @@ export function keepLivePaths(
  * check: `planReap` requires the map as an input, which means both `clean` and `reap` have
  * to come through here to get one.
  */
-export function readProcessTableOrRefuse(procRoot = '/proc'): Map<string, number[]> | null {
+export function readProcessTableOrRefuse(procRoot = '/proc', read = readProcessCwds): Map<string, number[]> | null {
     try {
-        return readProcessCwds(procRoot, { strict: true });
+        return read(procRoot, { strict: true });
     } catch (error) {
         refuseWithoutProcessTable(error);
         return null;
     }
 }
+
+const DEFAULT_KEEP_FILE = join(homedir(), '.config', 'xtrm', 'worktree-keep');
 
 export interface ReapOptions {
     repos: string[];
@@ -1367,6 +1380,8 @@ export interface ReapOptions {
     ownPids?: Set<number>;
     /** Report a live candidate as reapable anyway; the override is logged at apply time. */
     forceLive?: boolean;
+    keep?: string[];
+    mergedHeads?: (repoRoot: string) => Map<string, number>;
 }
 
 export function planReap(opts: ReapOptions): ReapPlan {
@@ -1379,8 +1394,14 @@ export function planReap(opts: ReapOptions): ReapPlan {
     // second removal fail against a path the first one already removed.
     const seen = new Set<string>();
 
-    for (const repoRoot of opts.repos) {
-        for (const wt of listAllWorktrees(repoRoot)) {
+    const listed = opts.repos.map(repoRoot => ({ repoRoot, worktrees: listAllWorktrees(repoRoot) }));
+    const registered = listed.flatMap(entry => entry.worktrees.map(wt => realPath(wt.path)));
+
+    for (const { repoRoot, worktrees } of listed) {
+        const mergedHeads = worktrees.some(wt => !wt.isMain)
+            ? (opts.mergedHeads ?? mergedPrHeads)(repoRoot)
+            : new Map<string, number>();
+        for (const wt of worktrees) {
             if (!existsSync(wt.path)) continue;
 
             const key = resolve(wt.path);
@@ -1397,6 +1418,9 @@ export function planReap(opts: ReapOptions): ReapPlan {
                 artifactThresholdDays: opts.artifactThresholdDays,
                 worktreeThresholdDays: opts.worktreeThresholdDays,
                 now: checkedAtMs,
+                keep: opts.keep,
+                mergedHeads,
+                registered,
             });
 
             const holders = opts.liveness
@@ -1457,8 +1481,7 @@ export interface ApplyReapOptions {
 
 export function applyReap(plan: ReapPlan, options: ApplyReapOptions = {}): { plan: ReapPlan; outcomes: ReapOutcome[] } {
     const outcomes: ReapOutcome[] = [];
-    const removed: string[] = [];
-
+    
     // Re-read process cwds now. Scanning the host takes tens of seconds, so the reading
     // taken during planning is already stale by the time anything is deleted: an agent that
     // attached to an idle worktree mid-scan would have it removed underneath them. This is
@@ -1473,7 +1496,7 @@ export function applyReap(plan: ReapPlan, options: ApplyReapOptions = {}): { pla
     // It is STRICT: an unreadable table here would answer "no pids" for every candidate, and
     // the loop below would then remove worktrees that are in use — the defect this command
     // refuses for at planning time, arriving one step later.
-    const cwdsNow = readProcessCwds(options.procRoot ?? '/proc', { strict: true });
+    const cwdsNow = readProcessPathUses(options.procRoot ?? '/proc', { strict: true });
 
     for (const candidate of plan.candidates) {
         const livePids = livePidsFor(candidate.path, cwdsNow);
@@ -1508,21 +1531,7 @@ export function applyReap(plan: ReapPlan, options: ApplyReapOptions = {}): { pla
                 action: 'held',
                 freed_bytes: 0,
                 blocked_bytes: 0,
-                detail: `became live during the scan: pids ${livePids.join(',')} have cwd inside`,
-            });
-            continue;
-        }
-
-        // A worktree nested under one already removed went with its parent. Reporting that
-        // as a failure would understate the reclaim and invent a problem that does not exist.
-        if (removed.some(parent => candidate.path.startsWith(`${parent}${sep}`))) {
-            outcomes.push({
-                component: 'xt.worktree_reap.outcome',
-                path: candidate.path,
-                action: 'worktree-removed',
-                freed_bytes: 0,
-                blocked_bytes: 0,
-                detail: 'removed together with its parent worktree; bytes counted there',
+                detail: `became live during the scan: pids ${livePids.join(',')} use it`,
             });
             continue;
         }
@@ -1541,7 +1550,6 @@ export function applyReap(plan: ReapPlan, options: ApplyReapOptions = {}): { pla
             }
 
             const result = removeWorktreeEntry(candidate.repo, candidate.path);
-            if (result.ok) removed.push(candidate.path);
 
             outcomes.push({
                 component: 'xt.worktree_reap.outcome',
@@ -1592,12 +1600,6 @@ export function applyReap(plan: ReapPlan, options: ApplyReapOptions = {}): { pla
         });
     }
 
-    // Children removed with a parent leave stale admin entries behind. Without this the
-    // next sweep re-lists paths that no longer exist and reports them as failures.
-    if (removed.length > 0) {
-        for (const repoRoot of plan.repos) runGitWorktreePrune(repoRoot);
-    }
-
     return { plan: { ...plan, mode: 'apply' }, outcomes };
 }
 
@@ -1638,6 +1640,7 @@ Documentation=https://github.com/xtrm-dev/core
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
+Environment=PATH=${dirname(process.execPath)}:${join(homedir(), '.local', 'bin')}:/usr/local/bin:/usr/bin:/bin
 ExecStart=${exec}
 `,
         },
@@ -1739,6 +1742,17 @@ function removeWorktreeEntry(repoRoot: string, worktreePath: string): { ok: bool
     // CORE-2792 review (item 4): the ledger is keyed by the canonical path, and
     // realpath cannot answer once the directory is gone — resolve it first.
     const ledgerPath = canonicalWorktreePath(worktreePath);
+    // git cannot delete a worktree moved away and linked back: it fails with "Not a
+    // directory" and still drops the registration, orphaning the folder. Delete the
+    // target and the link first; git then removes the registration of a missing path.
+    try {
+        if (lstatSync(worktreePath).isSymbolicLink()) {
+            rmSync(realPath(worktreePath), { recursive: true, force: true });
+            unlinkSync(worktreePath);
+        }
+    } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
     const remove = git(['worktree', 'remove', worktreePath, '--force'], repoRoot);
     if (!remove.ok) {
         return { ok: false, message: remove.err || `could not remove ${worktreePath}` };
@@ -2162,6 +2176,7 @@ export function createWorktreeCommand(): Command {
         .option('--dry-run', 'Explicit dry run (default)', false)
         .option('--json', 'Print machine-readable reap plan', false)
         .option('--force-live', 'Reap candidates a live process or tmux pane is using (logged)', false)
+        .option('--keep-file <path>', `File of path fragments to keep, one per line (default ${DEFAULT_KEEP_FILE})`)
         .action(async (opts: {
             artifactsOlderThan: string;
             worktreesOlderThan: string;
@@ -2172,14 +2187,28 @@ export function createWorktreeCommand(): Command {
             dryRun: boolean;
             json: boolean;
             forceLive: boolean;
+            keepFile?: string;
         }) => {
             const currentPath = process.cwd();
+            let keep: string[];
+            try {
+                keep = readKeepList(opts.keepFile ?? DEFAULT_KEEP_FILE, opts.keepFile !== undefined);
+            } catch (error) {
+                console.log(kleur.red(`\n  ✖ ${(error as Error).message}. Nothing was removed.\n`));
+                process.exitCode = 1;
+                return;
+            }
             const repos = opts.allRepos
                 ? discoverRepos(opts.roots.split(',').map(root => root.trim()).filter(Boolean))
                 : [getRepoRoot(currentPath)];
 
-            const cwds = readProcessTableOrRefuse();
+            const cwds = readProcessTableOrRefuse('/proc', readProcessPathUses);
             if (cwds === null) return;
+
+            // Stale remote refs only hold more; a failed fetch is therefore ignored.
+            for (const repo of repos) {
+                spawnSync('git', ['fetch', '-q', 'origin'], { cwd: repo, stdio: 'ignore', timeout: 60_000 });
+            }
 
             let plan: ReapPlan;
             try {
@@ -2192,6 +2221,7 @@ export function createWorktreeCommand(): Command {
                     liveness: createLivenessProbe(),
                     ownPids: callerProcessIds(),
                     forceLive: opts.forceLive,
+                    keep,
                 });
             } catch (error) {
                 refuseWithoutProcessTable(error);

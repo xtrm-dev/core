@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     dirtyPaths,
     evaluateWorktree,
+    headMerged,
+    localContent,
+    readKeepList,
     isExcludedPath,
     livePidsFor,
     parseDurationDays,
@@ -47,6 +50,7 @@ function ageFiles(root: string, days: number): void {
     for (const entry of fs.readdirSync(root, { withFileTypes: true, encoding: 'utf8' })) {
         if (entry.isFile()) fs.utimesSync(path.join(root, entry.name), when, when);
     }
+    fs.utimesSync(root, when, when);
 }
 
 function evaluate(root: string, overrides: Partial<Parameters<typeof evaluateWorktree>[0]> = {}) {
@@ -96,21 +100,17 @@ describe('status line parsing', () => {
     });
 });
 
-describe('the exclusion list measures work, not scaffolding', () => {
-    it('leaves a worktree dirty only in AGENTS.md / CLAUDE.md / .beads eligible', () => {
+describe('local content', () => {
+    it('holds unknown untracked and ignored files, and passes known ones', () => {
         const root = makeRepo();
-        fs.writeFileSync(path.join(root, 'AGENTS.md'), 'churn\n', 'utf8');
-        fs.writeFileSync(path.join(root, 'CLAUDE.md'), 'churn\n', 'utf8');
-        fs.mkdirSync(path.join(root, '.beads'), { recursive: true });
-        fs.writeFileSync(path.join(root, '.beads', 'interactions.jsonl'), '{}\n', 'utf8');
+        fs.mkdirSync(path.join(root, '.ruff_cache'));
+        fs.writeFileSync(path.join(root, '.ruff_cache', 'x'), 'x');
+        expect(localContent(root)).toEqual([]);
 
-        expect(dirtyPaths(root)).toEqual([]);
-
-        ageFiles(root, 30);
-        const candidate = evaluate(root);
-
-        expect(candidate.conditions.find(c => c.name === 'git-clean')?.pass).toBe(true);
-        expect(candidate.conditions.find(c => c.name === 'no-recent-work')?.pass).toBe(true);
+        fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '.env\n');
+        fs.writeFileSync(path.join(root, '.env'), 'x');
+        fs.writeFileSync(path.join(root, 'AGENTS.md'), 'x');
+        expect(localContent(root)?.sort()).toEqual(['.env', 'AGENTS.md']);
     });
 
     it('still reports a worktree dirty in real source', () => {
@@ -122,6 +122,109 @@ describe('the exclusion list measures work, not scaffolding', () => {
         const candidate = evaluate(root);
         expect(candidate.reapable).toBe(false);
         expect(candidate.failed).toContain('git-clean');
+    });
+});
+
+/** Origin plus clone with one linked worktree on a local branch without upstream. */
+function makeWorktree(): { clone: string; wt: string; head: string } {
+    const origin = makeRepo();
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-reap-wt-'));
+    created.push(base);
+    const clone = path.join(base, 'group', 'repo');
+    git(['clone', '--quiet', origin, clone], base);
+    git(['config', 'user.email', 'test@example.invalid'], clone);
+    git(['config', 'user.name', 'test'], clone);
+    const wt = path.join(base, 'wt');
+    git(['worktree', 'add', '--quiet', '--no-track', '-b', 'feature', wt], clone);
+    fs.writeFileSync(path.join(wt, 'feature.ts'), 'x\n');
+    git(['add', '-A'], wt);
+    git(['commit', '--quiet', '-m', 'feature'], wt);
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: wt, encoding: 'utf8' }).stdout.trim();
+    return { clone, wt, head };
+}
+
+const later = () => Date.now() + 30 * DAY_MS;
+const merged = (head: string) => new Map([[head, 7]]);
+
+describe('merged pull requests, nesting and the keep list', () => {
+    it('reaps a squash-merged branch without upstream, and holds it while unmerged', () => {
+        const { clone, wt, head } = makeWorktree();
+        const at = { repoRoot: clone, now: later() };
+
+        expect(evaluate(wt, at).failed).toEqual(['head-merged']);
+        expect(evaluate(wt, { ...at, mergedHeads: merged(head) }).reapable).toBe(true);
+    });
+
+    it('holds a merged head that no branch contains', () => {
+        const { clone, wt, head } = makeWorktree();
+        git(['checkout', '--quiet', '--detach'], wt);
+        git(['branch', '--quiet', '-D', 'feature'], clone);
+
+        expect(headMerged(wt, merged(head)).merged).toBe(false);
+    });
+
+    it('holds a worktree that holds another worktree, is kept or is locked', () => {
+        const { clone, wt, head } = makeWorktree();
+        const at = { repoRoot: clone, now: later(), mergedHeads: merged(head) };
+
+        const inner = path.join(fs.realpathSync(wt), 'inner');
+        expect(evaluate(wt, { ...at, registered: [inner] }).failed).toEqual(['no-nested-worktree']);
+
+        fs.mkdirSync(path.join(wt, 'node_modules'));
+        const kept = evaluate(wt, { ...at, keep: ['/wt'] });
+        expect(kept.failed).toEqual(['not-kept']);
+        expect(kept.artifactsReclaimable).toBe(false);
+
+        git(['worktree', 'lock', wt], clone);
+        expect(evaluate(wt, at).failed).toEqual(['not-locked']);
+    });
+
+    it('reads a keep list and refuses a missing required one', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xt-reap-keep-'));
+        created.push(dir);
+        const file = path.join(dir, 'keep');
+
+        expect(readKeepList(file)).toEqual([]);
+        expect(() => readKeepList(file, true)).toThrow('cannot read keep list');
+        fs.writeFileSync(file, '# comment\n\n  board-helper \n');
+        expect(readKeepList(file)).toEqual(['board-helper']);
+    });
+
+    it('removes a worktree that was moved away and reached through a link', async () => {
+        const { clone, wt, head } = makeWorktree();
+        const { applyReap, planReap } = await import('../commands/worktree.js');
+        const moved = `${wt}-moved`;
+        fs.renameSync(wt, moved);
+        fs.symlinkSync(moved, wt);
+
+        const plan = planReap({
+            repos: [clone], currentPath: os.tmpdir(), cwds: new Map(), now: later(),
+            artifactThresholdDays: 7, worktreeThresholdDays: 1,
+            mergedHeads: () => merged(head),
+        });
+        expect(applyReap(plan).outcomes.filter(o => o.action !== "held").map(o => o.detail)).toEqual([`Removed ${wt}`]);
+        expect(fs.existsSync(moved)).toBe(false);
+    });
+
+    it('sweeps nested repository folders and removes only the merged worktree', async () => {
+        const { clone, wt, head } = makeWorktree();
+        const { applyReap, discoverRepos, planReap } = await import('../commands/worktree.js');
+        const root = path.dirname(path.dirname(clone));
+
+        const repos = discoverRepos([root]);
+        expect(repos).toEqual([fs.realpathSync(clone)]);
+
+        const plan = planReap({
+            repos, currentPath: os.tmpdir(), cwds: new Map(), now: later(),
+            artifactThresholdDays: 7, worktreeThresholdDays: 1,
+            mergedHeads: () => merged(head),
+        });
+        expect(plan.candidates.filter(c => c.reapable).map(c => c.path)).toEqual([wt]);
+
+        const { outcomes } = applyReap(plan);
+        expect(outcomes.map(o => o.action)).toContain('worktree-removed');
+        expect(fs.existsSync(wt)).toBe(false);
+        expect(fs.existsSync(clone)).toBe(true);
     });
 });
 
@@ -151,7 +254,7 @@ describe('safety conditions', () => {
         ageFiles(root, 30);
 
         const candidate = evaluate(root);
-        expect(candidate.failed).toContain('no-unpushed-commits');
+        expect(candidate.failed).toContain('head-merged');
         expect(unpushedCommits(root).count).toBeNull();
     });
 

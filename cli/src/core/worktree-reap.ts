@@ -12,7 +12,7 @@
 
 import { spawnSync } from 'node:child_process';
 import type { Dirent, Stats } from 'node:fs';
-import { lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
 /**
@@ -46,12 +46,18 @@ export const MAX_SCAN_ENTRIES = 200_000;
 const EXCLUDED = new Set(WORK_EXCLUDED_NAMES);
 const ARTIFACTS = new Set(ARTIFACT_DIR_NAMES);
 
+/** Untracked or ignored entries known to hold no work. Every other one holds the worktree. */
+export const KNOWN_LOCAL_FILES = /(__pycache__\/|\.pyc$|^\.xtrm\/skills\/default\/service-knowledge\/cache\/|^\.xtrm\/\.last-reap-sweep|^\.xtrm\/\.service-knowledge-drift-pending|^\.xtrm\/debug\.db|^\.xtrm\/session-meta\.json|^\.specialists\/(default|user|logs\/)|^\.?(ruff|pytest|mypy)_cache\/|\.hypothesis\/|^node_modules\/?$|\/node_modules\/?$|(^|\/)dist\/$|^\.venv\/?$|^coverage\/|^\.coverage$|^\.wrangler\/|\.codegraph\/|\.tsbuildinfo$|\.egg-info\/$|^\.gitnexus\/|(^|\/)\.vite\/|\/\.(ruff|pytest|mypy)_cache\/)/;
+
 export type ReapConditionName =
+    | 'not-kept'
+    | 'not-locked'
+    | 'no-nested-worktree'
     | 'not-current-worktree'
     | 'no-live-process'
     | 'no-recent-work'
     | 'git-clean'
-    | 'no-unpushed-commits'
+    | 'head-merged'
     | 'scan-complete';
 
 export interface ReapCondition {
@@ -185,6 +191,87 @@ export function readProcessCwds(procRoot = '/proc', options: { strict?: boolean 
     }
 
     return cwds;
+}
+
+/**
+ * Every path a readable process holds: cwd, executable, open files and absolute
+ * arguments. Same shape as `readProcessCwds`, so `livePidsFor` reads it unchanged.
+ */
+export function readProcessPathUses(procRoot = '/proc', options: { strict?: boolean } = {}): Map<string, number[]> {
+    const uses = readProcessCwds(procRoot, options);
+    const add = (target: string, pid: number) => {
+        const real = realPath(target);
+        const pids = uses.get(real);
+        if (pids) pids.push(pid);
+        else uses.set(real, [pid]);
+    };
+
+    let entries: string[] = [];
+    try { entries = readdirSync(procRoot); } catch { return uses; }
+
+    for (const entry of entries) {
+        if (!/^\d+$/.test(entry)) continue;
+        const pid = Number(entry);
+        const dir = join(procRoot, entry);
+        const link = (path: string) => {
+            try {
+                const target = readlinkSync(path);
+                if (target.startsWith('/')) add(target, pid);
+            } catch { /* not ours, or gone */ }
+        };
+        link(join(dir, 'exe'));
+        try { for (const fd of readdirSync(join(dir, 'fd'))) link(join(dir, 'fd', fd)); } catch { /* not ours */ }
+        try {
+            for (const arg of readFileSync(join(dir, 'cmdline'), 'utf8').split('\0')) {
+                if (arg.startsWith('/')) add(arg, pid);
+            }
+        } catch { /* not ours, or gone */ }
+    }
+
+    return uses;
+}
+
+/** The path with links resolved, or merely normalised when it no longer exists. */
+export function realPath(path: string): string {
+    try {
+        return realpathSync(path);
+    } catch {
+        return resolve(path);
+    }
+}
+
+/**
+ * Keep list: one entry per line; a worktree whose path contains an entry is kept.
+ */
+export function readKeepList(file: string, required = false): string[] {
+    let text: string;
+    try {
+        text = readFileSync(file, 'utf8');
+    } catch (error) {
+        if (!required && (error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw new Error(`cannot read keep list ${file}: ${(error as Error).message}`);
+    }
+    return text.split('\n')
+        .map(line => line.trim())
+        .filter(line => line && !line.startsWith('#'));
+}
+
+/** Head commit → PR number of the merged pull requests. Empty when GitHub cannot answer. */
+export function mergedPrHeads(repoRoot: string): Map<string, number> {
+    const r = spawnSync('gh', ['pr', 'list', '--state', 'merged', '--limit', '1000', '--json', 'number,headRefOid'], {
+        cwd: repoRoot, encoding: 'utf8', stdio: 'pipe', timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
+    });
+    if (r.status !== 0) {
+        // Fail closed, but say so: without this list squash-merged work is never reaped.
+        console.warn(`worktree reap: no merged PR list for ${repoRoot}: ${(r.stderr ?? '').trim().split('\n')[0] || r.error?.message}`);
+        return new Map();
+    }
+    try {
+        const prs = JSON.parse(r.stdout) as { number: number; headRefOid: string }[];
+        return new Map(prs.map(pr => [pr.headRefOid, pr.number]));
+    } catch {
+        return new Map();
+    }
 }
 
 function isInside(child: string, parent: string): boolean {
@@ -409,6 +496,65 @@ export function unpushedCommits(worktreePath: string): { count: number | null; d
     return { count: null, detail: 'no upstream and no origin ref to compare against' };
 }
 
+/**
+ * Local content that removal would lose: every tracked change, and every untracked
+ * or ignored entry outside `KNOWN_LOCAL_FILES`. Null when git cannot answer.
+ */
+export function localContent(worktreePath: string): string[] | null {
+    // --no-optional-locks: a plain status rewrites the index, whose mtime is read as activity.
+    const status = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain', '--ignored'], {
+        cwd: worktreePath, encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024,
+    });
+    if (status.status !== 0) return null;
+
+    // Untrimmed on purpose: the XY prefix is fixed-width and may start with a space.
+    return (status.stdout ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .filter(line => !/^(\?\?|!!)/.test(line) || !KNOWN_LOCAL_FILES.test(line.slice(3)))
+        .map(line => line.slice(3));
+}
+
+/**
+ * Is the work in this worktree merged: HEAD is the head of a merged pull request
+ * (covers squash merges) or an ancestor of a main branch. HEAD must also be on a
+ * ref, so that removing the worktree never orphans the commit.
+ */
+export function headMerged(worktreePath: string, mergedHeads: Map<string, number>): { merged: boolean; detail: string } {
+    const head = git(['rev-parse', 'HEAD'], worktreePath);
+    if (!head.ok) return { merged: false, detail: 'cannot read HEAD' };
+
+    const pr = mergedHeads.get(head.out);
+    const tip = pr !== undefined ? undefined
+        : ['origin/HEAD', 'origin/main', 'origin/master', 'origin/stable']
+            .find(ref => git(['merge-base', '--is-ancestor', 'HEAD', ref], worktreePath).ok);
+    if (pr === undefined && !tip) return { merged: false, detail: 'HEAD is neither a merged PR head nor on a main branch' };
+
+    if (!git(['for-each-ref', '--contains', head.out, '--count=1', '--format=x'], worktreePath).out) {
+        return { merged: false, detail: 'HEAD is on no branch or tag; removal would orphan it' };
+    }
+
+    return { merged: true, detail: pr !== undefined ? `HEAD is the head of merged PR #${pr}` : `HEAD is an ancestor of ${tip}` };
+}
+
+/** git's per-worktree admin directory, read from the `.git` file of a linked worktree. */
+function adminDir(worktreePath: string): string | null {
+    try {
+        const target = /^gitdir: (.+)$/m.exec(readFileSync(join(worktreePath, '.git'), 'utf8'))?.[1];
+        return target ? resolve(worktreePath, target) : null;
+    } catch {
+        return null; // main worktree: .git is a directory
+    }
+}
+
+function mtimeOf(path: string): number {
+    try {
+        return statSync(path).mtimeMs;
+    } catch {
+        return 0;
+    }
+}
+
 export interface EvaluateOptions {
     repoRoot: string;
     worktreePath: string;
@@ -419,6 +565,11 @@ export interface EvaluateOptions {
     worktreeThresholdDays: number;
     artifactThresholdDays: number;
     now?: number;
+    keep?: string[];
+    /** Head commit → PR number of this repo's merged pull requests. */
+    mergedHeads?: Map<string, number>;
+    /** Real paths of every registered worktree. */
+    registered?: string[];
 }
 
 /** Evaluate every safety condition. Nothing here mutates the filesystem. */
@@ -429,15 +580,24 @@ export function evaluateWorktree(opts: EvaluateOptions): ReapCandidate {
     const livePids = livePidsFor(path, opts.cwds);
 
     const isCurrent = isInside(resolve(opts.currentPath), path) || opts.isMainWorktree;
-    const idleMs = scan.newestWorkMtimeMs === null ? null : now - scan.newestWorkMtimeMs;
-    const idleDays = idleMs === null ? null : idleMs / 86_400_000;
-    const dirty = dirtyPaths(path);
-    const unpushed = unpushedCommits(path);
+    const admin = adminDir(path);
+    // A checkout or commit moves the directory or index mtime without touching a work file.
+    const activeMs = Math.max(scan.newestWorkMtimeMs ?? 0, mtimeOf(path), admin ? mtimeOf(join(admin, 'index')) : 0);
+    const idleDays = activeMs === 0 ? null : (now - activeMs) / 86_400_000;
+    const dirty = localContent(path);
+    const merged = headMerged(path, opts.mergedHeads ?? new Map());
+    const real = realPath(path);
+    const keptBy = opts.keep?.find(entry => path.includes(entry) || real.includes(entry));
+    const locked = admin !== null && existsSync(join(admin, 'locked'));
+    const nested = (opts.registered ?? []).find(other => other !== real && isInside(other, real));
 
     const idlePastWorktreeThreshold = idleDays === null || idleDays >= opts.worktreeThresholdDays;
     const idlePastArtifactThreshold = idleDays === null || idleDays >= opts.artifactThresholdDays;
 
     const conditions: ReapCondition[] = [
+        { name: 'not-kept', pass: !keptBy, detail: keptBy ? `keep list: ${keptBy}` : 'not on the keep list' },
+        { name: 'not-locked', pass: !locked, detail: locked ? 'locked by git worktree lock' : 'not locked' },
+        { name: 'no-nested-worktree', pass: !nested, detail: nested ? `holds worktree ${nested}` : 'holds no worktree' },
         {
             name: 'not-current-worktree',
             pass: !isCurrent,
@@ -455,19 +615,21 @@ export function evaluateWorktree(opts: EvaluateOptions): ReapCandidate {
             pass: idlePastWorktreeThreshold,
             detail: idleDays === null
                 ? 'no work files after exclusions'
-                : `newest work file ${idleDays.toFixed(1)}d old (${scan.newestWorkPath})`,
+                : `last activity ${idleDays.toFixed(1)}d ago`,
         },
         {
             name: 'git-clean',
-            pass: dirty.length === 0,
-            detail: dirty.length === 0
-                ? 'clean after scaffolding exclusions'
-                : `${dirty.length} dirty path(s): ${dirty.slice(0, 3).join(', ')}`,
+            pass: dirty?.length === 0,
+            detail: dirty === null
+                ? 'git status failed'
+                : dirty.length === 0
+                    ? 'no changed or unknown files'
+                    : `${dirty.length} dirty path(s): ${dirty.slice(0, 3).join(', ')}`,
         },
         {
-            name: 'no-unpushed-commits',
-            pass: unpushed.count === 0,
-            detail: unpushed.detail,
+            name: 'head-merged',
+            pass: merged.merged,
+            detail: merged.detail,
         },
         {
             name: 'scan-complete',
@@ -485,6 +647,8 @@ export function evaluateWorktree(opts: EvaluateOptions): ReapCandidate {
     // conditions do not gate it: the safe win must not wait on the risky one.
     const artifactsReclaimable =
         !isCurrent
+        && !keptBy
+        && !locked
         && livePids.length === 0
         && !scan.truncated
         && idlePastArtifactThreshold

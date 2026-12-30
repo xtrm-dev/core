@@ -4951,8 +4951,8 @@ var require_copy_sync = __commonJS({
       return getStats(destStat, src, dest, opts);
     }
     function getStats(destStat, src, dest, opts) {
-      const statSync15 = opts.dereference ? fs74.statSync : fs74.lstatSync;
-      const srcStat = statSync15(src);
+      const statSync16 = opts.dereference ? fs74.statSync : fs74.lstatSync;
+      const srcStat = statSync16(src);
       if (srcStat.isDirectory()) return onDir(srcStat, destStat, src, dest, opts);
       else if (srcStat.isFile() || srcStat.isCharacterDevice() || srcStat.isBlockDevice()) return onFile(srcStat, destStat, src, dest, opts);
       else if (srcStat.isSymbolicLink()) return onLink(destStat, src, dest, opts);
@@ -5524,7 +5524,7 @@ var require_jsonfile = __commonJS({
       return obj;
     }
     var readFile2 = universalify.fromPromise(_readFile);
-    function readFileSync34(file2, options = {}) {
+    function readFileSync35(file2, options = {}) {
       if (typeof options === "string") {
         options = { encoding: options };
       }
@@ -5556,7 +5556,7 @@ var require_jsonfile = __commonJS({
     }
     module2.exports = {
       readFile: readFile2,
-      readFileSync: readFileSync34,
+      readFileSync: readFileSync35,
       writeFile: writeFile2,
       writeFileSync: writeFileSync17
     };
@@ -67974,6 +67974,7 @@ var ARTIFACT_DIR_NAMES = ["node_modules", ".venv", "venv", ".gitnexus"];
 var MAX_SCAN_ENTRIES = 2e5;
 var EXCLUDED = new Set(WORK_EXCLUDED_NAMES);
 var ARTIFACTS = new Set(ARTIFACT_DIR_NAMES);
+var KNOWN_LOCAL_FILES = /(__pycache__\/|\.pyc$|^\.xtrm\/skills\/default\/service-knowledge\/cache\/|^\.xtrm\/\.last-reap-sweep|^\.xtrm\/\.service-knowledge-drift-pending|^\.xtrm\/debug\.db|^\.xtrm\/session-meta\.json|^\.specialists\/(default|user|logs\/)|^\.?(ruff|pytest|mypy)_cache\/|\.hypothesis\/|^node_modules\/?$|\/node_modules\/?$|(^|\/)dist\/$|^\.venv\/?$|^coverage\/|^\.coverage$|^\.wrangler\/|\.codegraph\/|\.tsbuildinfo$|\.egg-info\/$|^\.gitnexus\/|(^|\/)\.vite\/|\/\.(ruff|pytest|mypy)_cache\/)/;
 function parseDurationDays(input2, fallback) {
   if (input2 === void 0 || input2 === null || input2 === "") return fallback;
   if (typeof input2 === "number") return Number.isFinite(input2) && input2 >= 0 ? input2 : fallback;
@@ -68017,6 +68018,81 @@ function readProcessCwds(procRoot = "/proc", options = {}) {
     else cwds.set(target, [pid]);
   }
   return cwds;
+}
+function readProcessPathUses(procRoot = "/proc", options = {}) {
+  const uses = readProcessCwds(procRoot, options);
+  const add = (target, pid) => {
+    const real = realPath(target);
+    const pids = uses.get(real);
+    if (pids) pids.push(pid);
+    else uses.set(real, [pid]);
+  };
+  let entries = [];
+  try {
+    entries = (0, import_node_fs8.readdirSync)(procRoot);
+  } catch {
+    return uses;
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    const pid = Number(entry);
+    const dir = (0, import_node_path22.join)(procRoot, entry);
+    const link = (path108) => {
+      try {
+        const target = (0, import_node_fs8.readlinkSync)(path108);
+        if (target.startsWith("/")) add(target, pid);
+      } catch {
+      }
+    };
+    link((0, import_node_path22.join)(dir, "exe"));
+    try {
+      for (const fd of (0, import_node_fs8.readdirSync)((0, import_node_path22.join)(dir, "fd"))) link((0, import_node_path22.join)(dir, "fd", fd));
+    } catch {
+    }
+    try {
+      for (const arg of (0, import_node_fs8.readFileSync)((0, import_node_path22.join)(dir, "cmdline"), "utf8").split("\0")) {
+        if (arg.startsWith("/")) add(arg, pid);
+      }
+    } catch {
+    }
+  }
+  return uses;
+}
+function realPath(path108) {
+  try {
+    return (0, import_node_fs8.realpathSync)(path108);
+  } catch {
+    return (0, import_node_path22.resolve)(path108);
+  }
+}
+function readKeepList(file2, required2 = false) {
+  let text2;
+  try {
+    text2 = (0, import_node_fs8.readFileSync)(file2, "utf8");
+  } catch (error62) {
+    if (!required2 && error62.code === "ENOENT") return [];
+    throw new Error(`cannot read keep list ${file2}: ${error62.message}`);
+  }
+  return text2.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+}
+function mergedPrHeads(repoRoot) {
+  const r = (0, import_node_child_process10.spawnSync)("gh", ["pr", "list", "--state", "merged", "--limit", "1000", "--json", "number,headRefOid"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    stdio: "pipe",
+    timeout: 6e4,
+    maxBuffer: 16 * 1024 * 1024
+  });
+  if (r.status !== 0) {
+    console.warn(`worktree reap: no merged PR list for ${repoRoot}: ${(r.stderr ?? "").trim().split("\n")[0] || r.error?.message}`);
+    return /* @__PURE__ */ new Map();
+  }
+  try {
+    const prs = JSON.parse(r.stdout);
+    return new Map(prs.map((pr) => [pr.headRefOid, pr.number]));
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
 }
 function isInside3(child, parent) {
   return child === parent || child.startsWith(`${parent}${import_node_path22.sep}`);
@@ -68170,19 +68246,63 @@ function unpushedCommits(worktreePath) {
   }
   return { count: null, detail: "no upstream and no origin ref to compare against" };
 }
+function localContent(worktreePath) {
+  const status2 = (0, import_node_child_process10.spawnSync)("git", ["--no-optional-locks", "status", "--porcelain", "--ignored"], {
+    cwd: worktreePath,
+    encoding: "utf8",
+    stdio: "pipe",
+    maxBuffer: 64 * 1024 * 1024
+  });
+  if (status2.status !== 0) return null;
+  return (status2.stdout ?? "").split("\n").filter(Boolean).filter((line) => !/^(\?\?|!!)/.test(line) || !KNOWN_LOCAL_FILES.test(line.slice(3))).map((line) => line.slice(3));
+}
+function headMerged(worktreePath, mergedHeads) {
+  const head = git2(["rev-parse", "HEAD"], worktreePath);
+  if (!head.ok) return { merged: false, detail: "cannot read HEAD" };
+  const pr = mergedHeads.get(head.out);
+  const tip = pr !== void 0 ? void 0 : ["origin/HEAD", "origin/main", "origin/master", "origin/stable"].find((ref) => git2(["merge-base", "--is-ancestor", "HEAD", ref], worktreePath).ok);
+  if (pr === void 0 && !tip) return { merged: false, detail: "HEAD is neither a merged PR head nor on a main branch" };
+  if (!git2(["for-each-ref", "--contains", head.out, "--count=1", "--format=x"], worktreePath).out) {
+    return { merged: false, detail: "HEAD is on no branch or tag; removal would orphan it" };
+  }
+  return { merged: true, detail: pr !== void 0 ? `HEAD is the head of merged PR #${pr}` : `HEAD is an ancestor of ${tip}` };
+}
+function adminDir(worktreePath) {
+  try {
+    const target = /^gitdir: (.+)$/m.exec((0, import_node_fs8.readFileSync)((0, import_node_path22.join)(worktreePath, ".git"), "utf8"))?.[1];
+    return target ? (0, import_node_path22.resolve)(worktreePath, target) : null;
+  } catch {
+    return null;
+  }
+}
+function mtimeOf(path108) {
+  try {
+    return (0, import_node_fs8.statSync)(path108).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
 function evaluateWorktree(opts) {
   const now = opts.now ?? Date.now();
   const path108 = (0, import_node_path22.resolve)(opts.worktreePath);
   const scan = scanWorktree(path108);
   const livePids = livePidsFor(path108, opts.cwds);
   const isCurrent = isInside3((0, import_node_path22.resolve)(opts.currentPath), path108) || opts.isMainWorktree;
-  const idleMs = scan.newestWorkMtimeMs === null ? null : now - scan.newestWorkMtimeMs;
-  const idleDays = idleMs === null ? null : idleMs / 864e5;
-  const dirty = dirtyPaths(path108);
-  const unpushed = unpushedCommits(path108);
+  const admin = adminDir(path108);
+  const activeMs = Math.max(scan.newestWorkMtimeMs ?? 0, mtimeOf(path108), admin ? mtimeOf((0, import_node_path22.join)(admin, "index")) : 0);
+  const idleDays = activeMs === 0 ? null : (now - activeMs) / 864e5;
+  const dirty = localContent(path108);
+  const merged = headMerged(path108, opts.mergedHeads ?? /* @__PURE__ */ new Map());
+  const real = realPath(path108);
+  const keptBy = opts.keep?.find((entry) => path108.includes(entry) || real.includes(entry));
+  const locked = admin !== null && (0, import_node_fs8.existsSync)((0, import_node_path22.join)(admin, "locked"));
+  const nested = (opts.registered ?? []).find((other) => other !== real && isInside3(other, real));
   const idlePastWorktreeThreshold = idleDays === null || idleDays >= opts.worktreeThresholdDays;
   const idlePastArtifactThreshold = idleDays === null || idleDays >= opts.artifactThresholdDays;
   const conditions = [
+    { name: "not-kept", pass: !keptBy, detail: keptBy ? `keep list: ${keptBy}` : "not on the keep list" },
+    { name: "not-locked", pass: !locked, detail: locked ? "locked by git worktree lock" : "not locked" },
+    { name: "no-nested-worktree", pass: !nested, detail: nested ? `holds worktree ${nested}` : "holds no worktree" },
     {
       name: "not-current-worktree",
       pass: !isCurrent,
@@ -68196,17 +68316,17 @@ function evaluateWorktree(opts) {
     {
       name: "no-recent-work",
       pass: idlePastWorktreeThreshold,
-      detail: idleDays === null ? "no work files after exclusions" : `newest work file ${idleDays.toFixed(1)}d old (${scan.newestWorkPath})`
+      detail: idleDays === null ? "no work files after exclusions" : `last activity ${idleDays.toFixed(1)}d ago`
     },
     {
       name: "git-clean",
-      pass: dirty.length === 0,
-      detail: dirty.length === 0 ? "clean after scaffolding exclusions" : `${dirty.length} dirty path(s): ${dirty.slice(0, 3).join(", ")}`
+      pass: dirty?.length === 0,
+      detail: dirty === null ? "git status failed" : dirty.length === 0 ? "no changed or unknown files" : `${dirty.length} dirty path(s): ${dirty.slice(0, 3).join(", ")}`
     },
     {
-      name: "no-unpushed-commits",
-      pass: unpushed.count === 0,
-      detail: unpushed.detail
+      name: "head-merged",
+      pass: merged.merged,
+      detail: merged.detail
     },
     {
       name: "scan-complete",
@@ -68215,7 +68335,7 @@ function evaluateWorktree(opts) {
     }
   ];
   const failed2 = conditions.filter((condition) => !condition.pass).map((condition) => condition.name);
-  const artifactsReclaimable = !isCurrent && livePids.length === 0 && !scan.truncated && idlePastArtifactThreshold && scan.artifacts.length > 0;
+  const artifactsReclaimable = !isCurrent && !keptBy && !locked && livePids.length === 0 && !scan.truncated && idlePastArtifactThreshold && scan.artifacts.length > 0;
   return {
     component: "xt.worktree_reap.candidate",
     repo: opts.repoRoot,
@@ -83870,24 +83990,30 @@ function listAllWorktrees(repoRoot) {
 }
 function discoverRepos(roots) {
   const repos = [];
-  for (const root of roots) {
-    if (!(0, import_node_fs26.existsSync)(root)) continue;
+  const visit2 = (dir, depth) => {
     let entries;
     try {
-      entries = (0, import_node_fs26.readdirSync)(root);
+      entries = (0, import_node_fs26.readdirSync)(dir);
     } catch {
-      continue;
+      return;
     }
     for (const entry of entries) {
-      const candidate = (0, import_node_path51.join)(root, entry);
+      if (entry.startsWith(".") || entry === "node_modules") continue;
+      const candidate = (0, import_node_path51.join)(dir, entry);
       try {
         if (!(0, import_node_fs26.statSync)(candidate).isDirectory()) continue;
+        const dotGit = (0, import_node_path51.join)(candidate, ".git");
+        if ((0, import_node_fs26.existsSync)(dotGit)) {
+          if ((0, import_node_fs26.statSync)(dotGit).isDirectory()) repos.push(realPath(candidate));
+        } else if (depth > 1) {
+          visit2(candidate, depth - 1);
+        }
       } catch {
         continue;
       }
-      if ((0, import_node_fs26.existsSync)((0, import_node_path51.join)(candidate, ".git"))) repos.push(candidate);
     }
-  }
+  };
+  for (const root of roots) visit2(root, 2);
   return [...new Set(repos)].sort();
 }
 function refuseWithoutProcessTable(error62) {
@@ -83931,21 +84057,25 @@ function keepLivePaths(paths, opts, probe2 = createLivenessProbe()) {
   }
   return keep;
 }
-function readProcessTableOrRefuse(procRoot = "/proc") {
+function readProcessTableOrRefuse(procRoot = "/proc", read = readProcessCwds) {
   try {
-    return readProcessCwds(procRoot, { strict: true });
+    return read(procRoot, { strict: true });
   } catch (error62) {
     refuseWithoutProcessTable(error62);
     return null;
   }
 }
+var DEFAULT_KEEP_FILE = (0, import_node_path51.join)((0, import_node_os28.homedir)(), ".config", "xtrm", "worktree-keep");
 function planReap(opts) {
   const cwds = opts.cwds;
   const checkedAtMs = opts.now ?? Date.now();
   const candidates = [];
   const seen = /* @__PURE__ */ new Set();
-  for (const repoRoot of opts.repos) {
-    for (const wt of listAllWorktrees(repoRoot)) {
+  const listed = opts.repos.map((repoRoot) => ({ repoRoot, worktrees: listAllWorktrees(repoRoot) }));
+  const registered = listed.flatMap((entry) => entry.worktrees.map((wt) => realPath(wt.path)));
+  for (const { repoRoot, worktrees } of listed) {
+    const mergedHeads = worktrees.some((wt) => !wt.isMain) ? (opts.mergedHeads ?? mergedPrHeads)(repoRoot) : /* @__PURE__ */ new Map();
+    for (const wt of worktrees) {
       if (!(0, import_node_fs26.existsSync)(wt.path)) continue;
       const key = (0, import_node_path51.resolve)(wt.path);
       if (seen.has(key)) continue;
@@ -83959,7 +84089,10 @@ function planReap(opts) {
         cwds,
         artifactThresholdDays: opts.artifactThresholdDays,
         worktreeThresholdDays: opts.worktreeThresholdDays,
-        now: checkedAtMs
+        now: checkedAtMs,
+        keep: opts.keep,
+        mergedHeads,
+        registered
       });
       const holders = opts.liveness ? opts.liveness(candidate.path).holders.filter((holder) => !opts.ownPids?.has(holder.pid)) : [];
       if (holders.length > 0) {
@@ -83988,8 +84121,7 @@ function planReap(opts) {
 }
 function applyReap(plan, options = {}) {
   const outcomes = [];
-  const removed = [];
-  const cwdsNow = readProcessCwds(options.procRoot ?? "/proc", { strict: true });
+  const cwdsNow = readProcessPathUses(options.procRoot ?? "/proc", { strict: true });
   for (const candidate of plan.candidates) {
     const livePids = livePidsFor(candidate.path, cwdsNow);
     const holders = options.liveness ? options.liveness(candidate.path).holders.filter((holder) => !options.ownPids?.has(holder.pid)) : [];
@@ -84021,18 +84153,7 @@ function applyReap(plan, options = {}) {
         action: "held",
         freed_bytes: 0,
         blocked_bytes: 0,
-        detail: `became live during the scan: pids ${livePids.join(",")} have cwd inside`
-      });
-      continue;
-    }
-    if (removed.some((parent) => candidate.path.startsWith(`${parent}${import_node_path51.sep}`))) {
-      outcomes.push({
-        component: "xt.worktree_reap.outcome",
-        path: candidate.path,
-        action: "worktree-removed",
-        freed_bytes: 0,
-        blocked_bytes: 0,
-        detail: "removed together with its parent worktree; bytes counted there"
+        detail: `became live during the scan: pids ${livePids.join(",")} use it`
       });
       continue;
     }
@@ -84049,7 +84170,6 @@ function applyReap(plan, options = {}) {
         continue;
       }
       const result = removeWorktreeEntry(candidate.repo, candidate.path);
-      if (result.ok) removed.push(candidate.path);
       outcomes.push({
         component: "xt.worktree_reap.outcome",
         path: candidate.path,
@@ -84092,9 +84212,6 @@ function applyReap(plan, options = {}) {
       detail: candidate.failed.length > 0 ? `failed: ${candidate.failed.join(", ")}` : "nothing to reclaim"
     });
   }
-  if (removed.length > 0) {
-    for (const repoRoot of plan.repos) runGitWorktreePrune(repoRoot);
-  }
   return { plan: { ...plan, mode: "apply" }, outcomes };
 }
 function resolveXtBinary() {
@@ -84116,6 +84233,7 @@ Documentation=https://github.com/xtrm-dev/core
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
+Environment=PATH=${(0, import_node_path51.dirname)(process.execPath)}:${(0, import_node_path51.join)((0, import_node_os28.homedir)(), ".local", "bin")}:/usr/local/bin:/usr/bin:/bin
 ExecStart=${exec3}
 `
     },
@@ -84198,6 +84316,14 @@ function printReapHuman(plan, outcomes) {
 }
 function removeWorktreeEntry(repoRoot, worktreePath) {
   const ledgerPath = canonicalWorktreePath(worktreePath);
+  try {
+    if ((0, import_node_fs26.lstatSync)(worktreePath).isSymbolicLink()) {
+      (0, import_node_fs26.rmSync)(realPath(worktreePath), { recursive: true, force: true });
+      (0, import_node_fs26.unlinkSync)(worktreePath);
+    }
+  } catch (error62) {
+    return { ok: false, message: error62 instanceof Error ? error62.message : String(error62) };
+  }
   const remove = git6(["worktree", "remove", worktreePath, "--force"], repoRoot);
   if (!remove.ok) {
     return { ok: false, message: remove.err || `could not remove ${worktreePath}` };
@@ -84485,11 +84611,24 @@ function createWorktreeCommand() {
   \u2713 Cleanup complete (${removedCount} item(s) removed)
 `));
   });
-  cmd.command("reap").description("Reclaim abandoned worktrees and regenerable artifacts under a validated safety predicate").option("--artifacts-older-than <age>", "Reclaim node_modules/.venv/.gitnexus past this idle age", "7d").option("--worktrees-older-than <age>", "Remove whole worktrees past this idle age", "14d").option("--all-repos", "Sweep every git repo under --roots, not just the current one", false).option("--roots <dirs>", "Comma-separated parents to discover repos in with --all-repos", (0, import_node_path51.join)((0, import_node_os28.homedir)(), "dev")).option("--apply", "Reclaim (default is dry-run)", false).option("-y, --yes", "Skip confirmation with --apply", false).option("--dry-run", "Explicit dry run (default)", false).option("--json", "Print machine-readable reap plan", false).option("--force-live", "Reap candidates a live process or tmux pane is using (logged)", false).action(async (opts) => {
+  cmd.command("reap").description("Reclaim abandoned worktrees and regenerable artifacts under a validated safety predicate").option("--artifacts-older-than <age>", "Reclaim node_modules/.venv/.gitnexus past this idle age", "7d").option("--worktrees-older-than <age>", "Remove whole worktrees past this idle age", "14d").option("--all-repos", "Sweep every git repo under --roots, not just the current one", false).option("--roots <dirs>", "Comma-separated parents to discover repos in with --all-repos", (0, import_node_path51.join)((0, import_node_os28.homedir)(), "dev")).option("--apply", "Reclaim (default is dry-run)", false).option("-y, --yes", "Skip confirmation with --apply", false).option("--dry-run", "Explicit dry run (default)", false).option("--json", "Print machine-readable reap plan", false).option("--force-live", "Reap candidates a live process or tmux pane is using (logged)", false).option("--keep-file <path>", `File of path fragments to keep, one per line (default ${DEFAULT_KEEP_FILE})`).action(async (opts) => {
     const currentPath = process.cwd();
+    let keep;
+    try {
+      keep = readKeepList(opts.keepFile ?? DEFAULT_KEEP_FILE, opts.keepFile !== void 0);
+    } catch (error62) {
+      console.log(kleur_default.red(`
+  \u2716 ${error62.message}. Nothing was removed.
+`));
+      process.exitCode = 1;
+      return;
+    }
     const repos = opts.allRepos ? discoverRepos(opts.roots.split(",").map((root) => root.trim()).filter(Boolean)) : [getRepoRoot(currentPath)];
-    const cwds = readProcessTableOrRefuse();
+    const cwds = readProcessTableOrRefuse("/proc", readProcessPathUses);
     if (cwds === null) return;
+    for (const repo of repos) {
+      (0, import_node_child_process29.spawnSync)("git", ["fetch", "-q", "origin"], { cwd: repo, stdio: "ignore", timeout: 6e4 });
+    }
     let plan;
     try {
       plan = planReap({
@@ -84500,7 +84639,8 @@ function createWorktreeCommand() {
         cwds,
         liveness: createLivenessProbe(),
         ownPids: callerProcessIds(),
-        forceLive: opts.forceLive
+        forceLive: opts.forceLive,
+        keep
       });
     } catch (error62) {
       refuseWithoutProcessTable(error62);
