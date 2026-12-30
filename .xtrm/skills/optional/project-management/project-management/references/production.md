@@ -51,6 +51,11 @@ board helper lists them). Each missing or UNKNOWN precondition becomes, the same
 T-60; (b) a lead assignment or a deeper check; (c) a re-check at T-180. A window whose precondition cannot land is re-slotted the day before.
 Finding a gap is not done; landing it or moving the window is.
 
+### 1.7 A promotion carries its public note (Mercury / Outer Edge repositories)
+
+`make promote-merge` refuses a promotion PR without `Public note: <product>/<version>` or `No visible change: <reason>` in its body; the rule is
+[the update rule](https://github.com/outeredge-sh/platform/blob/main/docs/operations/release-lifecycle.md#the-update-rule) (PROGRAM-227).
+
 ## 2. Cron prompts (session-only) (v1 manager §3)
 
 - Crons survive compaction and die with a restart: recreate them from the latest handoff. `CronCreate` takes HOST LOCAL time: convert every
