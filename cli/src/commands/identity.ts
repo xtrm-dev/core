@@ -62,7 +62,7 @@ import {
     type ReviewVerdict,
 } from '../core/review-posting.js';
 import { applyOverride, mergeCheck, mergeGuardEnabled, recordMerge, MERGE_GUARD_ENV_VAR, OVERRIDE_ENV_VAR, type MergeDecision } from '../core/merge-guard.js';
-import { signNewTests, TestSignRefused } from '../core/test-sign.js';
+import { signNewTests } from '../core/test-sign.js';
 import { isSafeIssueRef } from '../core/review-posting.js';
 import { installRoutingReminder } from '../core/reviewer-routing.js';
 import { parseInvocation } from '../core/gh-argv.js';
@@ -604,7 +604,6 @@ export function createIdentityCommand(): Command {
                     console.log(`check-run ${result.name}${result.id !== null ? ` #${result.id}` : ''}: ${result.url ?? '(no URL returned)'}`);
                 }
             } catch (error) {
-                if (error instanceof TestSignRefused || error instanceof GitHubAppError) fail(error.message);
                 fail((error as Error).message);
             }
         });

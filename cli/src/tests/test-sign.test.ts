@@ -24,7 +24,7 @@ import {
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
 const TOKEN = 'ghs_testsign_secret';
-const HEAD = '0123456789abcdef0123456789abcdef01234567';
+let HEAD = ''; // assigned in beforeEach from the temp repo's first commit
 const REPO = 'outeredge-sh/market-data';
 const FIXTURE = resolve(__dirname, 'fixtures', 'test-sign-fingerprint.py');
 const CLI = resolve(__dirname, '..', '..', 'dist', 'index.cjs');
@@ -55,7 +55,22 @@ beforeEach(() => {
     repoDir = tmpdir('xtrm-testsign-repo-');
     fs.mkdirSync(path.join(repoDir, 'tests'), { recursive: true });
     fs.writeFileSync(path.join(repoDir, 'tests', 'test_sample.py'), fs.readFileSync(FIXTURE, 'utf8'));
+    git('init', '-q');
+    commitAll('sample fixture');
 });
+
+function git(...args: string[]): string {
+    const result = spawnSync('git', ['-C', repoDir, ...args], { encoding: 'utf8' });
+    if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${String(result.stderr ?? '')}`);
+    return String(result.stdout ?? '').trim();
+}
+
+function commitAll(message: string): string {
+    git('add', '-A');
+    git('-c', 'user.name=Test Sign', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', message);
+    HEAD = git('rev-parse', 'HEAD');
+    return HEAD;
+}
 
 afterEach(() => {
     for (const dir of created.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
@@ -164,6 +179,43 @@ describe('computeTestFingerprint (fixture, Python-derived hashes)', () => {
             createHash('sha256').update(span, 'utf8').digest('hex'),
         );
     });
+
+    it('spans a backslash-continued single-quoted string onto the next line', () => {
+        const text = 'def test_s():\n    x = "abc\\\ndef"\n    assert x == "abcdef"\n';
+        const span = 'def test_s():\n    x = "abc\\\ndef"\n    assert x == "abcdef"';
+        expect(computeTestFingerprint(text, 'test_s')).toBe(
+            createHash('sha256').update(span, 'utf8').digest('hex'),
+        );
+    });
+
+    it('finds a test under a multi-line decorator with a triple-quoted argument', () => {
+        const text = [
+            'import pytest',
+            '',
+            '@pytest.mark.parametrize(',
+            '    "text",',
+            '    ["""one',
+            'two"""],',
+            ')',
+            'def test_a(text):',
+            '    assert text',
+            '',
+        ].join('\n');
+        expect(testFunctionSpan(text, 'test_a')).toMatchObject({ startLine: 3, endLine: 9 });
+    });
+
+    it('keeps class context through a dedented bracket continuation', () => {
+        const text = 'class TestX:\n    values = [\n1,\n2]\n\n    def test_x(self):\n        assert TestX.values == [1, 2]\n';
+        expect(computeTestFingerprint(text, 'TestX.test_x')).not.toBeNull();
+        expect(computeTestFingerprint(text, 'test_x')).toBeNull();
+    });
+
+    it('does not count a nested def under a multi-line signature as module-level', () => {
+        const text = 'def test_outer(\n    value=1):\n    def test_inner():\n        return value\n\n    assert test_inner() == 1\n\n\ndef test_inner():\n    assert True\n';
+        expect(computeTestFingerprint(text, 'test_inner')).toBe(
+            createHash('sha256').update('def test_inner():\n    assert True', 'utf8').digest('hex'),
+        );
+    });
 });
 
 describe('parseTestSignReport', () => {
@@ -172,6 +224,12 @@ describe('parseTestSignReport', () => {
         expect(parseTestSignReport(JSON.stringify([entry()]))).toEqual([entry()]);
         const [prefixed] = parseTestSignReport(reportOf([{ ...entry(), name: 'tests/test_sample.py::test_alpha' }]));
         expect(prefixed.name).toBe('test_alpha');
+    });
+
+    it('refuses a file:: name prefix that differs from the file field', () => {
+        expect(() => parseTestSignReport(reportOf([{ ...entry(), name: 'tests/other.py::test_alpha' }]))).toThrow(
+            /name prefix 'tests\/other\.py' does not match file 'tests\/test_sample\.py'/,
+        );
     });
 
     it('normalises fingerprint case and proof case', () => {
@@ -267,6 +325,7 @@ describe('signNewTests', () => {
         expect(calls[1].url).toBe('https://api.github.com/repos/outeredge-sh/market-data/check-runs');
         expect(calls[1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
         expect(JSON.stringify(calls.map((c) => c.body ?? ''))).not.toContain('PRIVATE KEY');
+        expect(JSON.stringify(calls.map((c) => c.body ?? ''))).not.toContain(TOKEN);
         expect(JSON.stringify(result)).not.toContain(TOKEN);
         expect(JSON.stringify(result)).not.toContain('PRIVATE KEY');
         const posted = JSON.parse(calls[1].body ?? '{}');
@@ -355,10 +414,70 @@ describe('signNewTests', () => {
         expect(calls).toHaveLength(2);
     });
 
+    it('verifies fingerprints against the --head blobs, ignoring a dirty working tree', async () => {
+        writeApp();
+        fs.appendFileSync(path.join(repoDir, 'tests', 'test_sample.py'), '\n# uncommitted working-tree change\n');
+        const calls: Call[] = [];
+        const result = await signNewTests(input(reportOf([entry()])), deps(calls));
+        expect(result.signedCount).toBe(1);
+        expect(calls).toHaveLength(2);
+    });
+
+    it('refuses a fingerprint that matches only the working tree, not --head', async () => {
+        writeApp();
+        const head1 = HEAD;
+        const modified = fs.readFileSync(FIXTURE, 'utf8').replace('assert 1 + 1 == 2', 'assert 1 + 1 == 3');
+        fs.writeFileSync(path.join(repoDir, 'tests', 'test_sample.py'), modified);
+        const head2 = commitAll('change assertion');
+        const changedHash = computeTestFingerprint(modified, 'test_alpha') ?? '';
+        expect(changedHash).not.toBe(HASHES.test_alpha);
+        const calls: Call[] = [];
+        await expectRefusal(
+            signNewTests(
+                { repo: REPO, headSha: head1, reportText: reportOf([entry({ fingerprint: changedHash })]), cwd: repoDir },
+                deps(calls),
+            ),
+            new RegExp(`fingerprint mismatch for test test_alpha.*actual ${HASHES.test_alpha}`),
+        );
+        expect(calls).toHaveLength(0);
+        const ok = await signNewTests(
+            { repo: REPO, headSha: head2, reportText: reportOf([entry({ fingerprint: changedHash })]), cwd: repoDir },
+            deps(calls),
+        );
+        expect(ok.headSha).toBe(head2);
+        expect(calls).toHaveLength(2);
+    });
+
+    it('refuses fail-closed when git cannot show the head blob', async () => {
+        writeApp();
+        const calls: Call[] = [];
+        await expectRefusal(
+            signNewTests({ ...input(reportOf([entry()])), headSha: 'f'.repeat(40) }, deps(calls)),
+            /cannot read tests\/test_sample\.py at head f{40} via git show/,
+        );
+        await expectRefusal(
+            signNewTests({ repo: REPO, headSha: HEAD, reportText: reportOf([entry()]), cwd: home }, deps(calls)),
+            /via git show .* refusing to sign/,
+        );
+        expect(calls).toHaveLength(0);
+    });
+
+    it('refuses a key file at mode 644 through the mint, with zero calls', async () => {
+        writeApp();
+        fs.chmodSync(path.join(home, '.secrets', 'github-apps', 'xtrm-test.pem'), 0o644);
+        const calls: Call[] = [];
+        await expectRefusal(
+            signNewTests(input(reportOf([entry()])), deps(calls)),
+            /cannot mint the xtrm-test token.*must be 600/,
+        );
+        expect(calls).toHaveLength(0);
+    });
+
     it('signs six tests when the sixth carries a reason', async () => {
         writeApp();
         const source = Array.from({ length: 6 }, (_, i) => `def test_${i}():\n    assert ${i} >= 0\n`).join('\n');
         fs.writeFileSync(path.join(repoDir, 'tests', 'test_six.py'), source);
+        commitAll('six tests');
         const entries = Array.from({ length: 6 }, (_, i) => entry({
             name: `test_${i}`,
             file: 'tests/test_six.py',

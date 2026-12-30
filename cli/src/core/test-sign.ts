@@ -22,11 +22,16 @@
  *   fault, proof, reason?}]}`.
  * - Report input: `{version?: 1, tests: [...]}` (a bare array is accepted
  *   as the same list). Per test: `name` is the qualified Python test name
- *   (`test_x` or `Class.test_x`; a `file::qualified` prefix is stripped),
- *   `file` is a repo-relative path, `fingerprint` the 64-hex value below,
- *   `fault` a non-empty fault reference, `proof` exactly `pass`, and
- *   `reason` optional. Signing more than 5 tests requires a non-empty
- *   `reason` on every test from the 6th onwards.
+ *   (`test_x` or `Class.test_x`; a `file::qualified` name prefix is
+ *   accepted only when it equals the entry's `file` field), `file` is a
+ *   repo-relative path, `fingerprint` the 64-hex value below, `fault` a
+ *   non-empty fault reference, `proof` exactly `pass`, and `reason`
+ *   optional. Signing more than 5 tests requires a non-empty `reason`
+ *   on every test from the 6th onwards.
+ * - Fingerprints are verified against the blobs at `--head`
+ *   (`git show <head>:<file>` in the `--cwd` checkout, which must be a
+ *   checkout of the target repository containing that commit), never
+ *   against working-tree text: a signature attests the claimed head.
  *
  * Fingerprint definition (v1): sha256 hex over the UTF-8 bytes of the
  * LF-normalized source span of the test function. The span is whole lines:
@@ -42,6 +47,28 @@
  * with Python's `ast` (decorator-aware whole-line span); the market-data
  * side can reproduce them either way.
  *
+ * Known scanner limits. The scanner is line-based, not a Python parser,
+ * and every limit below fails closed (refusal or not-found) rather than
+ * signing a wrong span:
+ * - Test functions must be defined at module or class level. A `def`
+ *   inside a function body, an `if`/`try` block or a string is not a
+ *   nameable test (the same shapes the Python-side collector skips).
+ * - Single-quoted strings may span lines only by backslash-newline
+ *   continuation (handled); any other unterminated string is a Python
+ *   syntax error and is treated as ending at end-of-line.
+ * - F-string expressions containing nested quote or brace characters
+ *   can blank incorrectly.
+ * - An opaque block (`if`, `for`, `while`, `try`, `with`, `match`, …) is
+ *   recognised only when its header line ends in `:`; a condition split
+ *   across lines before the `:` is not tracked as opaque.
+ * - A decorator run attaches to a following `def`/`class` only when
+ *   separated from it by blank lines, comments or string lines;
+ *   intervening code breaks the run.
+ * - Indentation compares visual width with tab stops of 8.
+ * - Bracket counting ignores brackets inside strings and comments;
+ *   exotic literals can skew the continuation depth and, in the worst
+ *   case, refuse a valid test.
+ *
  * Fail closed: every refusal below throws `TestSignRefused` before any
  * check-run is created, and every check that can be made locally is made
  * before the token is minted, so a local refusal makes zero network calls.
@@ -49,8 +76,8 @@
  * in an error message.
  */
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -113,10 +140,7 @@ export interface TestSignResult {
     signedCount: number;
 }
 
-export interface TestSignDeps extends GitHubAppDeps {
-    /** Reads a test source file; defaults to the filesystem. */
-    readTestFile?: (file: string) => string;
-}
+export type TestSignDeps = GitHubAppDeps;
 
 export class TestSignRefused extends Error {
     constructor(message: string) {
@@ -155,11 +179,14 @@ function checkedText(value: unknown, field: string, where: string, maxChars: num
     return text;
 }
 
-function qualifiedName(raw: unknown, where: string): string {
+function qualifiedName(raw: unknown, where: string, file: string): string {
     const text = checkedText(raw, 'name', where, MAX_NAME_CHARS);
-    // A `file::Class.test_x` name (the ci/gate report form) is accepted and
-    // normalised to the qualified name; the file travels in its own field.
+    // A `file::Class.test_x` name (the ci/gate report form) is accepted only
+    // when its file prefix equals the entry's `file` field.
     const cut = text.lastIndexOf('::');
+    if (cut >= 0 && text.slice(0, cut) !== file) {
+        throw new TestSignRefused(`${where}: name prefix '${text.slice(0, cut)}' does not match file '${file}'`);
+    }
     const qualified = cut >= 0 ? text.slice(cut + 2) : text;
     if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(qualified)) {
         throw new TestSignRefused(`${where}: name '${text}' is not a qualified test name (e.g. test_x or Class.test_x)`);
@@ -223,8 +250,8 @@ export function parseTestSignReport(reportText: string): SignedTestEntry[] {
         for (const key of Object.keys(item)) {
             if (!ENTRY_FIELDS.has(key)) throw new TestSignRefused(`${where}: unknown field '${key}'`);
         }
-        const name = qualifiedName(item.name, where);
         const file = repoRelativeFile(item.file, where);
+        const name = qualifiedName(item.name, where, file);
         const fingerprintRaw = checkedText(item.fingerprint, 'fingerprint', where, 64);
         if (!/^[0-9a-fA-F]{64}$/.test(fingerprintRaw)) {
             throw new TestSignRefused(`${where} (${name}): fingerprint must be 64 hex characters`);
@@ -320,7 +347,7 @@ interface ScannedLine {
     raw: string;
     code: string;
     indent: number;
-    startsInTriple: boolean;
+    startsInString: boolean;
     bracketDelta: number;
     continuesBackslash: boolean;
     blankCode: boolean;
@@ -336,19 +363,16 @@ function indentWidth(raw: string): number {
     return width;
 }
 
-/** The string prefix letters (`r`, `b`, `f`, …) immediately before a quote at `index`. */
-function stringPrefix(raw: string, index: number): string {
-    const before = raw.slice(0, index);
-    const match = /(?:^|[^A-Za-z0-9_])([A-Za-z]{0,3})$/.exec(before);
-    return match ? match[1].toLowerCase() : '';
-}
-
 function scanLines(sourceLf: string): ScannedLine[] {
     const raws = sourceLf.split('\n');
     const lines: ScannedLine[] = [];
     let triple: string | null = null;
+    // A single-quoted string continued by a backslash-newline carries its
+    // quote char into the next line; the continuation line starts inside
+    // the string even when it dedents to column 0.
+    let single: string | null = null;
     for (const raw of raws) {
-        const startsInTriple = triple !== null;
+        const startsInString = triple !== null || single !== null;
         let code = '';
         let bracketDelta = 0;
         let lastCodeChar = '';
@@ -361,22 +385,31 @@ function scanLines(sourceLf: string): ScannedLine[] {
                 i += 1;
                 continue;
             }
+            if (single !== null) {
+                if (ch === '\\') { i += 2; continue; }
+                if (ch === single) { single = null; i += 1; code += ' '; lastCodeChar = '"'; continue; }
+                i += 1;
+                continue;
+            }
             if (ch === '#') break;
             if (ch === '"' || ch === "'") {
-                const prefix = stringPrefix(raw, i);
                 if (raw.startsWith(ch.repeat(3), i)) {
-                    void prefix;
                     triple = ch.repeat(3);
                     i += 3;
                     code += ' ';
                     continue;
                 }
                 // Single-line string: blank it (escapes honoured) so quotes
-                // and brackets inside it never read as code.
+                // and brackets inside it never read as code. A backslash as
+                // the last character continues the string on the next line.
                 i += 1;
                 code += ' ';
                 while (i < raw.length) {
-                    if (raw[i] === '\\') { i += 2; continue; }
+                    if (raw[i] === '\\') {
+                        if (i + 1 >= raw.length) single = ch;
+                        i += 2;
+                        continue;
+                    }
                     if (raw[i] === ch) { i += 1; break; }
                     i += 1;
                 }
@@ -393,7 +426,7 @@ function scanLines(sourceLf: string): ScannedLine[] {
             raw,
             code,
             indent: indentWidth(raw),
-            startsInTriple,
+            startsInString,
             bracketDelta,
             continuesBackslash: lastCodeChar === '\\',
             blankCode: code.trim() === '',
@@ -435,11 +468,27 @@ export function testFunctionSpan(source: string, qualifiedName: string): TestFun
     const candidates: Array<{ defLine: number; indent: number; startLine: number }> = [];
     let decoStart: number | null = null;
     let decoIndent = -1;
-    let decoDepth = 0;
-    let decoBackslash = false;
+    // Cumulative bracket depth over visible lines. While it is open (or the
+    // previous line ended in a backslash), a line is a continuation: it
+    // must neither pop the context stack nor read as a header. That keeps
+    // a dedented continuation inside a class from popping the class, a
+    // multi-line def's closing `):` from popping its function, and a
+    // decorator's closing line (which may start inside a string) from
+    // leaving the run open forever.
+    let bracketDepth = 0;
+    let prevLineBackslash = false;
 
     lines.forEach((line, index) => {
-        if (line.startsInTriple || line.blankCode) return;
+        if (line.startsInString) {
+            bracketDepth = Math.max(0, bracketDepth + line.bracketDelta);
+            prevLineBackslash = line.continuesBackslash;
+            return;
+        }
+        if (line.blankCode) return;
+        const continuation = bracketDepth > 0 || prevLineBackslash;
+        bracketDepth = Math.max(0, bracketDepth + line.bracketDelta);
+        prevLineBackslash = line.continuesBackslash;
+        if (continuation) return;
         const indent = line.indent;
         const code = line.code.trim();
         while (stack.length && indent <= stack[stack.length - 1].indent) stack.pop();
@@ -447,26 +496,19 @@ export function testFunctionSpan(source: string, qualifiedName: string): TestFun
         if (top && top.kind !== 'class') {
             // Inside a function or an opaque block: no header here counts,
             // and a decorator run from before must not leak past it.
-            decoStart = null; decoDepth = 0; decoBackslash = false;
-            return;
-        }
-        if (decoStart !== null && (decoDepth > 0 || decoBackslash)) {
-            decoDepth = Math.max(0, decoDepth + line.bracketDelta);
-            decoBackslash = line.continuesBackslash;
+            decoStart = null;
             return;
         }
         if (code.startsWith('@')) {
             if (decoStart === null || indent !== decoIndent) {
-                decoStart = index; decoIndent = indent; decoDepth = 0;
+                decoStart = index; decoIndent = indent;
             }
-            decoDepth = Math.max(0, decoDepth + line.bracketDelta);
-            decoBackslash = line.continuesBackslash;
             return;
         }
         const classMatch = CLASS_RE.exec(code);
         if (classMatch) {
             stack.push({ kind: 'class', name: classMatch[1], indent });
-            decoStart = null; decoDepth = 0; decoBackslash = false;
+            decoStart = null;
             return;
         }
         const defMatch = DEF_RE.exec(code);
@@ -477,16 +519,16 @@ export function testFunctionSpan(source: string, qualifiedName: string): TestFun
                 candidates.push({ defLine: index, indent, startLine: decoStart ?? index });
             }
             stack.push({ kind: 'function', indent });
-            decoStart = null; decoDepth = 0; decoBackslash = false;
+            decoStart = null;
             return;
         }
         if (OPAQUE_RE.test(code) && code.endsWith(':')) {
             stack.push({ kind: 'opaque', indent });
-            decoStart = null; decoDepth = 0; decoBackslash = false;
+            decoStart = null;
             return;
         }
         // An ordinary visible line breaks any decorator run.
-        decoStart = null; decoDepth = 0; decoBackslash = false;
+        decoStart = null;
     });
 
     if (candidates.length === 0) return null;
@@ -506,7 +548,7 @@ export function testFunctionSpan(source: string, qualifiedName: string): TestFun
             prevBackslash = line.continuesBackslash;
             continue;
         }
-        if (line.startsInTriple) {
+        if (line.startsInString) {
             endLine = j;
             depth += line.bracketDelta;
             prevBackslash = line.continuesBackslash;
@@ -536,10 +578,37 @@ export function computeTestFingerprint(source: string, qualifiedName: string): s
 }
 
 /**
+ * Read one reported file's blob at the claimed head via
+ * `git show <head>:<file>` in the --cwd checkout. The working tree is
+ * never read: a signature attests the text at --head, so a missing git,
+ * a non-repository cwd or a missing object all refuse fail-closed.
+ */
+function readBlobAtHead(cwd: string, headSha: string, file: string, testName: string): string {
+    const result = spawnSync('git', ['-C', cwd, 'show', `${headSha}:${file}`], {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+    });
+    if (result.error) {
+        throw new TestSignRefused(
+            `cannot run git show for ${file} at ${headSha} (test ${testName}) in ${cwd}: ${result.error.message}; refusing to sign`,
+        );
+    }
+    if (result.status !== 0) {
+        const detail = (result.stderr ?? '').trim().split('\n')[0] || `git exited ${result.status}`;
+        throw new TestSignRefused(
+            `cannot read ${file} at head ${headSha} via git show in ${cwd} (test ${testName}): ${detail}; `
+            + 'refusing to sign — run from a checkout of the target repository that contains that commit',
+        );
+    }
+    return result.stdout;
+}
+
+/**
  * Verify a report and create the one check-run. Input and local refusals
  * (app.json, recorded installation, report shape, payload size,
- * fingerprints) are all settled before the token is minted; the mint
- * failure refusal makes no check-run call. Returns ids and URLs only.
+ * fingerprints against the --head blobs) are all settled before the
+ * token is minted; the mint failure refusal makes no check-run call.
+ * Returns ids and URLs only.
  */
 export async function signNewTests(
     input: { repo: string; headSha: string; reportText: string; cwd?: string },
@@ -570,16 +639,9 @@ export async function signNewTests(
     }
     const body = buildCheckRunBody({ repo, headSha, signed });
 
-    const cwd = input.cwd ?? process.cwd();
-    const readTestFile = deps.readTestFile ?? ((file: string) => readFileSync(file, 'utf8'));
+    const cwd = path.resolve(input.cwd ?? process.cwd());
     for (const entry of signed) {
-        const filePath = path.resolve(cwd, entry.file);
-        let source: string;
-        try {
-            source = readTestFile(filePath);
-        } catch (error) {
-            throw new TestSignRefused(`cannot read ${entry.file} for test ${entry.name}: ${(error as Error).message}`);
-        }
+        const source = readBlobAtHead(cwd, headSha, entry.file, entry.name);
         const actual = computeTestFingerprint(source, entry.name);
         if (actual === null) {
             throw new TestSignRefused(`test ${entry.name} not found in ${entry.file}; refusing to sign`);
